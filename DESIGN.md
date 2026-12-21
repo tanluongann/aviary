@@ -14,7 +14,10 @@ left edge), so the third column is not the only seam that has a rule.
 The client's administration entry opens a new browser tab (or hands the URL to the system browser in
 the macOS shell); legacy `/?view=admin…` links redirect there. Its quiet flat side navigation — **overview**,
 **agents**, **users**, **access & interests** — sits on the rail tone, with one section at a time on the
-page tone and its own scrolling body. The overview summarizes fleet, users and channel counts.
+page tone and its own scrolling body. Like the client rail, the side navigation collapses to a 72 px
+icon strip (brand mark, section glyphs with tooltips, back, avatar and scheme toggle) through the
+sidebar toggle in the brand row; the choice is remembered per person and ignored on the phone-width
+top strip. The overview summarizes fleet, users and channel counts.
 
 **Agents and users are one directory grammar.** Each is a page header with one primary action (add
 agent / add user), a searchable master list with a count and avatar-bearing rows, and a detail pane of

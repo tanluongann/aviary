@@ -645,10 +645,29 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
    A separate full-window surface, not a page inside the chat: a quiet side navigation on the rail
    tone, and one section on the page tone with its own header and scrolling body. The navigation is a
    list of rows with a selected wash, matching the app's row language instead of wearing boxes. */
-.admin-shell { display: grid; grid-template-columns: 252px minmax(0, 1fr); height: 100%; min-height: 0; background: var(--surface-0); }
+.admin-shell { display: grid; grid-template-columns: 252px minmax(0, 1fr); height: 100%; min-height: 0; background: var(--surface-0); transition: grid-template-columns 200ms cubic-bezier(0.32, 0.72, 0, 1); }
 .admin-side { display: flex; flex-direction: column; gap: var(--space-5); min-height: 0; overflow-y: auto; padding: var(--space-4) var(--space-3) var(--space-3); background: var(--surface-rail); border-right: 1px solid var(--border); }
-.admin-brand { padding: var(--space-1) var(--space-2) 0; }
+.admin-brand { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-1) var(--space-2) 0; }
 .admin-brand .logo-subtitle { color: var(--text-faint); }
+.admin-side-toggle { flex: 0 0 auto; }
+.admin-shell.is-side-collapsed { grid-template-columns: 72px minmax(0, 1fr); }
+.admin-shell.is-side-collapsed .admin-side { align-items: center; padding-left: var(--space-2); padding-right: var(--space-2); }
+.admin-shell.is-side-collapsed .admin-brand { flex-direction: column; gap: var(--space-2); padding: 0; }
+.admin-shell.is-side-collapsed .admin-brand .logo-lines { display: none; }
+.admin-shell.is-side-collapsed .admin-brand .logo-mark { width: 20px; height: 20px; }
+.admin-shell.is-side-collapsed .admin-nav,
+.admin-shell.is-side-collapsed .admin-nav-list { width: 100%; }
+.admin-shell.is-side-collapsed .admin-nav-item { justify-content: center; min-height: 44px; padding: 0; }
+.admin-shell.is-side-collapsed .admin-nav-item span { display: none; }
+.admin-shell.is-side-collapsed .admin-side-foot { width: 100%; justify-items: center; }
+.admin-shell.is-side-collapsed .admin-back { justify-content: center; width: 100%; min-height: 44px; padding: 0; }
+.admin-shell.is-side-collapsed .admin-back span { display: none; }
+.admin-shell.is-side-collapsed .admin-user { flex-direction: column; gap: var(--space-2); width: 100%; padding: var(--space-1) 0; }
+.admin-shell.is-side-collapsed .admin-user-text { display: none; }
+.admin-shell.is-side-collapsed .admin-user .avatar { width: 32px; height: 32px; }
+@media (prefers-reduced-motion: reduce) {
+  .admin-shell { transition: none; }
+}
 .admin-nav { display: grid; gap: var(--space-5); align-content: start; flex: 1 1 auto; min-height: 0; }
 .admin-nav-group { display: grid; gap: var(--space-2); }
 .admin-nav-label { padding: 0 var(--space-3); color: var(--text-faint); font-size: var(--text-xs); font-weight: 500; line-height: 16px; }
@@ -1742,6 +1761,18 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
   .admin-back { min-height: 32px; padding: 0 var(--space-2); }
   .admin-back span { display: none; }
   .admin-user { display: none; }
+  /* the collapsed preference is a desktop narrow-strip layout; on a phone the side stays the top strip */
+  .admin-shell.is-side-collapsed { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .admin-shell.is-side-collapsed .admin-side { flex-direction: row; align-items: center; gap: var(--space-2); overflow-x: auto; overflow-y: hidden; padding: var(--space-2) var(--space-3); border-right: 0; border-bottom: 1px solid var(--border); }
+  .admin-shell.is-side-collapsed .admin-brand { display: none; }
+  .admin-shell.is-side-collapsed .admin-nav { display: flex; align-items: center; gap: var(--space-2); flex: 1 1 auto; min-width: 0; overflow-x: auto; width: auto; }
+  .admin-shell.is-side-collapsed .admin-nav-list { display: flex; align-items: center; gap: var(--space-1); width: auto; }
+  .admin-shell.is-side-collapsed .admin-nav-item { justify-content: flex-start; width: auto; min-height: 32px; padding: 0 var(--space-3); font-size: var(--text-sm); white-space: nowrap; }
+  .admin-shell.is-side-collapsed .admin-nav-item span { display: inline; }
+  .admin-shell.is-side-collapsed .admin-side-foot { display: flex; align-items: center; gap: var(--space-1); flex: 0 0 auto; padding-top: 0; border-top: 0; width: auto; justify-items: normal; }
+  .admin-shell.is-side-collapsed .admin-back { justify-content: flex-start; width: auto; min-height: 32px; padding: 0 var(--space-2); }
+  .admin-shell.is-side-collapsed .admin-back span { display: inline; }
+  .admin-shell.is-side-collapsed .admin-user { display: none; }
   .admin-head { padding: var(--space-4); }
   .admin-head p { font-size: var(--text-xs); }
   .admin-content { padding: var(--space-4); }
@@ -1774,6 +1805,7 @@ html.is-desktop .app.is-rail-collapsed .agent-head { padding-left: 50px; }
 /* The administration console is a full-window surface on the shell too: reserve the traffic-light
    corner on its sidebar and let the header band drag the window. */
 html.is-desktop .admin-side { padding-top: 52px; -webkit-app-region: drag; }
+html.is-desktop .admin-side-toggle,
 html.is-desktop .admin-nav,
 html.is-desktop .admin-side-foot { -webkit-app-region: no-drag; }
 html.is-desktop .admin-head { -webkit-app-region: drag; }

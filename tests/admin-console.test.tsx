@@ -126,6 +126,36 @@ describe("AdminConsole", () => {
     expect(await screen.findByTestId("admin-overview")).toBeInTheDocument();
   });
 
+  it("collapses the side navigation to an icon strip and remembers the choice", async () => {
+    vi.stubGlobal("fetch", adminFetch);
+    try {
+      const first = draw("overview");
+      const shell = screen.getByTestId("admin-console");
+      expect(shell).not.toHaveClass("is-side-collapsed");
+      expect(screen.getByTestId("admin-side-collapse")).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByTestId("admin-nav-agents")).not.toHaveAttribute("title");
+
+      fireEvent.click(screen.getByTestId("admin-side-collapse"));
+      expect(shell).toHaveClass("is-side-collapsed");
+      const expand = screen.getByTestId("admin-side-expand");
+      expect(expand).toHaveAttribute("aria-expanded", "false");
+      expect(expand).toHaveAttribute("aria-label", "expand sidebar");
+      expect(screen.getByTestId("admin-nav-agents")).toHaveAttribute("title", "agents");
+      expect(screen.getByRole("button", { name: "agents" })).toBeInTheDocument();
+      expect(window.localStorage.getItem("aviary.user.avery.adminSideCollapsed")).toBe("1");
+
+      // a fresh mount reads the remembered state
+      first.unmount();
+      draw("overview");
+      expect(screen.getByTestId("admin-console")).toHaveClass("is-side-collapsed");
+      fireEvent.click(screen.getByTestId("admin-side-expand"));
+      expect(screen.getByTestId("admin-console")).not.toHaveClass("is-side-collapsed");
+      expect(window.localStorage.getItem("aviary.user.avery.adminSideCollapsed")).toBeNull();
+    } finally {
+      window.localStorage.clear();
+    }
+  });
+
   it("shows the overview summary and links into the other sections", async () => {
     vi.stubGlobal("fetch", adminFetch);
     const onSection = vi.fn();

@@ -2,6 +2,8 @@
 // It is its own browser page (/admin), not embedded in the conversation client; the shell carries
 // the brand, section links, the signed-in administrator and the way back to Aviary.
 
+import { useState } from "react";
+import { deleteKey, readKey, writeKey } from "../lib/localStore";
 import { ADMIN_SECTIONS, type AdminSection } from "../lib/route";
 import type { Me } from "../types";
 import { Avatar } from "../ui/Avatar";
@@ -25,6 +27,8 @@ const SECTIONS: Record<AdminSection, SectionMeta> = {
   access: { label: "access & interests", icon: "key" },
 };
 
+const sideCollapsedKey = (userId: string) => `aviary.user.${userId}.adminSideCollapsed`;
+
 export function AdminConsole({
   me,
   section,
@@ -41,11 +45,30 @@ export function AdminConsole({
   onToggleScheme: () => void;
 }) {
   const user = me.user;
+  const storageKey = sideCollapsedKey(user.id);
+  const [sideCollapsed, setSideCollapsed] = useState(() => readKey(storageKey) === "1");
+  const toggleSide = () =>
+    setSideCollapsed((current) => {
+      const next = !current;
+      if (next) writeKey(storageKey, "1");
+      else deleteKey(storageKey);
+      return next;
+    });
   return (
-    <div className="admin-shell" data-testid="admin-console">
+    <div className={`admin-shell${sideCollapsed ? " is-side-collapsed" : ""}`} data-testid="admin-console">
       <aside className="admin-side">
         <div className="admin-brand">
           <Logo subtitle="administration" />
+          <IconButton
+            icon="sidebar"
+            label={sideCollapsed ? "expand sidebar" : "collapse sidebar"}
+            expanded={!sideCollapsed}
+            title={sideCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            iconSize={16}
+            onClick={toggleSide}
+            testId={sideCollapsed ? "admin-side-expand" : "admin-side-collapse"}
+            className="admin-side-toggle"
+          />
         </div>
 
         <nav className="admin-nav" aria-label="administration sections">
@@ -59,6 +82,8 @@ export function AdminConsole({
                     type="button"
                     className={`admin-nav-item${on ? " is-on" : ""}`}
                     aria-current={on ? "page" : undefined}
+                    aria-label={meta.label}
+                    title={sideCollapsed ? meta.label : undefined}
                     onClick={() => onSection(id)}
                     data-testid={`admin-nav-${id}`}
                   >
@@ -72,7 +97,14 @@ export function AdminConsole({
         </nav>
 
         <div className="admin-side-foot">
-          <button type="button" className="admin-back" onClick={onBack} aria-label="open Aviary" data-testid="admin-back">
+          <button
+            type="button"
+            className="admin-back"
+            onClick={onBack}
+            aria-label="open Aviary"
+            title={sideCollapsed ? "Open Aviary" : undefined}
+            data-testid="admin-back"
+          >
             <Icon name="external" size={14} />
             <span>open Aviary</span>
           </button>
