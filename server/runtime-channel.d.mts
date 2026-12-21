@@ -13,6 +13,8 @@ export interface RuntimeChannel {
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void;
   portFor(agentId: string): number | undefined;
   connected(agentId: string): boolean;
+  /** Close a live runtime's socket (agent disabled/removed); false when it was not connected. */
+  disconnect(agentId: string, reason?: string): boolean;
   subscribe(agentId: string, write: (event: string, data: unknown) => void): () => void;
   /** Bridge-owned observer for every runtime's events; returns an unsubscribe. */
   subscribeAll(write: (agentId: string, event: string, data: unknown) => void): () => void;

@@ -478,6 +478,198 @@ describe("AdminAgents", () => {
     fireEvent.click(screen.getByTestId("agent-row-echo"));
     expect(await screen.findByTestId("agent-access-empty")).toHaveTextContent(/not in the access matrix yet/);
   });
+
+  it("explains blocked slices: missing read grant and a disabled channel", async () => {
+    const blocked = consoleData();
+    blocked.policy = {
+      ...blocked.policy,
+      sharingMatrix: {
+        ...blocked.policy.sharingMatrix,
+        cells: [
+          { from_agent: "dusk", to: { user: "avery", agent: "willow" } },
+          { from_agent: "dusk", to: { user: "avery" } },
+        ],
+      },
+      interests: { dusk: { wantsFrom: { willow: ["design"] } } },
+    };
+    blocked.matrix = {
+      rows: [
+        {
+          from: "dusk",
+          cells: [
+            { to: "willow", toKind: "agent", outbound: { allowed: true }, canMessage: true },
+            { to: "avery", toKind: "human", outbound: { allowed: true }, canMessage: false, reason: "no_read_grant" },
+            { to: "blair", toKind: "human", outbound: null, canMessage: false, reason: "no_matrix_cell" },
+          ],
+        },
+        { from: "willow", cells: [] },
+        { from: "avery", cells: [] },
+        { from: "blair", cells: [] },
+      ],
+    };
+    vi.stubGlobal("fetch", async (input: string) => {
+      if (String(input) === "/api/admin/a2a/console") return jsonResponse(blocked);
+      if (String(input) === "/api/admin/agents") return jsonResponse(adminAgents());
+      return jsonResponse({});
+    });
+    render(<AdminAgents />);
+    const toAvery = await screen.findByTestId("agent-access-from-dusk-avery");
+    expect(toAvery).toHaveTextContent("access yes");
+    expect(toAvery).toHaveTextContent("cannot open a chat yet — grant read under Users");
+    const toBlair = screen.getByTestId("agent-access-from-dusk-blair");
+    expect(toBlair).toHaveTextContent("access no");
+    expect(screen.queryByText(/communication channel is off/)).toBeNull();
+  });
+
+  it("shows the channel-off note on slices when the communication channel is disabled", async () => {
+    const off = consoleData();
+    off.policy = {
+      ...off.policy,
+      enabled: false,
+      sharingMatrix: {
+        ...off.policy.sharingMatrix,
+        cells: [{ from_agent: "dusk", to: { user: "avery", agent: "willow" } }],
+      },
+      interests: {},
+    };
+    off.matrix = {
+      rows: [
+        {
+          from: "dusk",
+          cells: [
+            { to: "willow", toKind: "agent", outbound: { allowed: true }, canMessage: false, reason: "a2a_disabled" },
+            { to: "avery", toKind: "human", outbound: null, canMessage: false, reason: "a2a_disabled" },
+            { to: "blair", toKind: "human", outbound: null, canMessage: false, reason: "a2a_disabled" },
+          ],
+        },
+        { from: "willow", cells: [] },
+        { from: "avery", cells: [] },
+        { from: "blair", cells: [] },
+      ],
+    };
+    vi.stubGlobal("fetch", async (input: string) => {
+      if (String(input) === "/api/admin/a2a/console") return jsonResponse(off);
+      if (String(input) === "/api/admin/agents") return jsonResponse(adminAgents());
+      return jsonResponse({});
+    });
+    render(<AdminAgents />);
+    expect(await screen.findByText(/communication channel is off/)).toBeInTheDocument();
+    const outbound = screen.getByTestId("agent-access-from-dusk-willow");
+    expect(outbound).toHaveTextContent("access yes");
+    expect(outbound).toHaveTextContent("channel off");
+  });
+
+  it("disables the agent controls and hides presence for a disabled agent", async () => {
+    const disabled = adminAgents();
+    disabled.agents = disabled.agents.map((agent) =>
+      agent.id === "dusk" || agent.id === "echo" ? { ...agent, status: "disabled" as const } : agent,
+    );
+    vi.stubGlobal("fetch", async (input: string) => {
+      if (String(input) === "/api/admin/a2a/console") return jsonResponse(consoleData());
+      if (String(input) === "/api/admin/agents") return jsonResponse(disabled);
+      return jsonResponse({});
+    });
+    render(<AdminAgents />);
+    // dusk is online in the console feed, but disabled must still show the offline dot
+    expect(await screen.findByTestId("agent-row-dusk")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-row-dusk").querySelector(".presence")).toHaveClass("dot-off");
+    expect(screen.getByTestId("agent-row-dusk")).toHaveTextContent("disabled");
+    expect(screen.getByTestId("agent-active-toggle")).not.toBeChecked();
+    expect(screen.getByTestId("agent-service-account")).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("agent-row-echo"));
+    expect(await screen.findByTestId("agent-access-empty")).toHaveTextContent(/disabled and not in the access matrix/);
+    expect(screen.getByTestId("enroll-echo")).toBeDisabled();
+    expect(screen.getByText(/enable the agent to create an onboarding link/)).toBeInTheDocument();
+  });
+
+  it("renders expired, used and replaced onboarding link states", async () => {
+    const cases: Array<["expired" | "used" | "revoked", RegExp]> = [
+      ["expired", /last onboarding link expired/],
+      ["used", /last onboarding link was used/],
+      ["revoked", /last onboarding link was replaced/],
+    ];
+    for (const [status, pattern] of cases) {
+      const data = adminAgents();
+      data.agents = data.agents.map((agent) =>
+        agent.id === "echo"
+          ? {
+              ...agent,
+              enrollment: {
+                status,
+                createdAt: new Date().toISOString(),
+                expiresAt: Date.now() - 1000,
+                ...(status === "used" ? { usedAt: new Date().toISOString() } : {}),
+              },
+            }
+          : agent,
+      );
+      vi.stubGlobal("fetch", async (input: string) => {
+        if (String(input) === "/api/admin/a2a/console") return jsonResponse(consoleData());
+        if (String(input) === "/api/admin/agents") return jsonResponse(data);
+        return jsonResponse({});
+      });
+      const view = render(<AdminAgents />);
+      fireEvent.click(await screen.findByTestId("agent-row-echo"));
+      expect(await screen.findByTestId("enroll-state-echo")).toHaveTextContent(pattern);
+      view.unmount();
+    }
+  });
+
+  it("marks the onboarding steps complete when the runtime is connected and the avatar is set", async () => {
+    const connected = consoleData();
+    connected.agents = [
+      ...connected.agents,
+      {
+        id: "echo",
+        name: "Echo",
+        hue: 40,
+        online: true,
+        hasProfile: false,
+        profile: { id: "echo", role: "", introduction: "", skills: [], expertise: [] },
+        interests: {},
+      },
+    ];
+    const rows = adminAgents();
+    rows.agents = rows.agents.map((agent) =>
+      agent.id === "echo"
+        ? {
+            ...agent,
+            avatar: "/api/agents/echo/avatar?v=1",
+            runtimes: [
+              {
+                id: "dsh-echo",
+                status: "active" as const,
+                kind: "dsh",
+                host: "127.0.0.1",
+                instance: "echo",
+                port: 0,
+                rpc: 0,
+                profile: "echo",
+                capabilities: ["sessions"],
+                createdAt: new Date().toISOString(),
+              },
+            ],
+          }
+        : agent,
+    );
+    vi.stubGlobal("fetch", async (input: string) => {
+      if (String(input) === "/api/admin/a2a/console") return jsonResponse(connected);
+      if (String(input) === "/api/admin/agents") return jsonResponse(rows);
+      return jsonResponse({});
+    });
+    render(<AdminAgents />);
+    fireEvent.click(await screen.findByTestId("agent-row-echo"));
+    const steps = await screen.findByTestId("onboarding-steps");
+    expect(Array.from(steps.querySelectorAll("li")).map((li) => li.classList.contains("is-done"))).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
+    expect(screen.queryByTestId("enroll-echo")).toBeNull();
+    expect(screen.getByTestId("disable-dsh-echo")).toBeInTheDocument();
+  });
 });
 
 /** A policy endpoint that behaves like the bridge's: GET reads, PATCH applies a targeted edit. */

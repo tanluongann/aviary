@@ -160,6 +160,15 @@ describe("AdminConsole", () => {
     expect(screen.getByRole("dialog", { name: "add agent" })).toBeInTheDocument();
   });
 
+  it("jumps from an agent's access slice to the full access & interests matrix", async () => {
+    vi.stubGlobal("fetch", adminFetch);
+    const onSection = vi.fn();
+    draw("agents", { onSection });
+    expect(await screen.findByTestId("agent-editor")).toBeInTheDocument();
+    fireEvent.click(await screen.findByTestId("open-access-dusk"));
+    expect(onSection).toHaveBeenCalledWith("access");
+  });
+
   it("renders the combined access & interests matrix inside the console header", async () => {
     vi.stubGlobal("fetch", async () => json(a2a));
     draw("access");

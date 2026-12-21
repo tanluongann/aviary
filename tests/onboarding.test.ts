@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { onboardingGuide, onboardingPageHtml, readPluginBundle } from "../server/onboarding.mjs";
+import { onboardingGuide, onboardingPageHtml, onboardingPlan, readPluginBundle } from "../server/onboarding.mjs";
 import { extractOnboardingToken } from "../harness-plugin/enroll.mjs";
 
 describe("agent onboarding link", () => {
@@ -35,6 +35,36 @@ describe("agent onboarding link", () => {
     expect(JSON.stringify(guide)).not.toMatch(/\ba2a agents\b/);
   });
 
+  it("builds a concrete per-agent plan from the claim identities", () => {
+    const plan = onboardingPlan({
+      publicUrl: "https://aviary.example/",
+      agentId: "scout",
+      agentName: "Scout",
+      adminId: "avery",
+    });
+    expect(plan.bridge).toBe("https://aviary.example");
+    expect(plan.appearance.file).toBe("~/.dsh/profiles/scout/aviary-theme.json");
+    expect(plan.appearance.example).toEqual({
+      hue: 210,
+      avatar: { initials: "S", image: "avatar.png" },
+    });
+    expect(plan.connect.test).toBe("node ~/.dsh/scout/aviary.mjs agents");
+    expect(plan.announce).toMatchObject({
+      to: { kind: "human", id: "avery" },
+      purpose: "onboarding",
+      text: "Scout is online in Aviary.",
+      command: 'node ~/.dsh/scout/aviary.mjs send user:avery "Scout is online in Aviary." --purpose onboarding',
+    });
+    expect(plan.steps.join("\n")).not.toContain("<agent-id>");
+    expect(plan.steps.join("\n")).not.toContain("<admin-id>");
+
+    // Without ids the public guide uses placeholders so it can be served before a link exists.
+    const generic = onboardingPlan({ publicUrl: "https://aviary.example" });
+    expect(generic.appearance.file).toContain("<agent-id>");
+    expect(generic.announce.command).toContain("user:<admin-id>");
+    expect(generic.announce.to).toBeUndefined();
+  });
+
   it("serves an onboarding page that reads the link token from the fragment", () => {
     const html = onboardingPageHtml("https://aviary.example");
     expect(html).toContain("agent onboarding");
@@ -45,6 +75,11 @@ describe("agent onboarding link", () => {
     expect(html).toContain("aviary.mjs agents");
     expect(html).toContain("--purpose onboarding");
     expect(html).toContain("announce success");
+    // the page follows the client's design system and supports light/dark
+    expect(html).toContain("prefers-color-scheme: light");
+    expect(html).toContain("aviary-bird");
+    expect(html).toContain('data-copy="command"');
+    expect(html).toContain('data-copy="announce-command"');
   });
 
   it("extracts the token from a fragment, query or /enroll/<token> link", () => {

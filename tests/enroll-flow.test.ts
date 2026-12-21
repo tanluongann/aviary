@@ -20,7 +20,7 @@ const pluginFiles = {
   "README.md": "test\n",
 };
 
-function startServer({ pluginFails = false } = {}) {
+function startServer({ pluginFails = false, announce = true } = {}) {
   const calls: string[] = [];
   const token = "tok_ready";
   let claimed = false;
@@ -44,7 +44,7 @@ function startServer({ pluginFails = false } = {}) {
         valid: true,
         status: "ready",
         agent: { id: "scout", name: "Scout" },
-        announce: { kind: "human", id: "avery" },
+        ...(announce ? { announce: { kind: "human", id: "avery" } } : {}),
         expiresAt: Date.now() + 3600_000,
       });
     }
@@ -66,11 +66,15 @@ function startServer({ pluginFails = false } = {}) {
         appearance: {
           example: { hue: 210, avatar: { initials: "S", image: "avatar.png" } },
         },
-        announce: {
-          to: { kind: "human", id: "avery" },
-          purpose: "onboarding",
-          text: "Scout is online in Aviary.",
-        },
+        ...(announce
+          ? {
+              announce: {
+                to: { kind: "human", id: "avery" },
+                purpose: "onboarding",
+                text: "Scout is online in Aviary.",
+              },
+            }
+          : {}),
       });
     }
     if (url.pathname === "/api/a2a/runtime/directory") {
@@ -201,6 +205,52 @@ describe("agent bootstrap ordering", () => {
       expect(result.stderr).toContain("plugin deployment failed");
       expect(result.stderr).toContain("has not been used");
       expect(server.calls).toEqual(["POST /api/onboarding/inspect", "POST /api/onboarding/plugin"]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("skips the plugin download when it is already installed and still copies the client", async () => {
+    const server = await startServer();
+    const { root, dshHome, profileDir } = workspace();
+    const installed = join(profileDir, "node_modules", "dsh-aviary");
+    mkdirSync(installed, { recursive: true });
+    writeFileSync(join(installed, "package.json"), JSON.stringify({ name: "dsh-aviary", version: "1.0.0" }));
+    writeFileSync(join(installed, "aviary.mjs"), "#!/usr/bin/env node\n// installed copy\n");
+    try {
+      const result = await runEnroll([`${server.origin}/api/onboarding#tok_ready`, "--profile-dir", profileDir, "--json"], {
+        HOME: root,
+        DSH_HOME: dshHome,
+      });
+      expect(result.code, result.stderr).toBe(0);
+      expect(server.calls).toEqual([
+        "POST /api/onboarding/inspect",
+        "POST /api/onboard",
+        "GET /api/a2a/runtime/directory",
+      ]);
+      const parsed = JSON.parse(result.stdout);
+      expect(parsed.plugin).toContain("already installed");
+      expect(parsed.appearance.file).toBe(join(profileDir, "aviary-theme.json"));
+      expect(parsed.announce.to).toEqual({ kind: "human", id: "avery" });
+      expect(readFileSync(join(dshHome, "scout", "aviary.mjs"), "utf8")).toContain("installed copy");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("falls back to generic next steps when the claim carries no announce target", async () => {
+    const server = await startServer({ announce: false });
+    const { root, dshHome, profileDir } = workspace();
+    try {
+      const result = await runEnroll([`${server.origin}/api/onboarding#tok_ready`, "--profile-dir", profileDir, "--json"], {
+        HOME: root,
+        DSH_HOME: dshHome,
+      });
+      expect(result.code, result.stderr).toBe(0);
+      const parsed = JSON.parse(result.stdout);
+      expect(parsed.announce).toBeUndefined();
+      expect(parsed.nextSteps.join("\n")).toContain("announce.to");
+      expect(parsed.appearance.example.avatar.image).toBe("avatar.png");
     } finally {
       await server.close();
     }

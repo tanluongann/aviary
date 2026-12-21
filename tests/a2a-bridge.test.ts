@@ -854,8 +854,20 @@ describe("the Aviary communication hub through the bridge", () => {
       expect((await api("GET", "/api/admin/a2a/policy", undefined, scout.token)).status).toBe(403);
       expect((await api("GET", "/api/admin/a2a/policy", undefined, scout.token)).body).not.toHaveProperty("policy");
 
-      // Disabling suspends an agent without deleting it: its runtime token stops being accepted and
-      // the admin console still lists the row as disabled; enabling restores it.
+      // Lifecycle input and authorization checks: bad bodies are 400, unknown ids 404, and a
+      // service account cannot disable, re-enable or remove anything (human-only trust).
+      expect((await api("PATCH", "/api/admin/agents/willow", {})).status).toBe(400);
+      expect((await api("PATCH", "/api/admin/agents/willow", { status: "paused" })).status).toBe(400);
+      expect((await api("PATCH", "/api/admin/agents/willow", { serviceAccount: "yes" })).status).toBe(400);
+      expect((await api("PATCH", "/api/admin/agents/nobody", { status: "disabled" })).status).toBe(404);
+      expect((await api("DELETE", "/api/admin/agents/nobody")).status).toBe(404);
+      expect((await api("PATCH", "/api/admin/agents/scout", { serviceAccount: true })).status).toBe(200);
+      expect((await api("PATCH", "/api/admin/agents/willow", { status: "disabled" }, scout.token)).status).toBe(403);
+      expect((await api("DELETE", "/api/admin/agents/scout", undefined, scout.token)).status).toBe(403);
+
+      // Disabling suspends an agent without deleting it: its runtime token stops being accepted,
+      // the client roster hides it and the admin console still lists the row as disabled; enabling
+      // restores it. A disabled service account also loses its admin authority.
       expect((await api("GET", "/api/a2a/runtime/directory", undefined, willow.token)).status).toBe(200);
       const disabled = await api("PATCH", "/api/admin/agents/willow", { status: "disabled" });
       expect(disabled.status, logs).toBe(200);
@@ -869,22 +881,58 @@ describe("the Aviary communication hub through the bridge", () => {
           (agent: any) => agent.id === "willow",
         ),
       ).toBe(false);
+      const hiddenFromClient = await api("GET", "/api/agents");
+      expect(Array.isArray(hiddenFromClient.body)).toBe(true);
+      expect(hiddenFromClient.body.some((agent: any) => agent.id === "willow")).toBe(false);
+      expect(hiddenFromClient.body.some((agent: any) => agent.id === "dusk")).toBe(true);
+      expect(
+        (await api("GET", "/api/admin/a2a/console")).body.agents.some((agent: any) => agent.id === "willow"),
+      ).toBe(false);
       const enabled = await api("PATCH", "/api/admin/agents/willow", { status: "active" });
       expect(enabled.status, logs).toBe(200);
       expect((await api("GET", "/api/a2a/runtime/directory", undefined, willow.token)).status).toBe(200);
+      expect((await api("GET", "/api/agents")).body.some((agent: any) => agent.id === "willow")).toBe(true);
+
+      const scoutDisabled = await api("PATCH", "/api/admin/agents/scout", { status: "disabled" });
+      expect(scoutDisabled.status, logs).toBe(200);
+      expect((await api("GET", "/api/admin", undefined, scout.token)).status).toBe(403);
+      expect((await api("GET", "/api/a2a/runtime/directory", undefined, scout.token)).status).toBe(401);
+      expect((await api("PATCH", "/api/admin/agents/scout", { status: "active" })).status).toBe(200);
+      expect((await api("GET", "/api/admin", undefined, scout.token)).status).toBe(200);
 
       // Removing is for registry identities; deployment roster agents stay disable-only.
       expect((await api("DELETE", "/api/admin/agents/willow")).status).toBe(409);
       expect((await api("POST", "/api/admin/agents", { id: "temp", name: "Temp" })).status).toBe(201);
-      const temp = issueToken({ agent: "temp", runtime: "dsh-temp", path: tokensPath });
+      const tempLink = await api("POST", "/api/admin/agents/temp/enrollments");
+      expect(tempLink.status, logs).toBe(201);
+      const tempOnboarding = String(tempLink.body.link).split("#")[1];
+      // Disabled agents cannot inspect or consume an onboarding link; re-enabling restores it.
+      expect((await api("PATCH", "/api/admin/agents/temp", { status: "disabled" })).status).toBe(200);
+      expect((await api("POST", "/api/onboarding/inspect", { token: tempOnboarding })).body).toMatchObject({
+        valid: false,
+        status: "unavailable",
+      });
+      expect((await api("POST", "/api/onboard", { token: tempOnboarding, host: "agent-host" })).status).toBe(409);
+      expect((await api("PATCH", "/api/admin/agents/temp", { status: "active" })).status).toBe(200);
+      const claimedTemp = await api("POST", "/api/onboard", { token: tempOnboarding, host: "agent-host" });
+      expect(claimedTemp.status, logs).toBe(200);
+      const tempToken = String(claimedTemp.body.runtime.token);
       expect((await api("PATCH", "/api/admin/agents/temp", { serviceAccount: true })).status).toBe(200);
-      expect((await api("GET", "/api/admin", undefined, temp.token)).status).toBe(200);
+      expect((await api("GET", "/api/admin", undefined, tempToken)).status).toBe(200);
+      expect(
+        (await api("GET", "/api/admin/agents")).body.agents.find((row: any) => row.id === "temp").runtimes,
+      ).toEqual([expect.objectContaining({ id: "dsh-temp", status: "active" })]);
       const removed = await api("DELETE", "/api/admin/agents/temp");
       expect(removed.status, logs).toBe(200);
       expect(removed.body).toMatchObject({ removed: true, id: "temp" });
       expect((await api("GET", "/api/admin/agents")).body.agents.some((row: any) => row.id === "temp")).toBe(false);
-      expect((await api("GET", "/api/admin", undefined, temp.token)).status).toBe(403);
+      expect((await api("GET", "/api/admin", undefined, tempToken)).status).toBe(403);
+      expect((await api("GET", "/api/a2a/runtime/directory", undefined, tempToken)).status).toBe(401);
       expect((await api("DELETE", "/api/admin/agents/temp")).status).toBe(404);
+      expect((await api("POST", "/api/onboarding/inspect", { token: tempOnboarding })).body).toMatchObject({
+        valid: false,
+        status: "invalid",
+      });
     } finally {
       child.kill("SIGTERM");
       plugin.close();

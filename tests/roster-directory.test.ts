@@ -49,6 +49,21 @@ describe("the roster store", () => {
     store.update("example", { introduction: "hello" });
     expect(store.get("example")).toMatchObject({ role: "ops", skills: ["a"], introduction: "hello" });
   });
+
+  it("removes a profile for a deleted agent without touching the others", () => {
+    const path = join(tempDir(), "roster.json");
+    const store = createRosterStore({ storePath: path });
+    store.update("example", { role: "ops" });
+    store.update("partner", { role: "media" });
+    expect(store.remove("example")).toBe(true);
+    expect(store.remove("example")).toBe(false);
+    expect(store.get("example")).toBeUndefined();
+    expect(store.get("partner")).toMatchObject({ role: "media" });
+    // the deletion persists across reopen
+    expect(createRosterStore({ storePath: path }).snapshot().agents).toEqual({
+      partner: expect.objectContaining({ id: "partner", role: "media" }),
+    });
+  });
 });
 
 describe("the roster importer", () => {

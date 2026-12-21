@@ -73,11 +73,12 @@ afterEach(async () => {
   cleanup = undefined;
 });
 
-const open = async (options: { heartbeatMs?: number } = {}) => {
+const open = async (options: { heartbeatMs?: number; knownAgent?: (id: string) => boolean } = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "runtime-channel-"));
   const tokenPath = join(dir, "tokens.json");
   const { token } = issueToken({ agent: "fennel", runtime: "dsh-fennel", path: tokenPath });
-  const channel = createRuntimeChannel({ knownAgent: (id) => id === "fennel", tokenPath, log: silence, ...options });
+  const { knownAgent = (id: string) => id === "fennel", ...channelOptions } = options;
+  const channel = createRuntimeChannel({ knownAgent, tokenPath, log: silence, ...channelOptions });
   const server = createServer((_req, res) => res.end("ok"));
   server.on("upgrade", channel.handleUpgrade);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
@@ -242,5 +243,40 @@ describe("the runtime channel", () => {
     const gone = closed(socket);
     revokeTokens("fennel", fixture.tokenPath);
     expect(await gone).toMatchObject({ code: 4003 });
+  });
+
+  it("disconnects a live runtime on demand with 4004 and drops its adapter", async () => {
+    const fixture = await open();
+    cleanup = fixture.close;
+    const { socket, next } = connect(fixture.url, fixture.token);
+    fixture.clients.push(socket);
+    await once(socket, "open");
+    await next();
+    const port = await waitFor(() => fixture.channel.portFor("fennel"));
+    expect(port).toBeGreaterThan(0);
+    const gone = closed(socket);
+    expect(fixture.channel.disconnect("fennel", "agent disabled")).toBe(true);
+    expect(await gone).toMatchObject({ code: 4004, reason: "agent disabled" });
+    expect(fixture.channel.connected("fennel")).toBe(false);
+    expect(fixture.channel.portFor("fennel")).toBeUndefined();
+    // a second disconnect has nothing left to close
+    expect(fixture.channel.disconnect("fennel")).toBe(false);
+    // and the adapter port is gone
+    await expect(fetch(`http://127.0.0.1:${port}/describe`)).rejects.toThrow();
+  });
+
+  it("closes a live socket on the heartbeat when its agent is disabled", async () => {
+    let allowed = true;
+    const fixture = await open({ heartbeatMs: 40, knownAgent: (id) => allowed && id === "fennel" });
+    cleanup = fixture.close;
+    const { socket, next } = connect(fixture.url, fixture.token);
+    fixture.clients.push(socket);
+    await once(socket, "open");
+    await next();
+    await waitFor(() => fixture.channel.portFor("fennel"));
+    const gone = closed(socket);
+    allowed = false;
+    expect(await gone).toMatchObject({ code: 4004 });
+    expect(fixture.channel.connected("fennel")).toBe(false);
   });
 });

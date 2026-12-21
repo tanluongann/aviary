@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fleet, loadFleet, parseFleet } from "../server/fleet.mjs";
+import { fleet, fleetAll, loadFleet, parseFleet, setHiddenAgents } from "../server/fleet.mjs";
 
 const dsh = (over: Record<string, unknown> = {}) => ({ id: "fennel", name: "Fennel", hue: 165, rpc: 9207, plugin: 9211, ...over });
 const other = (over: Record<string, unknown> = {}) => ({
@@ -33,7 +33,10 @@ const withFile = (body: unknown, run: (path: string) => void) => {
   }
 };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  setHiddenAgents(() => []);
+  vi.restoreAllMocks();
+});
 
 describe("the fleet roster is configuration, not code", () => {
   it("takes dsh and other entries; the old reach-in addresses are optional, not required", () => {
@@ -93,6 +96,27 @@ describe("the fleet roster is configuration, not code", () => {
       writeFileSync(file, "{ half an edit");
       expect(fleet(file).dsh.map((a) => a.id)).toEqual(["fennel"]);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("keeping the last good fleet roster"));
+    });
+  });
+
+  it("hides disabled agents from the live roster while fleetAll still sees them", () => {
+    withFile({ dsh: [dsh(), dsh({ id: "willow", name: "Willow", rpc: 9205, plugin: 9212 })], other: [other()] }, (file) => {
+      expect(fleet(file).dsh.map((a) => a.id)).toEqual(["fennel", "willow"]);
+      expect(fleet(file).other.map((a) => a.id)).toEqual(["coral"]);
+      expect(fleetAll(file).dsh.map((a) => a.id)).toEqual(["fennel", "willow"]);
+
+      setHiddenAgents(() => ["willow", "coral"]);
+      expect(fleet(file).dsh.map((a) => a.id)).toEqual(["fennel"]);
+      expect(fleet(file).other).toEqual([]);
+      // administration still sees the full roster so a disabled agent can be re-enabled
+      expect(fleetAll(file).dsh.map((a) => a.id)).toEqual(["fennel", "willow"]);
+      expect(fleetAll(file).other.map((a) => a.id)).toEqual(["coral"]);
+
+      setHiddenAgents(() => new Set(["fennel"]));
+      expect(fleet(file).dsh.map((a) => a.id)).toEqual(["willow"]);
+      setHiddenAgents(() => []);
+      expect(fleet(file).dsh.map((a) => a.id)).toEqual(["fennel", "willow"]);
+      expect(fleet(file).other.map((a) => a.id)).toEqual(["coral"]);
     });
   });
 });
