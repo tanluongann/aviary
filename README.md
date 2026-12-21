@@ -135,55 +135,55 @@ Feishu's own sessions are not hidden — DSH keeps one store and the window list
 SPEC.md                    the contract — model, connector API, UI, security, milestones
 DESIGN.md / PRODUCT.md     the visual world, and who this is for (one page each)
 TESTPLAN.md                every SPEC clause → the test that holds it
+docs/DEPLOY.md             deploying the bridge server: Node, systemd, TLS, auth, fleet, runtime tokens
 docs/HARNESS-API.md        the harness plugin contract (contract 1)
 docs/CONTENT-THEME.md      the --aviary-* theme handed to HTML content, and its skill
 docs/CONTENT-BRIDGE.md     the one text line an opted-in artifact may send back to its session
-docs/MULTI-USER.md         the identity direction; the interim /api/me stub is its first shape
+docs/MULTI-USER.md         authentication, people, grants, service accounts, threat model
 examples/rpg/              The Lantern Vault — an agent-run RPG that exercises the content channel
 src/                       the frontend (React + Vite, fixtures-first, one token file)
 server/                    the bridge: dist/ and /api on one origin — no CORS, no browser credentials
 harness-plugin/            dsh-aviary — DSH's side of the contract (a cordis plugin)
-aerie-plugin/              aviary — aerie's side (a python plugin), port 9218 over a loopback tunnel
-deploy/                    the systemd units and plugin configs that actually run on the hosts
+aerie-plugin/              aviary — aerie's side (a python plugin); outbound runtime channel, debug port 9218
+deploy/                    sample systemd unit and harness plugin configs
 tests/                     Vitest cases; a fixture is the same object a connector returns
 ```
 
 ## Run it
 
 One Node process serves the built UI and the API on the same origin, so the browser never holds a
-harness credential. It needs **Node 22.12+, 24, or 26+** (the Vite 8 / Vitest 5 toolchain does not ship Node 23/25 builds) — the DSH log fallback decompresses zstd with Node's
-own `zlib`, and on anything older the bridge fails at import, before it listens:
+harness credential. It needs **Node 22.12+, 24, or 26+** (the Vite 8 / Vitest 5 toolchain does not ship
+Node 23/25 builds) — the DSH log fallback decompresses zstd with Node's own `zlib`, and on anything
+older the bridge fails at import, before it listens:
 
 ```bash
+npm ci
 npm run build
-AVIARY_FLEET=/etc/aviary/fleet.json node server/app.mjs 4173   # http://<host>:4173/
+AVIARY_AUTH=off AVIARY_FLEET=server/fleet.example.json node server/app.mjs 4173   # http://127.0.0.1:4173/
 ```
 
-Voice input needs a secure context (`getUserMedia` does not exist on plain `http://`). On agent-host
-the HTTPS door is `sudo tailscale serve --bg --yes 4173` (Serve must be enabled once for the tailnet in
-the admin console); the LAN URL keeps working for text/media/stop and has no mic. The browser's own
-speech recognition is Chrome/Safari. This fleet's models take text, so the mic dictates; Firefox has no
-dictation at all. The macOS desktop shell has no Chromium speech service either, but there its mic
-transcribes recordings on release with the system Speech framework (first use asks for Speech
-Recognition permission; without the bundled helper it offers voice notes only), while the browser/PWA
-keeps live Web Speech dictation.
+`AVIARY_AUTH=off` is a loopback development door and is refused when `NODE_ENV=production`. The
+production setup — a systemd service behind an HTTPS reverse proxy, Better Auth/passkeys, the fleet
+roster, runtime tokens for outbound harness plugins, backups and upgrades — is documented in
+[`docs/DEPLOY.md`](docs/DEPLOY.md).
 
-The roster is required: `AVIARY_FLEET` points at the deployment's own file, and
-`server/fleet.example.json` shows its shape. Without one the bridge refuses to start rather than serve
-a guessed fleet.
+Voice input needs a secure context (`getUserMedia` does not exist on plain `http://`), so a deployment
+serves HTTPS (a TLS reverse proxy, or `tailscale serve` on a private host). The browser's own speech
+recognition is Chrome/Safari; Firefox has no dictation. The macOS desktop shell has no Chromium speech
+service either, but its bundled helper transcribes recordings on release with the system Speech
+framework (first use asks for Speech Recognition permission), while the browser/PWA keeps live Web
+Speech dictation.
 
-On agent-host it runs as `aviary.service` (`User=aviary`, `Restart=always`, `/etc/systemd/system/`).
-`curl -s localhost:4173/api/health` is the readiness check: `200` only when every rostered harness's
-plugin answers and can be read, `503` with the per-agent path otherwise. `curl -s localhost:4173/api/agents`
-is the detailed view that also says **how** each runtime is being read; `/healthz` is liveness only.
+## Sign-in and the human in the window
 
-## The human in the window
-
-Aviary assumes one signed-in person until OIDC lands. The bridge answers `GET /api/me` with the
-deployment's principal — by default a sample user (`Avery Quinn`, `admin`) with a placeholder
-avatar — and the window hydrates that user's preferences before it mounts. Override the assumption with `AVIARY_USER_ID`,
-`AVIARY_USER_NAME`, `AVIARY_USER_AVATAR` and `AVIARY_USER_ROLE` (`admin`/`member`). It is an assumed
-session, not authentication: the bridge is LAN/tailnet-only and every request is that person.
+The bridge authenticates people with its own local identity provider (Better Auth over SQLite:
+discoverable passkeys, admin-minted one-time sign-in links and, when SES is configured, emailed
+six-digit sign-in codes), or an external OIDC IdP when `AVIARY_AUTH=oidc`. The first admin and any
+seeded people are configured with `AVIARY_BOOTSTRAP_*`; after first boot, people, grants and sign-in
+links belong to the admin console (`/admin`). `GET /api/me` returns the signed-in person — their
+profile, role and preferences — and the window hydrates that user's preferences before it mounts.
+See [`docs/DEPLOY.md`](docs/DEPLOY.md) for setup and [`docs/MULTI-USER.md`](docs/MULTI-USER.md) for
+the access model.
 
 Preferences — scheme, text size, accent, rail and panel widths, the last selection, per-session colours
 and the agents hidden from the rail — live in `data/preferences.json` keyed by user id;
@@ -210,14 +210,16 @@ chat header is one band at every width.
 ## The fleet is configuration, and it is the deployment's
 
 The repo contains **no roster of anyone's agents**. The deployment owns a file — `AVIARY_FLEET`, normally
-`/etc/aviary/fleet.json` — describing its agents: each DSH agent's host, RPC and plugin port; each other
-agent's runtime (kind, host, instance, endpoint, ssh host, plugin port). Add or retire an agent by editing
-that file: the bridge re-reads it when it changes, so there is **no rebuild and no restart**. A malformed
-roster — bad JSON, a duplicate or unsafe id, a port that is not a port, a harness kind the bridge has no
-connector for — is refused loudly, and a later broken edit keeps the last good roster.
+`/etc/aviary/fleet.json` — describing its agents: each DSH agent's id, name and display host; each other
+agent's runtime (kind, host, instance, runtimeId). Legacy `rpc`/`plugin`/`endpoint`/`sshHost` fields are
+optional and validated if present. Add or retire an agent by editing that file: the bridge re-reads it
+when it changes, so there is **no rebuild and no restart**. A malformed roster — bad JSON, a duplicate or
+unsafe id, an invalid port, a harness kind the bridge has no connector for — is refused loudly, and a
+later broken edit keeps the last good roster.
 
 `server/fleet.example.json` is the shape, with two placeholder agents. Nothing in the code names a real
-agent, host or port; the connectors take every identity from the roster.
+agent, host or port; runtime tokens are minted separately and each plugin dials out to the bridge over
+the runtime channel ([`docs/DEPLOY.md`](docs/DEPLOY.md)).
 
 The fixtures under `tests/fixtures/` are test data: the tests load them, and the app never does.
 

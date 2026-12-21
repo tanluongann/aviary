@@ -1,5 +1,9 @@
 # Public hosting on DigitalOcean
 
+> For a manual single-server deployment (Node + systemd, TLS reverse proxy, authentication, roster
+> and runtime tokens), start with [`docs/DEPLOY.md`](../../docs/DEPLOY.md). This directory is an
+> optional Terraform reference for a DigitalOcean host plus an AWS delivery layer.
+
 This provisions a single droplet that runs the Aviary bridge behind Caddy, with a persistent
 DigitalOcean volume for `data/`. It is the infrastructure layer only: deploying a running instance
 and mirroring releases to it is a separate private CD outside this repository. Terraform has no
