@@ -27,8 +27,12 @@ the portrait when one exists — the agent's own appearance file image, or a per
 photo — falling back to the monogram on the agent/seed hue. Status is a small text badge, not a colour
 alone; errors sit inline in the dialog or detail. A list's empty, loading and filtered-no-results states
 are distinct, and the no-results state offers a clear-search action. Detail cards hold the profile,
-runtime & onboarding and service-account trust for an agent, or the profile, sign-in link and agent
-access for a person; the save button stays with its card and is disabled until something changed.
+the participant's own from/to access & interests matrix slices, runtime & onboarding and service-account
+trust for an agent, or the profile, the same matrix slices, sign-in link, agent access and status &
+removal for a person (disable/re-enable plus an inline-confirm remove, with the last active admin
+protected); the save button stays with its card and is disabled until something changed. The sign-in
+link uses the same link box as agent onboarding and keeps the one-time link for copying when mail is
+unavailable.
 The access &
 interests matrix has one cell per ordered pair of agents and users carrying category summaries
 (`access yes` / `access no`, `interests 5`) with a hover summary and one editor panel (access is a

@@ -157,6 +157,7 @@ export interface ControlPlane {
     principalId: string,
     patch: Partial<Pick<Principal, "displayName" | "email" | "emailVerified" | "role" | "status">>,
   ): Principal | undefined;
+  removePerson(input: { principalId: string; actor?: string }): { removed: true; id: string; person: Principal };
   markInvited(principalId: string, at?: string): Principal | undefined;
   setGrant(input: {
     agentId: string;

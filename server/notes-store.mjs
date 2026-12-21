@@ -511,6 +511,17 @@ export function deleteNote(userId, id) {
   return true;
 }
 
+/** Delete every note and attachment this person owns (when the admin removes the person). */
+export function removeUserNotes(userId) {
+  const all = readAll();
+  if (!Object.prototype.hasOwnProperty.call(all, userId)) return false;
+  const notes = notesOf(all, userId);
+  delete all[userId];
+  persist(all);
+  for (const note of notes) removeNoteBlobs(userId, note.id);
+  return true;
+}
+
 /** Resolve one attachment of an owned note to its blob and metadata, or undefined. */
 export function readAttachment(userId, noteId, attachmentId) {
   const note = getNote(userId, noteId);

@@ -3,13 +3,14 @@
 // sections — so running people and running agents feel like one console.
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import type { AdminPeople, AdminPerson, Capability, SignInLink } from "../types";
-import { createPasskeyLink, createPerson, listPeople, setGrant, updatePerson } from "../lib/admin";
+import type { AdminPeople, AdminPerson, A2AConsole, Capability, SignInLink } from "../types";
+import { createPasskeyLink, createPerson, getA2AConsole, listPeople, removePerson, setGrant, updatePerson } from "../lib/admin";
 import { Avatar } from "../ui/Avatar";
 import { Icon } from "../ui/Icon";
 import { SwitchRow } from "../ui/Switch";
 import { EmptyState, InlineNotice, LoadingState } from "../ui/Feedback";
 import { Button } from "../ui/primitives";
+import { AdminAccessSlices } from "./AdminAccessSlices";
 import {
   AdminBadge,
   AdminDetailHeader,
@@ -35,7 +36,6 @@ interface Draft {
   email: string;
   emailVerified: boolean;
   role: "admin" | "member";
-  status: "active" | "disabled";
 }
 
 interface SignInState extends Partial<SignInLink> {
@@ -48,13 +48,22 @@ const draftOf = (person: AdminPerson): Draft => ({
   email: person.email ?? "",
   emailVerified: person.emailVerified,
   role: person.role,
-  status: person.status,
 });
 
-export function PeoplePage({ onClose, embedded = false }: { onClose: () => void; embedded?: boolean }) {
+export function PeoplePage({
+  onClose,
+  embedded = false,
+  onOpenAccess,
+}: {
+  onClose: () => void;
+  embedded?: boolean;
+  onOpenAccess?: () => void;
+}) {
   const [data, setData] = useState<AdminPeople>();
+  const [consoleData, setConsoleData] = useState<A2AConsole>();
   const [selectedId, setSelectedId] = useState<string>();
   const [draft, setDraft] = useState<Draft>();
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
@@ -71,8 +80,12 @@ export function PeoplePage({ onClose, embedded = false }: { onClose: () => void;
 
   const load = useCallback(async () => {
     try {
-      const next = await listPeople();
+      const [next, matrix] = await Promise.all([
+        listPeople(),
+        getA2AConsole().catch(() => undefined),
+      ]);
       setData(next);
+      setConsoleData(matrix);
       setSelectedId((current) =>
         current && next.people.some((person) => person.id === current) ? current : next.people[0]?.id,
       );
@@ -97,6 +110,18 @@ export function PeoplePage({ onClose, embedded = false }: { onClose: () => void;
   }, [people, search]);
 
   const selected = people.find((person) => person.id === selectedId) ?? people[0];
+  const draftDirty = Boolean(
+    selected &&
+      draft &&
+      (draft.name !== selected.name ||
+        draft.email !== (selected.email ?? "") ||
+        draft.emailVerified !== selected.emailVerified ||
+        draft.role !== selected.role),
+  );
+  const activeAdmins = people.filter((person) => person.role === "admin" && person.status === "active");
+  const lastActiveAdmin = Boolean(
+    selected && selected.role === "admin" && selected.status === "active" && activeAdmins.length <= 1,
+  );
 
   useEffect(() => {
     setDraft(selected ? draftOf(selected) : undefined);
@@ -126,13 +151,62 @@ export function PeoplePage({ onClose, embedded = false }: { onClose: () => void;
     setError(undefined);
     setNotice(undefined);
     try {
-      await updatePerson(selected.id, draft);
+      await updatePerson(selected.id, {
+        name: draft.name,
+        email: draft.email,
+        emailVerified: draft.emailVerified,
+        role: draft.role,
+      });
       await load();
       setNotice("saved");
     } catch (cause) {
       setError(String((cause as Error)?.message ?? cause));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const setActive = async (active: boolean) => {
+    if (!selected || busy) return;
+    setBusy(true);
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      await updatePerson(selected.id, { status: active ? "active" : "disabled" });
+      await load();
+      setNotice(active ? "user enabled" : "user disabled");
+    } catch (cause) {
+      setError(String((cause as Error)?.message ?? cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeSelected = async () => {
+    if (!selected || busy) return;
+    const personId = selected.id;
+    setBusy(true);
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      await removePerson(personId);
+      setConfirmRemove(false);
+      if (signInState?.personId === personId) setSignInState(undefined);
+      await load();
+      setNotice("user removed");
+    } catch (cause) {
+      setError(String((cause as Error)?.message ?? cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copy = async (value: string) => {
+    try {
+      await navigator.clipboard?.writeText(value);
+      setNotice("copied");
+    } catch {
+      setError("could not use the clipboard; select the text instead");
     }
   };
 
@@ -296,7 +370,10 @@ export function PeoplePage({ onClose, embedded = false }: { onClose: () => void;
                     </>
                   }
                   selected={selected?.id === person.id}
-                  onClick={() => setSelectedId(person.id)}
+                  onClick={() => {
+                    setSelectedId(person.id);
+                    setConfirmRemove(false);
+                  }}
                   testId={`person-${person.id}`}
                 />
               ))
@@ -355,18 +432,6 @@ export function PeoplePage({ onClose, embedded = false }: { onClose: () => void;
                       <option value="admin">admin</option>
                     </select>
                   </AdminField>
-                  <AdminField label="status" htmlFor="person-status">
-                    <select
-                      id="person-status"
-                      value={draft.status}
-                      onChange={(event) =>
-                        setDraft({ ...draft, status: event.target.value === "disabled" ? "disabled" : "active" })
-                      }
-                    >
-                      <option value="active">active</option>
-                      <option value="disabled">disabled</option>
-                    </select>
-                  </AdminField>
                   <SwitchRow
                     label="email verified"
                     checked={draft.emailVerified}
@@ -378,12 +443,29 @@ export function PeoplePage({ onClose, embedded = false }: { onClose: () => void;
                   />
                 </div>
                 <div className="admin-form-actions">
-                  <Button variant="primary" onClick={() => void save()} disabled={busy} testId="person-save">
+                  <Button
+                    variant="primary"
+                    onClick={() => void save()}
+                    disabled={busy || !draftDirty}
+                    testId="person-save"
+                  >
                     save changes
                   </Button>
                   {!selected.bound && <span className="settings-hint">binds on the first sign-in with this email</span>}
                 </div>
               </AdminSection>
+
+              <AdminAccessSlices
+                data={consoleData}
+                actor={{
+                  kind: "human",
+                  id: selected.id,
+                  name: selected.name,
+                  ...(selected.avatar ? { avatar: selected.avatar } : {}),
+                  status: selected.status,
+                }}
+                onOpenMatrix={onOpenAccess}
+              />
 
               <AdminSection
                 title="sign-in"
@@ -398,17 +480,13 @@ export function PeoplePage({ onClose, embedded = false }: { onClose: () => void;
                   <>
                     <div className="admin-form-actions">
                       <Button
+                        variant={selected.bound ? "ghost" : "primary"}
                         onClick={() => void makePasskeyLink()}
                         disabled={busy || passkeyBusy}
                         testId="person-passkey-link"
                       >
                         send sign-in link
                       </Button>
-                      {signInState?.personId === selected.id && signInState.link && (
-                        <Button onClick={() => void navigator.clipboard?.writeText(signInState.link ?? "")}>
-                          copy
-                        </Button>
-                      )}
                     </div>
                     {selected.invitedAt && !selected.bound && (
                       <p className="settings-hint">
@@ -434,13 +512,29 @@ export function PeoplePage({ onClose, embedded = false }: { onClose: () => void;
                         )}
                         {signInState.error && <InlineNotice tone="danger">{signInState.error}</InlineNotice>}
                         {signInState.link && (
-                          <input
-                            className="people-link"
-                            readOnly
-                            value={signInState.link}
-                            aria-label="sign-in link"
-                            data-testid="passkey-link"
-                          />
+                          <div className="admin-onboarding-link" aria-label="sign-in link">
+                            <div className="admin-onboarding-link-head">
+                              <span className="admin-onboarding-link-label">sign-in link</span>
+                              {signInState.expiresIn && (
+                                <AdminBadge tone="warn">one time · expires in {signInState.expiresIn}</AdminBadge>
+                              )}
+                            </div>
+                            <input
+                              readOnly
+                              value={signInState.link}
+                              aria-label="sign-in link"
+                              data-testid="passkey-link"
+                            />
+                            <div className="admin-form-actions">
+                              <Button
+                                onClick={() => void copy(signInState.link ?? "")}
+                                testId="person-passkey-copy"
+                              >
+                                <Icon name="check" size={13} />
+                                copy link
+                              </Button>
+                            </div>
+                          </div>
                         )}
                       </>
                     )}
@@ -478,6 +572,65 @@ export function PeoplePage({ onClose, embedded = false }: { onClose: () => void;
                       </div>
                     );
                   })}
+                </div>
+              </AdminSection>
+
+              <AdminSection
+                title="status & removal"
+                icon="alert"
+                description="Disabling blocks sign-in and suspends this person's grants without deleting the account. Removing deletes the person, their grants, sign-in sessions and notes."
+              >
+                <SwitchRow
+                  label={`${selected.name} is active`}
+                  checked={selected.status === "active"}
+                  disabled={busy || lastActiveAdmin}
+                  onChange={(next) => void setActive(next)}
+                  ariaLabel={`${selected.name} is active`}
+                  testId="person-active-toggle"
+                />
+                {lastActiveAdmin && (
+                  <p className="settings-hint">
+                    The last active admin cannot be disabled or removed — promote another admin first.
+                  </p>
+                )}
+                <div className="admin-danger-row">
+                  {confirmRemove ? (
+                    <span className="note-delete-actions" role="group" aria-label="remove user">
+                      <span className="note-delete-word">Remove this user?</span>
+                      <Button
+                        variant="quiet"
+                        className="note-delete-cancel"
+                        onClick={() => setConfirmRemove(false)}
+                        disabled={busy}
+                        testId="person-remove-cancel"
+                      >
+                        cancel
+                      </Button>
+                      <Button
+                        className="note-delete-confirm"
+                        onClick={() => void removeSelected()}
+                        disabled={busy}
+                        testId="person-remove-confirm"
+                      >
+                        {busy ? "removing…" : "remove"}
+                      </Button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="content-home-close"
+                      onClick={() => setConfirmRemove(true)}
+                      disabled={busy || lastActiveAdmin}
+                      data-testid="person-remove"
+                    >
+                      <Icon name="trash" size={11} />
+                      remove user
+                    </button>
+                  )}
+                  <p className="settings-hint">
+                    Removes this person, their agent grants, sign-in sessions and notes from Aviary. This
+                    cannot be undone.
+                  </p>
                 </div>
               </AdminSection>
             </div>

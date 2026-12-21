@@ -43,6 +43,11 @@ export const createPerson = (input: {
     body: JSON.stringify(input),
   });
 
+export const removePerson = (id: string) =>
+  request<{ removed: boolean; id: string }>(`/api/admin/people/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+
 export const updatePerson = (
   id: string,
   patch: Partial<{

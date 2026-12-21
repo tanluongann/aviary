@@ -89,7 +89,11 @@ standalone onboarding page follows the client's tokens, typography, logo and lig
 The agent details panel also shows that agent's own slices of the access & interests matrix: the
 `from` slice (who it may message and the topics it expects from each peer) and the `to` slice (who
 may message it and what each peer expects from it), including channel-off and read-grant notes, with
-an action to open the full matrix.
+an action to open the full matrix. The Users section mirrors the same grammar: a person's details
+carry the same from/to matrix slices, a link-style sign-in card (with copy-link fallback), agent
+access grants, and a status & removal card — active/disabled via a switch and removal with inline
+confirmation (`PATCH`/`DELETE /api/admin/people/:id`, human-admin only). Removing a person deletes
+their grants, sign-in sessions and notes; the last active admin cannot be disabled or removed.
 
 **2026-12-10: identity moved into Aviary (Better Auth).** The primary human provider is now
 **Better Auth over SQLite** (`AVIARY_AUTH=better`): passkeys are created and asserted on Aviary's own

@@ -16,7 +16,7 @@ const ROUTES = {
   people: "GET /api/admin/people",
   grants: "PUT|DELETE /api/admin/agents/:id/grants/:principalId {caps}",
   signInLink: "POST /api/admin/people/:id/passkey-link",
-  peopleWrite: "POST /api/admin/people · PATCH /api/admin/people/:id",
+  peopleWrite: "POST /api/admin/people · PATCH|DELETE /api/admin/people/:id",
   policy: "GET /api/admin/a2a/policy · PUT (whole document) · PATCH (targeted edit)",
   console: "GET /api/admin/a2a/console",
 };
@@ -31,7 +31,7 @@ const CONFIGURATION = [
 
 /** Who decides what only a person may: identity and trust. */
 const HUMAN_ONLY = [
-  "create people or change a person's role or status",
+  "create, change or remove people and their roles or status",
   "mint a sign-in link for a person",
   "grant or revoke a service account, including its own",
   "disable, re-enable or remove an agent",

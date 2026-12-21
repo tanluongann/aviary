@@ -96,5 +96,6 @@ export function updateNote(
   now?: number | string | Date,
 ): StoredNote;
 export function deleteNote(userId: string, id: string): boolean;
+export function removeUserNotes(userId: string): boolean;
 export function readAttachment(userId: string, noteId: string, attachmentId: string): NoteFile | undefined;
 export function readArtifact(userId: string, noteId: string, artifactId: string): NoteFile | undefined;

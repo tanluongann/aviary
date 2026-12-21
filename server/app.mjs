@@ -25,7 +25,7 @@ import { pushHiddenFor, sessionIsSensitive } from "./privacy.mjs";
 import { connector as aerieConnector } from "./aerie.mjs";
 import { channelPortFor, createRuntimeChannel, legacyEnabled } from "./runtime-channel.mjs";
 import { CONTROL_PLANE_URL, CURRENT_USER, mergeAcks, mergeReads, readAcks, readPreferences, readReads, writePreferences } from "./user-store.mjs";
-import { appendItem, createNote, deleteNote, getNote, listNotes, readArtifact, readAttachment, updateNote } from "./notes-store.mjs";
+import { appendItem, createNote, deleteNote, getNote, listNotes, readArtifact, readAttachment, removeUserNotes, updateNote } from "./notes-store.mjs";
 import { selfSession, selfSessionSummary } from "./self-sessions.mjs";
 import { createControlPlane } from "./control-plane.mjs";
 import { createPush } from "./push.mjs";
@@ -2817,10 +2817,22 @@ const server = createServer(async (req, res) => {
     const personRoute = url.pathname.match(/^\/api\/admin\/people\/([^/]+)$/);
     if (personRoute) {
       requireHumanAdmin();
-      if (req.method !== "PATCH") return json(res, 405, { error: "use PATCH" });
+      if (req.method !== "PATCH" && req.method !== "DELETE") {
+        return json(res, 405, { error: "use PATCH or DELETE" });
+      }
       const id = decodeURIComponent(personRoute[1]);
       const target = controlPlane.findById(id);
       if (!target || target.kind !== "user") return json(res, 404, { error: "no such person" });
+      if (req.method === "DELETE") {
+        try {
+          controlPlane.removePerson({ principalId: id, actor: adminActor });
+          const notes = removeUserNotes(id);
+          controlPlane.audit("person.remove.notes", adminActor, id, { removed: notes });
+          return json(res, 200, { removed: true, id });
+        } catch (error) {
+          return json(res, Number(error?.status) || 400, { error: String(error?.message ?? error) });
+        }
+      }
       const body = (await readJson(req)) ?? {};
       const state = controlPlane.snapshot();
       const activeAdmins = state.principals.filter(

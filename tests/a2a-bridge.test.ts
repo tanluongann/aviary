@@ -834,6 +834,17 @@ describe("the Aviary communication hub through the bridge", () => {
       const opsRestored = await api("PATCH", "/api/admin/agents/ops", { serviceAccount: true });
       expect(opsRestored.body).toMatchObject({ agent: { id: "ops", serviceAccount: true }, changed: true });
       expect((await api("GET", "/api/admin", undefined, opsToken)).status).toBe(200);
+      // People remain a human's decision: a service account cannot remove a person.
+      expect((await api("DELETE", "/api/admin/people/avery", undefined, opsToken)).status).toBe(403);
+
+      // A human administrator can remove a person; the last active admin is protected.
+      expect((await api("DELETE", "/api/admin/people/avery")).status).toBe(400);
+      expect((await api("POST", "/api/admin/people", { id: "tempuser", name: "Temp User" })).status).toBe(201);
+      const removedPerson = await api("DELETE", "/api/admin/people/tempuser");
+      expect(removedPerson.status, logs).toBe(200);
+      expect(removedPerson.body).toMatchObject({ removed: true, id: "tempuser" });
+      expect((await api("GET", "/api/admin/people")).body.people.some((person: any) => person.id === "tempuser")).toBe(false);
+      expect((await api("DELETE", "/api/admin/people/tempuser")).status).toBe(404);
 
       // The audit names the agent, so a person's actions and a service account's never blur.
       const audit = readFileSync(join(root, "audit.jsonl"), "utf8")

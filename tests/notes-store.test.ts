@@ -324,6 +324,21 @@ describe("the notes store", () => {
     expect(store.createNote("someone-else", stamp).id).toMatch(/^note_/);
   });
 
+  it("removes every note and attachment a deleted person owned without touching others", () => {
+    const owner = store.createNote("leaving", at(0));
+    store.appendItem(
+      "leaving",
+      owner.id,
+      { files: [{ name: "keepme.txt", mime: "text/plain", data: b64("hello") }] },
+      at(1),
+    );
+    const other = store.createNote("staying", at(0));
+    expect(store.removeUserNotes("leaving")).toBe(true);
+    expect(store.removeUserNotes("leaving")).toBe(false);
+    expect(store.listNotes("leaving")).toEqual([]);
+    expect(store.listNotes("staying").map((note) => note.id)).toContain(other.id);
+  });
+
   it("writes atomically at 0600 and tolerates a corrupted file as empty", () => {
     const note = store.createNote("filecheck", at(0));
     expect(statSync(file).mode & 0o777).toBe(0o600);

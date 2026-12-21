@@ -136,7 +136,7 @@ export function AdminConsole({
           ) : section === "agents" ? (
             <AdminAgents onOpenAccess={() => onSection("access")} />
           ) : section === "users" ? (
-            <PeoplePage embedded onClose={onBack} />
+            <PeoplePage embedded onClose={onBack} onOpenAccess={() => onSection("access")} />
           ) : (
             <AdminMatrix />
           )}

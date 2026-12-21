@@ -274,6 +274,28 @@ export function createControlPlane({
     return principal;
   };
 
+  /** Delete a person, their grants and their sessions; the last active admin cannot be removed. */
+  const removePerson = ({ principalId, actor = "admin" }) => {
+    const state = read();
+    const index = state.principals.findIndex((entry) => entry.id === principalId && entry.kind === "user");
+    if (index < 0) throw Object.assign(new Error("no such person"), { status: 404 });
+    const person = state.principals[index];
+    if (person.role === "admin" && person.status === "active") {
+      const activeAdmins = state.principals.filter(
+        (entry) => entry.kind === "user" && entry.role === "admin" && entry.status === "active",
+      );
+      if (activeAdmins.length <= 1) throw Object.assign(new Error("this is the last active admin"), { status: 400 });
+    }
+    state.principals.splice(index, 1);
+    state.grants = state.grants.filter((grant) => grant.principalId !== principalId);
+    for (const [key, session] of Object.entries(state.sessions)) {
+      if (session?.principalId === principalId) delete state.sessions[key];
+    }
+    write(state);
+    audit("person.remove", String(actor), principalId, { role: person.role });
+    return { removed: true, id: principalId, person };
+  };
+
   /** Remember when an admin last sent this person a sign-in link (never the link itself). */
   const markInvited = (principalId, at = iso(now())) => {
     const state = read();
@@ -824,6 +846,7 @@ export function createControlPlane({
     addPrincipal,
     addGrant,
     updatePrincipal,
+    removePerson,
     markInvited,
     setGrant,
     removeGrant,

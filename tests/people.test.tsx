@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PeoplePage } from "../src/components/PeoplePage";
-import type { AdminPeople, AdminPerson } from "../src/types";
+import type { AdminPeople, AdminPerson, A2AConsole } from "../src/types";
 
 const base: AdminPeople = {
   people: [
@@ -74,7 +74,8 @@ describe("PeoplePage", () => {
     expect(JSON.parse(String(put?.init?.body))).toEqual({ caps: ["read"] });
 
     const email = screen.getByDisplayValue("blair@example.com");
-    fireEvent.change(email, { target: { value: "blair@example.com" } });
+    expect(screen.getByTestId("person-save")).toBeDisabled();
+    fireEvent.change(email, { target: { value: "blair@new.example.com" } });
     fireEvent.click(screen.getByTestId("person-save"));
     await waitFor(() =>
       expect(
@@ -85,7 +86,7 @@ describe("PeoplePage", () => {
       (call) => call.url === "/api/admin/people/blair" && call.init?.method === "PATCH",
     );
     expect(JSON.parse(String(patch?.init?.body))).toMatchObject({
-      email: "blair@example.com",
+      email: "blair@new.example.com",
     });
 
     fireEvent.click(screen.getByTestId("person-passkey-link"));
@@ -187,6 +188,8 @@ describe("PeoplePage", () => {
   });
 
   it("shows why an email was not sent and keeps the link for copying", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       if (url === "/api/admin/people" && !init?.method) return json(base);
@@ -207,5 +210,163 @@ describe("PeoplePage", () => {
     fireEvent.click(screen.getByTestId("person-passkey-link"));
     expect(await screen.findByTestId("passkey-link")).toHaveValue("https://aviary.example/sign-in?token=copy-me");
     expect(await screen.findByText(/email was not sent: email is not configured/)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("person-passkey-copy"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://aviary.example/sign-in?token=copy-me"));
+  });
+
+  it("shows the person's own slices of the access & interests matrix, from and to them", async () => {
+    const matrix: A2AConsole = {
+      agents: [
+        {
+          id: "fennel",
+          name: "Fennel",
+          online: true,
+          hasProfile: true,
+          profile: { id: "fennel", role: "ops", introduction: "Runs the fleet.", skills: [], expertise: [] },
+          interests: {},
+        },
+      ],
+      humans: [
+        { id: "avery", name: "Avery" },
+        { id: "blair", name: "Blair" },
+      ],
+      policy: {
+        version: 1,
+        enabled: true,
+        owner: "avery",
+        sharingMatrix: {
+          owner: "avery",
+          never_share: [],
+          cells: [
+            { from_agent: "fennel", to: { user: "blair" } },
+            { from_user: "blair", to: { user: "avery", agent: "fennel" } },
+            { from_user: "blair", to: { user: "avery" } },
+          ],
+        },
+        interests: {
+          blair: { wantsFrom: { fennel: ["design"], avery: ["fleet"] } },
+          fennel: { wantsFrom: { blair: ["review"] } },
+        },
+        externalPeers: [],
+      },
+      matrix: {
+        rows: [
+          {
+            from: "fennel",
+            cells: [
+              { to: "blair", toKind: "human", outbound: { allowed: true }, canMessage: true },
+              { to: "avery", toKind: "human", outbound: null, canMessage: false, reason: "no_matrix_cell" },
+            ],
+          },
+          {
+            from: "blair",
+            fromKind: "human",
+            cells: [
+              { to: "fennel", toKind: "agent", outbound: { allowed: true }, canMessage: true },
+              { to: "avery", toKind: "human", outbound: { allowed: true }, canMessage: true },
+            ],
+          },
+          {
+            from: "avery",
+            fromKind: "human",
+            cells: [
+              { to: "blair", toKind: "human", outbound: null, canMessage: false, reason: "no_matrix_cell" },
+              { to: "fennel", toKind: "agent", outbound: null, canMessage: false, reason: "no_matrix_cell" },
+            ],
+          },
+        ],
+      },
+    };
+    vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === "/api/admin/people") return json(base);
+      if (url === "/api/admin/a2a/console") return json(matrix);
+      return json({ error: "unexpected" }, 500);
+    });
+    const onOpenAccess = vi.fn();
+    render(<PeoplePage onClose={() => undefined} onOpenAccess={onOpenAccess} />);
+    fireEvent.click(await screen.findByTestId("person-blair"));
+
+    const fromFennel = await screen.findByTestId("user-access-from-blair-fennel");
+    expect(fromFennel).toHaveTextContent("access yes");
+    expect(fromFennel).toHaveTextContent("interests: design");
+    expect(screen.getByTestId("user-access-from-blair-avery")).toHaveTextContent("access yes");
+    expect(screen.getByTestId("user-access-from-blair-avery")).toHaveTextContent("interests: fleet");
+
+    const toFennel = screen.getByTestId("user-access-to-blair-fennel");
+    expect(toFennel).toHaveTextContent("access yes");
+    expect(toFennel).toHaveTextContent("interests: review");
+    expect(screen.getByTestId("user-access-to-blair-avery")).toHaveTextContent("access no");
+
+    fireEvent.click(screen.getByTestId("open-access-blair"));
+    expect(onOpenAccess).toHaveBeenCalled();
+  });
+
+  it("disables, re-enables and removes a user, while the last active admin stays protected", async () => {
+    const status: Record<string, "active" | "disabled"> = { avery: "active", blair: "active" };
+    let removed = false;
+    const calls: Array<{ url: string; method: string; body: any }> = [];
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ url, method, body });
+      if (url === "/api/admin/people" && method === "GET") {
+        return json({
+          ...base,
+          people: base.people
+            .filter((person) => !removed || person.id !== "blair")
+            .map((person) => ({ ...person, status: status[person.id] ?? person.status })),
+        });
+      }
+      if (url === "/api/admin/people/blair" && method === "PATCH") {
+        status.blair = body.status;
+        return json({ person: { ...base.people[1], status: status.blair } });
+      }
+      if (url === "/api/admin/people/blair" && method === "DELETE") {
+        removed = true;
+        return json({ removed: true, id: "blair" });
+      }
+      if (url === "/api/admin/a2a/console") return json({ error: "unavailable" }, 500);
+      return json({ error: "unexpected" }, 500);
+    });
+    render(<PeoplePage onClose={() => undefined} />);
+    // avery is the only active admin: both status toggle and remove are disabled
+    expect(await screen.findByTestId("person-avery")).toBeInTheDocument();
+    expect(screen.getByTestId("person-active-toggle")).toBeDisabled();
+    expect(screen.getByTestId("person-remove")).toBeDisabled();
+    expect(screen.getByText(/last active admin cannot be disabled or removed/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("person-blair"));
+    expect(await screen.findByTestId("person-active-toggle")).toBeChecked();
+    fireEvent.click(screen.getByTestId("person-active-toggle"));
+    await waitFor(() =>
+      expect(calls.find((call) => call.url === "/api/admin/people/blair" && call.method === "PATCH")?.body).toEqual({
+        status: "disabled",
+      }),
+    );
+    expect(await screen.findByText("user disabled")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("person-active-toggle")).not.toBeChecked());
+    expect(screen.getByTestId("person-blair")).toHaveTextContent("disabled");
+
+    fireEvent.click(screen.getByTestId("person-active-toggle"));
+    await waitFor(() =>
+      expect(calls.filter((call) => call.url === "/api/admin/people/blair" && call.method === "PATCH").at(-1)?.body).toEqual({
+        status: "active",
+      }),
+    );
+    expect(await screen.findByText("user enabled")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("person-remove"));
+    expect(screen.getByRole("group", { name: "remove user" })).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("person-remove-cancel"));
+    expect(screen.queryByTestId("person-remove-confirm")).toBeNull();
+    fireEvent.click(screen.getByTestId("person-remove"));
+    fireEvent.click(screen.getByTestId("person-remove-confirm"));
+    await waitFor(() =>
+      expect(calls.some((call) => call.url === "/api/admin/people/blair" && call.method === "DELETE")).toBe(true),
+    );
+    expect(await screen.findByText("user removed")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId("person-blair")).toBeNull());
   });
 });

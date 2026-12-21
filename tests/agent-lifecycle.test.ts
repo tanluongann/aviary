@@ -132,6 +132,32 @@ describe("agent lifecycle", () => {
     expect(() => plane.removeAgent({ agentId: "willow" })).toThrow(/no such registry agent/);
   });
 
+  it("removes a person with their grants and sessions while protecting the last active admin", () => {
+    const { plane } = freshPlane();
+    plane.addPrincipal({ id: "avery", displayName: "Avery", role: "admin" });
+    plane.addPrincipal({ id: "blair", displayName: "Blair", role: "member" });
+    plane.createAgent({ id: "scout", name: "Scout" });
+    plane.addGrant({ agentId: "scout", principalId: "blair", caps: ["read", "send"] });
+    const session = plane.createSession("blair");
+    expect(plane.principalBySession(session.secret)?.id).toBe("blair");
+
+    expect(() => plane.removePerson({ principalId: "avery", actor: "avery" })).toThrow(/last active admin/);
+    const removed = plane.removePerson({ principalId: "blair", actor: "avery" });
+    expect(removed).toMatchObject({ removed: true, id: "blair" });
+    expect(plane.findById("blair")).toBeUndefined();
+    expect(plane.principalBySession(session.secret)).toBeUndefined();
+    expect(plane.snapshot().grants.filter((grant: any) => grant.principalId === "blair")).toEqual([]);
+    expect(() => plane.removePerson({ principalId: "nobody" })).toThrow(/no such person/);
+
+    // With a second active admin, removing the first is allowed.
+    plane.addPrincipal({ id: "carol", displayName: "Carol", role: "admin" });
+    expect(plane.removePerson({ principalId: "avery", actor: "carol" })).toMatchObject({
+      removed: true,
+      id: "avery",
+    });
+    expect(plane.findById("avery")).toBeUndefined();
+  });
+
   it("documents lifecycle routes and keeps them a human-only decision in the admin guide", () => {
     const service = adminGuide({
       principal: { id: "ops", kind: "agent", role: "admin", serviceAccount: true, trustSource: "deployment" },

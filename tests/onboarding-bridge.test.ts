@@ -196,6 +196,16 @@ describe("human onboarding through the bridge", () => {
       expect(resent.status, JSON.stringify(resent.body)).toBe(201);
       expect(resent.body).toMatchObject({ expiresIn: "30m", kind: "sign-in", emailed: false });
       expect(typeof resent.body.link).toBe("string");
+
+      // Removing a person deletes their access; the last active admin cannot be removed.
+      expect((await apiCall(bridge.base, "DELETE", "/api/admin/people/avery", adminCookie)).status).toBe(400);
+      expect((await apiCall(bridge.base, "DELETE", "/api/admin/people/nobody", adminCookie)).status).toBe(404);
+      const removedLuna = await apiCall(bridge.base, "DELETE", "/api/admin/people/luna", adminCookie);
+      expect(removedLuna.status, JSON.stringify(removedLuna.body)).toBe(200);
+      expect(removedLuna.body).toMatchObject({ removed: true, id: "luna" });
+      const afterRemove = await apiCall(bridge.base, "GET", "/api/admin/people", adminCookie);
+      expect(afterRemove.body.people.some((person: any) => person.id === "luna")).toBe(false);
+      expect((await apiCall(bridge.base, "GET", "/api/me", lunaCookie)).status).toBe(403);
     } finally {
       await stopBridge(bridge.child);
     }
