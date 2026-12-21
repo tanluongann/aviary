@@ -277,6 +277,8 @@ describe("the runtime channel", () => {
     const gone = closed(socket);
     allowed = false;
     expect(await gone).toMatchObject({ code: 4004 });
+    // the client's close event can land before the server's own close handler drops the entry
+    await waitFor(() => (fixture.channel.connected("fennel") ? undefined : true));
     expect(fixture.channel.connected("fennel")).toBe(false);
   });
 });
