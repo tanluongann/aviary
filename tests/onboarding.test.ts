@@ -1,0 +1,65 @@
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { onboardingGuide, onboardingPageHtml, readPluginBundle } from "../server/onboarding.mjs";
+import { extractOnboardingToken } from "../harness-plugin/enroll.mjs";
+
+describe("agent onboarding link", () => {
+  it("documents the claim / script / inspect / plugin endpoints and bootstrap", () => {
+    const guide = onboardingGuide("https://aviary.example/");
+    expect(guide).toMatchObject({
+      contract: 1,
+      kind: "aviary-agent-onboarding",
+      endpoints: {
+        claim: { method: "POST", path: "https://aviary.example/api/onboard" },
+        script: { method: "GET", path: "https://aviary.example/api/onboarding/enroll.mjs" },
+        inspect: { method: "POST", path: "https://aviary.example/api/onboarding/inspect" },
+        plugin: { method: "POST", path: "https://aviary.example/api/onboarding/plugin" },
+      },
+    });
+    expect(String((guide as any).bootstrap)).toContain("enroll.mjs");
+    expect(String((guide as any).bootstrap)).toContain("mktemp");
+    // The first message is sent with the client under its own name, `aviary`.
+    expect((guide as any).steps.at(-1)).toContain("`aviary agents`");
+    // The plugin is installed before the one-time link is claimed, so a failed setup can be retried.
+    expect((guide as any).steps[0]).toMatch(/install/i);
+    expect((guide as any).steps[1]).toMatch(/claim/i);
+    expect(JSON.stringify(guide)).not.toMatch(/\ba2a agents\b/);
+  });
+
+  it("serves an onboarding page that reads the link token from the fragment", () => {
+    const html = onboardingPageHtml("https://aviary.example");
+    expect(html).toContain("agent onboarding");
+    expect(html).toContain("location.hash");
+    expect(html).toContain("/api/onboarding/inspect");
+    expect(html).toContain("mktemp");
+  });
+
+  it("extracts the token from a fragment, query or /enroll/<token> link", () => {
+    expect(extractOnboardingToken("https://aviary.example/api/onboarding#secret-token")).toEqual({
+      token: "secret-token",
+      origin: "https://aviary.example",
+    });
+    expect(extractOnboardingToken("https://aviary.example/enroll#legacy-token").token).toBe("legacy-token");
+    expect(extractOnboardingToken("https://aviary.example/api/onboarding?token=q-token").token).toBe("q-token");
+    expect(extractOnboardingToken("https://aviary.example/enroll/path-token").token).toBe("path-token");
+    expect(() => extractOnboardingToken("https://aviary.example/api/onboarding")).toThrow(/no token/);
+    expect(() => extractOnboardingToken("not a link")).toThrow(/not a URL/);
+  });
+
+  it("bundles the plugin files needed to deploy a DSH runtime", () => {
+    const dir = mkdtempSync(join(tmpdir(), "aviary-plugin-"));
+    mkdirSync(join(dir, "lib"), { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "dsh-aviary", version: "1.2.3" }));
+    writeFileSync(join(dir, "lib/index.js"), "export function apply() {}\n");
+    writeFileSync(join(dir, "lib/rpc.js"), "export const rpc = {};\n");
+    // The messaging client travels with the plugin under its own name.
+    writeFileSync(join(dir, "aviary.py"), "#!/usr/bin/env python3\n");
+    writeFileSync(join(dir, "aviary.mjs"), "#!/usr/bin/env node\n");
+    const bundle = readPluginBundle(dir);
+    expect(bundle.package).toBe("dsh-aviary");
+    expect(bundle.version).toBe("1.2.3");
+    expect(Object.keys(bundle.files).sort()).toEqual(["aviary.mjs", "aviary.py", "lib/index.js", "lib/rpc.js", "package.json"]);
+  });
+});

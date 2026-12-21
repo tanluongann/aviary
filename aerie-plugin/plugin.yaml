@@ -1,0 +1,10 @@
+name: aviary
+version: 0.1.0
+entry: plugin.py:AviaryPlugin
+capabilities:
+  - harness-api
+  - sessions
+  - transcript
+  - approvals
+  - interrupt
+description: Aviary harness API (contract 1) on a loopback port — the window reads aerie's own model instead of SQL over SSH.

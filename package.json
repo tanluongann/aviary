@@ -1,0 +1,50 @@
+{
+  "name": "aviary",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
+  },
+  "description": "Web front door for agent harnesses — UI-first, fixtures before connectors",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:aerie-plugin": "python3 -m unittest discover -s aerie-plugin -p 'test_*.py'",
+    "typecheck": "tsc --noEmit",
+    "serve": "node server/app.mjs 4173",
+    "serve:fixtures": "node server/app.mjs 4173"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1190.0",
+    "@aws-sdk/client-sesv2": "^3.1194.0",
+    "@aws-sdk/s3-request-presigner": "^3.1190.0",
+    "@better-auth/passkey": "^1.7.30",
+    "@fontsource-variable/geist-mono": "^5.3.1",
+    "@fontsource-variable/inter": "^5.3.1",
+    "@simplewebauthn/browser": "^13.3.0",
+    "better-auth": "^1.7.30",
+    "better-sqlite3": "^13.2.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "web-push": "^4.0.0",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^6.4.8",
+    "@testing-library/react": "^16.0.1",
+    "@testing-library/user-event": "^14.5.2",
+    "@types/node": "^26.6.11",
+    "@types/react": "^18.3.5",
+    "@types/react-dom": "^18.3.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.3.1",
+    "jsdom": "^25.0.0",
+    "typescript": "^5.5.4",
+    "vite": "^8.4.3",
+    "vitest": "^5.1.2"
+  }
+}

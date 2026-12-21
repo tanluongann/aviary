@@ -1,0 +1,61 @@
+name: deploy
+
+# Manual only. Builds the app and deploys it to the full-AWS origin: UI to S3 + CloudFront, and the
+# server bundle to the EC2 bridge over SSM (no SSH, no DigitalOcean dependency).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+      AVIARY_DOMAIN: ${{ vars.AVIARY_DOMAIN }}
+      AVIARY_APP_BUCKET: ${{ vars.AVIARY_APP_BUCKET }}
+      AVIARY_FILES_BUCKET: ${{ vars.AVIARY_FILES_BUCKET }}
+      AVIARY_CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.AVIARY_CLOUDFRONT_DISTRIBUTION_ID }}
+      AVIARY_ORIGIN_INSTANCE_ID: ${{ vars.AVIARY_ORIGIN_INSTANCE_ID }}
+      # Deployment service accounts, by token hash: `<id>=<sha256>,…`. A hash cannot authenticate
+      # anyone, so it is a variable, not a secret; empty names none.
+      AVIARY_SERVICE_ACCOUNTS: ${{ vars.AVIARY_SERVICE_ACCOUNTS }}
+      # Sign-in email through SES and the two link lifetimes (minutes). Every value has a default and
+      # can be overridden with a repository variable without code changes.
+      AVIARY_EMAIL_FROM: ${{ vars.AVIARY_EMAIL_FROM || 'Aviary <no-reply@aviary.example.com>' }}
+      AVIARY_EMAIL_REGION: ${{ vars.AVIARY_EMAIL_REGION || 'ap-northeast-1' }}
+      AVIARY_SIGNIN_TTL_MINUTES: ${{ vars.AVIARY_SIGNIN_TTL_MINUTES || '30' }}
+      AVIARY_AGENT_ONBOARDING_TTL_MINUTES: ${{ vars.AVIARY_AGENT_ONBOARDING_TTL_MINUTES || '60' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build
+
+      - name: Upload UI to S3 and invalidate CloudFront
+        run: ./infra/terraform/upload-ui.sh dist "$AVIARY_APP_BUCKET" "$AVIARY_CLOUDFRONT_DISTRIBUTION_ID"
+
+      - name: Deploy server to the AWS origin over SSM
+        run: |
+          tar -czf /tmp/aviary-app.tgz server dist harness-plugin package.json package-lock.json
+          ./infra/terraform/deploy-origin.sh "$AVIARY_ORIGIN_INSTANCE_ID" "$AVIARY_FILES_BUCKET" /tmp/aviary-app.tgz "$AWS_REGION" "$AVIARY_SERVICE_ACCOUNTS" "$AVIARY_EMAIL_FROM" "$AVIARY_EMAIL_REGION" "$AVIARY_SIGNIN_TTL_MINUTES" "$AVIARY_AGENT_ONBOARDING_TTL_MINUTES"
+
+      - name: Public health check
+        if: env.AVIARY_DOMAIN != ''
+        run: curl -fsS --retry 12 --retry-delay 3 "https://$AVIARY_DOMAIN/healthz"

@@ -1,0 +1,16 @@
+/* Agent tags: a feature sheet of its own, imported after the app's. Tags are words, not pills (the
+   rail's chip rule): a label the agent and its admins share. Only the person who may edit sees the
+   quiet × and the add field; everyone else sees the same words without controls. */
+
+.agent-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-width: 0; }
+.agent-tag { display: inline-flex; align-items: center; gap: 2px; min-width: 0; line-height: 20px; }
+.agent-tags .tag { font-size: var(--text-sm); }
+.agent-tag-remove { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; color: var(--text-faint); }
+@media (hover: hover) { .agent-tag-remove:hover:not(:disabled) { background: var(--fill-selected); color: var(--text); } }
+.agent-tag-remove:disabled { opacity: 0.5; cursor: default; }
+.agent-tag-form { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.agent-tag-input { width: 9rem; min-height: 26px; padding: 0 var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); color: var(--text); font: inherit; font-size: var(--text-sm); }
+.agent-tag-error { margin: var(--space-1) 0 0; color: var(--danger); font-size: var(--text-xs); }
+.agent-tags .chip { min-height: 22px; padding: 0 var(--space-2); border-radius: var(--radius-sm); background: var(--fill-hover); color: var(--text-muted); font-weight: 500; }
+@media (hover: hover) { .agent-tags .chip-interactive:hover { background: var(--fill-selected); color: var(--text); } }
+.agent-tags .chip:disabled { opacity: 0.5; cursor: default; }

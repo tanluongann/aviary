@@ -1,0 +1,68 @@
+plugins {
+  id 'com.android.application'
+}
+
+// The signing key is supplied by CI (or a local signing/aviary.p12); nothing secret lives in git.
+def keystorePath = System.getenv('ANDROID_KEYSTORE_PATH') ?: 'signing/aviary.p12'
+def keystore = rootProject.file(keystorePath)
+def hasKeystore = keystore.exists()
+
+def aviaryHost = (project.findProperty('aviaryHost') ?: System.getenv('AVIARY_DOMAIN') ?: 'aviary.example.com').toString().trim()
+if (!aviaryHost) aviaryHost = 'aviary.example.com'
+
+def aviaryVersionName = (project.findProperty('aviaryVersion') ?: '0.3.3').toString()
+def aviaryVersionParts = aviaryVersionName.replaceFirst('^[vV]', '').split('\\.').collect {
+  it.replaceFirst('[^0-9].*$', '').toInteger()
+}
+while (aviaryVersionParts.size() < 3) {
+  aviaryVersionParts << 0
+}
+def aviaryVersionCode
+if (project.hasProperty('aviaryVersionCode')) {
+  aviaryVersionCode = project.findProperty('aviaryVersionCode').toString().toInteger()
+} else {
+  aviaryVersionCode = aviaryVersionParts[0] * 10000 + aviaryVersionParts[1] * 100 + aviaryVersionParts[2]
+}
+
+android {
+  namespace 'com.aviary.app'
+  compileSdk 36
+
+  defaultConfig {
+    applicationId 'com.aviary.app'
+    minSdk 24
+    targetSdk 35
+    versionCode aviaryVersionCode
+    versionName aviaryVersionName
+    manifestPlaceholders = [aviaryHost: aviaryHost]
+    resValue 'string', 'asset_statements', '[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"web","site":"https://' + aviaryHost + '"}}]'
+  }
+
+  signingConfigs {
+    release {
+      if (hasKeystore) {
+        storeFile keystore
+        storeType 'pkcs12'
+        storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+        keyAlias System.getenv('ANDROID_KEY_ALIAS') ?: 'aviary'
+        keyPassword System.getenv('ANDROID_KEY_PASSWORD') ?: System.getenv('ANDROID_KEYSTORE_PASSWORD')
+      }
+    }
+  }
+
+  buildTypes {
+    release {
+      minifyEnabled false
+      if (hasKeystore) signingConfig signingConfigs.release
+    }
+  }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+}
+
+dependencies {
+  implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+}

@@ -1,0 +1,24 @@
+# Copy to terraform.tfvars (gitignored) and fill in. The token is never a tfvars value:
+#   export DIGITALOCEAN_TOKEN=...
+region = "sgp1"
+size   = "s-1vcpu-2gb"
+domain = "aviary.example.com"
+
+admin_ssh_key_name = "your-existing-do-key"
+deploy_ssh_public_key = "ssh-ed25519 AAAA... deploy@example"
+
+# Optional:
+# admin_email = "you@example.com"
+# ssh_cidrs   = ["203.0.113.10/32"]   # GitHub-hosted runners need 22; key-only + fail2ban otherwise
+# manage_dns  = true
+# dns_zone    = "example.com"
+# dns_name    = "aviary"
+
+# AWS delivery layer (optional; defaults create the edge/storage stack with cutover = false):
+# aws_region                = "ap-southeast-1"
+# aws_zone_name             = "example.com"
+# staging_domain            = "next.aviary.example.com"
+# origin_domain             = "origin.aviary.example.com"
+# files_domain              = "files.aviary.example.com"
+# cutover                   = false
+# aws_cloudfront_price_class = "PriceClass_All"

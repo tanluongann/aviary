@@ -1,0 +1,270 @@
+/* The only file in this project allowed to contain colour literals.
+   tests/tokens.test.ts fails the build if a hex/rgb/hsl value appears anywhere else.
+   Semantic names, not appearance names: a component asks for `--surface-2`, never for "a slightly
+   lighter grey", so re-theming is one file.
+
+   Palette rule (2026-12-04, the operator: "colors are not harmonious"): THREE hues carry meaning — mint for
+   the live/selected/primary, amber for "wants a human", rose for danger and overdue — and everything
+   else is neutral. The previous theme had blue as a fourth meaning plus full-strength chips, which is
+   why nothing read as quiet.
+
+   The neutrals are measured, not mixed (2026-12-04, a reference harness — "font size
+   and colors and contrast"): one graphite base with white laid over it in steps, and no blue in the
+   greys. Aviary's greys before this were tinted and near-black (#0d0f11), so the text was legible but
+   the surfaces never separated. One thing is deliberately NOT copied from that harness: its secondary
+   text sits at 2.2–3.6:1 and its placeholder at 2.2:1. Every token here clears 4.5:1 on every surface
+   it is used on, so Aviary's secondary text is a step brighter than the reference's. */
+
+:root {
+  color-scheme: dark;
+
+  /* ---- surfaces: three tones — page, card, hover — and no fourth step.
+     The rail, the chat and content headers, the session cards and the composer are all the card tone;
+     the reading pane is the page; a hover or a raised popover is the only step above the card. ---- */
+  --surface-0: #161616;    /* page: the app and the reading pane */
+  --surface-1: #202020;    /* card: rail, headers, session cards, inputs, composer */
+  --surface-2: #2b2b2b;    /* hover / raised: a hover, a popover, a control */
+  --surface-3: var(--surface-2); /* the same step as surface-2, kept for the content contract */
+  --surface-rail: var(--surface-1); /* the rail is chrome on the card tone, not a lighter slab */
+
+  /* ---- overlays: a wash of the text colour over whatever is underneath, so one token is a hover on
+     the rail, in a menu and on a button. On the card tone they are #2b2b2b and #373737. ---- */
+  --fill-hover: color-mix(in oklab, var(--text) 5%, transparent);
+  --fill-selected: color-mix(in oklab, var(--text) 10%, transparent);
+  --bubble-user: color-mix(in oklab, var(--text) 4%, transparent);
+  /* a modal's backdrop: the page underneath recedes, the surface above does not glow */
+  --scrim: rgb(0 0 0 / 0.52);
+
+  /* ---- edges: one luminosity for every border ----
+     Every edge in the window is a 1 px stroke of the text colour at --border-luminosity (4 %). On the
+     card tone that is a hint of an edge (#282828 dark, #f5f5f5 light), never a stroke drawn over the
+     pane. A coloured edge uses the same luminosity with its own hue, so it can never read louder than
+     the neutral ones:
+       color-mix(in oklab, var(--accent) var(--border-luminosity), transparent)
+     --border-strong doubles the luminosity for the one thing that must read as focused. There is no
+     second edge token: a border asks for --border, never for a shade of its own. */
+  --border-luminosity: 4%;
+  --border: color-mix(in oklab, var(--text) var(--border-luminosity), transparent);
+  --border-strong: color-mix(in oklab, var(--text) calc(var(--border-luminosity) * 2), transparent);
+  /* the scrollbar thumb is a control, not an edge: it stays findable without becoming a border */
+  --scroll-thumb: color-mix(in oklab, var(--text) 16%, transparent);
+
+  /* ---- text: three steps, each measured on the lightest surface it sits on (the selected row) ---- */
+  --text: #f5f5f5;         /* 16.6 : 1 on the pane */
+  --text-muted: #c9c9c9;   /* 6.6 : 1 on the selected row */
+  --text-faint: #b1b1b1;   /* 4.8 : 1 on the selected row, the clock included */
+  --text-accent: oklch(0.86 0.1 var(--accent-hue, 165));
+  /* Fixed meaning colours: the human may recolour --accent-hue, but the states never move with it.
+     Focusing is the quiet neutral hand-over before a turn, thinking and new activity are theme mint,
+     and background work is the cooler cyan — so the ramp reads focusing → thinking → working
+     regardless of the accent preference. */
+  --text-focusing: var(--text-muted);
+  --text-thinking: oklch(0.86 0.1 165);
+  --text-new: oklch(0.86 0.1 165);
+  --new-dot: oklch(0.86 0.12 165);
+  /* a structural lane label (main/nightly), not a fourth intent: blue distinguishes the pinned lane
+     from the mint that means writable/live */
+  --text-lane: #8ab4f8;
+  /* background work is the live meaning one step cooler: a turn is mint, a task still running is cyan,
+     so the two status words read apart without introducing a second kind of "in flight" */
+  --text-working: #89cfe4;
+  /* private mode and sensitive chats: a magenta-violet tint of its own, apart from the mint live
+     accent and the lane blue — the aura and the session padlock share it */
+  --private: oklch(0.78 0.17 315);
+
+  /* ---- intent: three meanings, with background work as the cooler shade of the live one.
+     The accent is a hue the human may change (Settings › accent); its lightness and chroma are ours,
+     so every choice stays legible on this palette and in both schemes. Amber and rose are light enough
+     to be *read* on the selected row, not only seen. ---- */
+  --accent: oklch(0.86 0.12 var(--accent-hue, 165));
+  --accent-ink: oklch(0.22 0.05 var(--accent-hue, 165));   /* text on accent fills */
+  --warn: #ff9a52;
+  --warn-ink: #211704;
+  --danger: #ff9494;
+
+  /* ---- tints (derived; never re-typed in components) ---- */
+  --tint-accent: color-mix(in oklab, var(--accent) 10%, var(--surface-1));
+  --tint-accent-strong: color-mix(in oklab, var(--accent) 16%, var(--surface-1));
+  --tint-focusing: color-mix(in oklab, var(--text-thinking) 8%, var(--surface-1));
+  --tint-thinking: color-mix(in oklab, var(--text-thinking) 10%, var(--surface-1));
+  --tint-new: color-mix(in oklab, var(--new-dot) 10%, var(--surface-1));
+  --tint-warn: color-mix(in oklab, var(--warn) 12%, var(--surface-1));
+  --tint-danger: color-mix(in oklab, var(--danger) 12%, var(--surface-1));
+  --tint-working: color-mix(in oklab, var(--text-working) 12%, var(--surface-1));
+
+  /* ---- type: one size for almost everything, the way the reference does it (its base is 14 px) ----
+     A step is 1 px, not a statement: 14 is the body, a row, a control and a heading; 13 is a secondary
+     row; 12 is metadata. Hierarchy comes from colour and weight, not from shrinking the type.
+
+     The family is the modern dev-tool pairing (2026-12-07, the operator: "similar fonts from modern codex,
+     zcode"): Inter is the public fallback for OpenAI Sans, the face Codex and similar apps render with
+     when the proprietary cut is absent; Geist Mono replaces the Menlo/Courier fallback so a command and
+     a code block look the same on every machine, not like a 2012 terminal. ZCode itself uses the
+     system UI face, so the system stack stays behind Inter as the honest fallback, never first.
+     Mono is for code and command output only — the same day's feedback was "too much mono/serif
+     types", and the mono meta line on every rail row was the loudest offender.
+     Inter ships optical sizing, so 14 px text and the 18 px phone title get the weights the face draws
+     for their size instead of one master squeezed in both directions. ---- */
+  --font-sans: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  /* useAppearance sets this inline once the app mounts; the signed-out door and the boot screen have
+     no appearance hook, so the token needs a real default or every calc() above is invalid */
+  --scale: 1;
+  --text-xs: calc(12px * var(--scale));    /* metadata, timestamps, chips */
+  --text-sm: calc(13px * var(--scale));    /* secondary rows, commands */
+  --text-md: calc(14px * var(--scale));    /* body, controls, row titles, headings */
+  --text-lg: calc(16px * var(--scale));    /* the session title on a phone */
+  --text-xl: calc(18px * var(--scale));    /* reserved */
+  --text-2xl: calc(26px * var(--scale));   /* the signed-out door's welcome line */
+  --leading: 1.5;
+  /* Tracking is size-specific: Inter is drawn tight, and the old positive tracking on headings and
+     tags is what made the rail read like a 2015 dashboard. Small text takes none; the larger the type,
+     the tighter the tracking, as the face's own optical axis expects. */
+  --tracking-body: -0.006em;
+  --tracking-title: -0.011em;
+  --tracking-display: -0.02em;
+
+  /* ---- space: a 4 px rhythm, with 6 where a 4 is too tight and an 8 too loose ---- */
+  --space-1: 4px;
+  --space-2: 6px;
+  --space-3: 8px;
+  --space-4: 12px;
+  --space-5: 16px;
+  --space-6: 24px;
+
+  /* ---- shape & depth ---- */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;                     /* the composer field and a message bubble */
+  --radius-pill: 999px;
+  --focus-ring: 0 0 0 2px var(--surface-0), 0 0 0 4px var(--accent);
+  --shadow-pop: 0 8px 24px -6px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.35);
+  /* the leading edge of a pane pushed over another on a phone (detail over tree, sheet over chat) */
+  --shadow-push: -18px 0 40px -22px rgb(0 0 0 / 0.62);
+
+  /* ---- the chat header: one line of type and one of meta, shared by both halves ---- */
+  /* The three headers share one height, so their bottom rules land on the same line at any text size.
+     The floor is the chat header's real content height at the default scale — two rows plus the meta
+     controls (the stop pill is 22 px), not a single line of type, which left the rail and content
+     headers 2 px short. A larger text size still raises all three together. */
+  --head-h: max(58px, calc(56px * var(--scale)));
+  --head-line: 20px;
+  --head-sub: 16px;
+
+  /* ---- the composer: one line plus its air at rest, never taller than a little under half the pane ----
+     A two-line minimum put the placeholder on the first line and the controls at the bottom, so the
+     empty field read as two misaligned rows (2026-12-08). One line up is one line to align. ---- */
+  --composer-min: calc(var(--text-md) * var(--leading) + 2 * var(--space-2));
+
+  /* ---- the tree's guide lines: low-key structure, plus the one state the tree draws ---- */
+  --guide: var(--border);
+  /* the path from the parent to the hovered or selected row: an opaque brighter neutral, never an
+     intent colour (the 1 px line must not read as a dotted translucent stroke). It is a state, not an
+     edge, so it is deliberately outside the one-luminosity border rule. */
+  --guide-active: color-mix(in oklab, var(--text) 38%, var(--surface-rail));
+
+  /* ---- touch (phone) ---- */
+  --tap: 44px;                                     /* minimum touch target */
+}
+
+/* ---- light scheme ----
+   The same three tones as the dark one: off-white page, white card (the rail, headers, session cards,
+   inputs and composer), and one grey hover. The rail is part of the card, not a darker column of its
+   own. Overlays are black at the same two strengths. `data-theme` is set on <html> by useColorScheme,
+   so these overrides are the only place the light palette exists. */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --surface-0: #f8f8f8;
+  --surface-1: #ffffff;
+  --surface-2: #ededed;
+  --surface-3: var(--surface-2);
+  --surface-rail: var(--surface-1);
+
+  --fill-hover: color-mix(in oklab, var(--text) 5%, transparent);
+  --fill-selected: color-mix(in oklab, var(--text) 10%, transparent);
+  --bubble-user: color-mix(in oklab, var(--text) 3%, transparent);
+  --scrim: rgb(20 22 24 / 0.34);
+
+  /* edges are the text colour over whatever is beneath, so they need no light-scheme override */
+
+  --text: #171717;
+  --text-muted: #3a3a3a;
+  --text-faint: #595959;   /* 4.8 : 1 on the selected row (#dadada) */
+
+  --text-accent: oklch(0.42 0.11 var(--accent-hue, 165));
+  --text-thinking: oklch(0.42 0.11 165);
+  --text-new: oklch(0.42 0.11 165);
+  --new-dot: oklch(0.52 0.12 165);
+  --text-lane: #1a56b0;
+  --text-working: #14657b;
+  --private: oklch(0.5 0.19 315);
+
+  --accent: oklch(0.52 0.12 var(--accent-hue, 165));
+  --accent-ink: oklch(0.98 0.01 var(--accent-hue, 165));
+  /* amber and rose have to go dark to be read on paper: #ff8a30 is 3 : 1 on #f8f8f8 */
+  --warn: #7a4e00;
+  --warn-ink: #fff8e8;
+  --danger: #a51d16;
+
+  --focus-ring: 0 0 0 2px var(--surface-0), 0 0 0 4px var(--accent);
+  --shadow-pop: 0 8px 24px -8px rgb(20 22 24 / 0.18), 0 2px 6px rgb(20 22 24 / 0.10);
+  --shadow-drawer: 24px 0 48px -24px rgb(20 22 24 / 0.18);
+  --shadow-push: -18px 0 40px -22px rgb(20 22 24 / 0.18);
+}
+
+/* ---- the chat column's theme: one hue per agent, per scheme ----
+   Declared on `.chat-theme` (the reading pane) so `var(--chat-hue)` resolves where the component sets
+   it — a custom property's var() is substituted at the element that DECLARES it (2026-12-04). An agent
+   keeps its identity colour in the conversation: body text, tool glyphs and the send action. Chrome
+   (header, meta, meter) stays neutral so the transcript is the only coloured text on screen. The
+   header is deliberately NOT tinted (2026-12-08): the hue is a shade on cards (the bubble, a code
+   block) and on the agent's words, while the standard band must be the same surface as the content
+   panel's header. */
+.chat-theme {
+  /* the bubble is a shade of the page, not a card on top of it: 3 % of the text colour above the page
+     keeps the message readable as a block without a second surface (2026-12-10, "closer to the
+     background, less contrast") */
+  --chat-bubble: color-mix(in oklab, var(--text) 3%, var(--surface-0));
+  --chat-head: var(--surface-1);
+  --code-bg: var(--surface-0);
+  --code-text: var(--text);
+  --code-keyword: var(--text-accent);
+  --code-string: var(--chat-text, var(--text));
+  --code-number: var(--text-muted);
+  --code-comment: var(--text-faint);
+  --code-flag: var(--chat-icon, var(--text-muted));
+}
+.chat-theme.is-tinted {
+  --chat-text: oklch(0.86 0.045 var(--chat-hue));
+  --code-string: color-mix(in oklab, var(--chat-text) 60%, var(--text-accent));
+  --code-bg: color-mix(in oklab, var(--chat-text) 4%, var(--surface-0));
+  --chat-bubble: color-mix(in oklab, var(--chat-text) 6%, var(--surface-0));
+  --chat-icon: oklch(0.78 0.065 var(--chat-hue));
+  --chat-accent: oklch(0.8 0.11 var(--chat-hue));
+  --chat-accent-ink: oklch(0.22 0.04 var(--chat-hue));
+}
+:root[data-theme="light"] .chat-theme.is-tinted {
+  --chat-text: oklch(0.32 0.05 var(--chat-hue));
+  --code-bg: color-mix(in oklab, var(--chat-text) 4%, var(--surface-1));
+  --chat-icon: oklch(0.42 0.075 var(--chat-hue));
+  --chat-accent: oklch(0.48 0.11 var(--chat-hue));
+  --chat-accent-ink: oklch(0.99 0.01 var(--chat-hue));
+}
+
+/* ---- the colour menu's swatches: the hue is a number, the fill lives here ---- */
+.swatch { --swatch-fill: oklch(0.62 0.13 var(--swatch-hue, 160)); }
+:root[data-theme="light"] .swatch { --swatch-fill: oklch(0.56 0.14 var(--swatch-hue, 160)); }
+
+/* ---- avatars: a hue per agent, passed in as a number by the component ----
+   Declared on `.avatar` and NOT on :root on purpose: a custom property's `var()` is substituted where
+   the property is DECLARED, so an avatar colour defined on :root resolves `--avatar-hue` at the root
+   (undefined, hence the fallback) and every avatar comes out the same green — measured 2026-12-04.
+   The disc sits well above the card tone it sits on: at the old 0.26 it vanished into the rail, and at
+   0.36 it was 1.3 : 1 against it — a coin you had to look for. Chroma stays small for the same reason as always: the avatar answers "which agent", the
+   intent colours answer "what needs me", and those two must never look alike. */
+.avatar {
+  --avatar-bg: oklch(0.46 0.075 var(--avatar-hue, 160));
+  --avatar-ink: oklch(0.97 0.03 var(--avatar-hue, 160));
+}

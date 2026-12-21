@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "enabled": true,
+  "owner": "default",
+  "sharingMatrix": {
+    "owner": "default",
+    "never_share": ["health", "finances"],
+    "cells": [
+      {
+        "from_agent": "example-dsh",
+        "to": { "user": "default", "agent": "example-aerie" },
+        "basis": "admin-approved access edge"
+      },
+      {
+        "from_agent": "partner",
+        "to": { "user": "default", "agent": "example-aerie" },
+        "basis": "admin-approved external peer access"
+      }
+    ]
+  },
+  "interests": {
+    "example-aerie": {
+      "wants": ["design", "fleet"],
+      "wantsFrom": { "example-dsh": ["fleet", "design"] }
+    },
+    "example-dsh": {
+      "wantsFrom": { "example-aerie": ["design"] }
+    }
+  },
+  "externalPeers": [
+    {
+      "id": "partner",
+      "tokenHash": "1df4b07d05b9b3b1115b4b6b22af319a2f99564a2fa2573a34896063c7513c10",
+      "enabled": true,
+      "description": "example standard-A2A peer; the hash of its bearer token"
+    }
+  ]
+}

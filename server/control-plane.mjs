@@ -1,0 +1,733 @@
+// The control plane's durable state: who exists, what they may touch, and who is signed in.
+//
+// JSON, not SQLite, for the first build: one file, atomic writes, 0600, no conversation content. The
+// shape is deliberately the one a SQLite store would keep (principals, grants, sessions, audit), so the
+// swap is mechanical when concurrency or querying needs it. The control plane owns identity; harnesses
+// own sessions and transcripts (SPEC §2.7).
+
+import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const DATA = (() => {
+  try {
+    return fileURLToPath(new URL("../data/", import.meta.url));
+  } catch {
+    return join(process.cwd(), "data");
+  }
+})();
+
+export const CAPABILITIES = ["read", "send", "decide", "admin"];
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+const iso = (millis) => new Date(millis).toISOString();
+const clone = (value) => JSON.parse(JSON.stringify(value));
+
+const emptyState = () => ({
+  version: 1,
+  workspace: { id: "default", name: "Aviary" },
+  principals: [],
+  grants: [],
+  sessions: {},
+  agents: [],
+  enrollments: [],
+  runtimes: [],
+});
+
+const normalizeCaps = (caps) => {
+  const list = Array.isArray(caps) ? caps : [];
+  return [...new Set(list.filter((cap) => CAPABILITIES.includes(cap)))];
+};
+
+/**
+ * A control plane over one JSON document. `now` and the paths are injectable so tests can use a temp
+ * directory and a moving clock without touching the deployment's data.
+ */
+export function createControlPlane({
+  storePath = process.env.AVIARY_CONTROL_PLANE ?? join(DATA, "control-plane.json"),
+  auditPath = process.env.AVIARY_AUDIT ?? join(DATA, "audit.jsonl"),
+  now = () => Date.now(),
+} = {}) {
+  const read = () => {
+    try {
+      const value = JSON.parse(readFileSync(storePath, "utf8"));
+      if (!value || typeof value !== "object" || Array.isArray(value)) return emptyState();
+      return {
+        version: 1,
+        workspace: value.workspace ?? { id: "default", name: "Aviary" },
+        principals: Array.isArray(value.principals) ? value.principals : [],
+        grants: Array.isArray(value.grants) ? value.grants : [],
+        sessions: value.sessions && typeof value.sessions === "object" ? value.sessions : {},
+        agents: Array.isArray(value.agents) ? value.agents : [],
+        enrollments: Array.isArray(value.enrollments) ? value.enrollments : [],
+        runtimes: Array.isArray(value.runtimes) ? value.runtimes : [],
+        ...(value.bootstrap ? { bootstrap: value.bootstrap } : {}),
+      };
+    } catch {
+      return emptyState();
+    }
+  };
+
+  const write = (state) => {
+    mkdirSync(dirname(storePath), { recursive: true });
+    const tmp = `${storePath}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
+    renameSync(tmp, storePath);
+  };
+
+  const lastAuditHash = () => {
+    try {
+      const lines = readFileSync(auditPath, "utf8").split("\n").filter(Boolean);
+      const last = lines[lines.length - 1];
+      return last ? String(JSON.parse(last).hash ?? "") : "";
+    } catch {
+      return "";
+    }
+  };
+
+  /** Append-only and hash-chained; a failed audit write is loud but must not break the action itself. */
+  const audit = (action, actor, target, meta = {}) => {
+    try {
+      const ts = iso(now());
+      const prev = lastAuditHash();
+      const event = { ts, actor, action, target, meta, prev };
+      const hash = digest(JSON.stringify(event));
+      mkdirSync(dirname(auditPath), { recursive: true });
+      appendFileSync(auditPath, `${JSON.stringify({ ...event, hash })}\n`, { mode: 0o600 });
+    } catch (error) {
+      console.warn(`aviary: audit write failed — ${error.message}`);
+    }
+  };
+
+  /** First boot: one admin, the additional seeded people, and a grant for every agent. */
+  const bootstrap = ({ agents = [], admin, users = [] }) => {
+    const state = read();
+    const first = !state.bootstrap;
+    let principal = state.principals.find((entry) => entry.id === admin.id);
+    let changed = false;
+    const extra = [];
+
+    if (!principal) {
+      principal = {
+        id: String(admin.id),
+        kind: "user",
+        displayName: String(admin.name || admin.id).slice(0, 200),
+        ...(admin.email ? { email: String(admin.email).toLowerCase(), emailVerified: admin.emailVerified !== false } : {}),
+        ...(admin.avatar ? { avatar: String(admin.avatar) } : {}),
+        role: admin.role === "member" ? "member" : "admin",
+        status: "active",
+        createdAt: iso(now()),
+      };
+      state.principals.push(principal);
+      changed = true;
+    }
+
+    if (first) {
+      for (const agentId of agents) {
+        if (!agentId) continue;
+        if (state.grants.some((grant) => grant.agentId === agentId && grant.principalId === principal.id)) continue;
+        state.grants.push({
+          agentId,
+          principalId: principal.id,
+          caps: [...CAPABILITIES],
+          grantedAt: iso(now()),
+          grantedBy: "bootstrap",
+        });
+        changed = true;
+      }
+      for (const user of users) {
+        if (!user?.id || user.id === principal.id) continue;
+        if (state.principals.some((entry) => entry.id === user.id)) continue;
+        const member = {
+          id: String(user.id),
+          kind: "user",
+          displayName: String(user.name || user.id).slice(0, 200),
+          ...(user.email ? { email: String(user.email).toLowerCase(), emailVerified: user.emailVerified === true } : {}),
+          ...(user.avatar ? { avatar: String(user.avatar) } : {}),
+          role: user.role === "admin" ? "admin" : "member",
+          status: user.status === "disabled" ? "disabled" : "active",
+          createdAt: iso(now()),
+        };
+        state.principals.push(member);
+        extra.push(member);
+        changed = true;
+      }
+      state.bootstrap = { at: iso(now()), adminId: principal.id };
+      changed = true;
+    }
+
+    if (changed) write(state);
+    if (first) {
+      audit("bootstrap.admin", principal.id, "workspace", { agents: agents.length });
+      for (const member of extra) audit("bootstrap.user", principal.id, member.id, { role: member.role });
+    }
+    return { created: first, admin: principal, users: extra };
+  };
+
+  const adminPrincipal = () => {
+    const state = read();
+    const adminId = state.bootstrap?.adminId;
+    return adminId ? state.principals.find((entry) => entry.id === adminId) : undefined;
+  };
+
+  const findById = (principalId) => read().principals.find((entry) => entry.id === principalId);
+
+  const findBySubject = (issuer, subject) =>
+    read().principals.find((entry) => entry.issuer === issuer && entry.subject === subject);
+
+  const findByEmail = (email) => {
+    const wanted = String(email ?? "").toLowerCase();
+    if (!wanted) return undefined;
+    return read().principals.find((entry) => String(entry.email ?? "").toLowerCase() === wanted);
+  };
+
+  const addPrincipal = (input) => {
+    const state = read();
+    const id = String(input?.id ?? "").trim();
+    if (!id) throw new Error("a principal needs an id");
+    const existing = state.principals.find((entry) => entry.id === id);
+    if (existing) return { principal: existing, created: false };
+    const principal = {
+      id,
+      kind: input.kind === "agent" ? "agent" : "user",
+      displayName: String(input.displayName || id).slice(0, 200),
+      ...(input.email ? { email: String(input.email).toLowerCase(), emailVerified: input.emailVerified === true } : {}),
+      ...(input.avatar ? { avatar: String(input.avatar) } : {}),
+      role: input.role === "admin" ? "admin" : "member",
+      status: input.status === "disabled" ? "disabled" : "active",
+      ...(input.issuer ? { issuer: String(input.issuer) } : {}),
+      ...(input.subject ? { subject: String(input.subject) } : {}),
+      createdAt: iso(now()),
+    };
+    state.principals.push(principal);
+    write(state);
+    return { principal, created: true };
+  };
+
+  const addGrant = ({ agentId, principalId, caps, grantedBy = "admin" }) => {
+    const state = read();
+    const clean = normalizeCaps(caps);
+    const wanted = clean.length ? clean : ["read"];
+    let grant = state.grants.find((entry) => entry.agentId === agentId && entry.principalId === principalId);
+    if (grant) {
+      grant.caps = [...new Set([...(grant.caps ?? []), ...wanted])];
+    } else {
+      grant = { agentId, principalId, caps: wanted, grantedAt: iso(now()), grantedBy };
+      state.grants.push(grant);
+    }
+    write(state);
+    audit("grant.upsert", grantedBy, agentId, { principalId, caps: grant.caps });
+    return grant;
+  };
+
+  const updatePrincipal = (principalId, patch = {}) => {
+    const state = read();
+    const principal = state.principals.find((entry) => entry.id === principalId);
+    if (!principal) return undefined;
+    let changed = false;
+
+    if (patch.displayName !== undefined) {
+      const name = String(patch.displayName).trim();
+      if (!name) throw new Error("a display name is required");
+      principal.displayName = name.slice(0, 200);
+      changed = true;
+    }
+    if (patch.email !== undefined) {
+      const email = String(patch.email).trim().toLowerCase();
+      if (
+        email &&
+        state.principals.some(
+          (entry) => entry.id !== principalId && String(entry.email ?? "").toLowerCase() === email,
+        )
+      ) {
+        throw new Error("that email belongs to another principal");
+      }
+      if (email) {
+        principal.email = email;
+        // a changed address is not verified until an admin (or the IdP) says so
+        principal.emailVerified = patch.emailVerified === true;
+      } else {
+        delete principal.email;
+        delete principal.emailVerified;
+      }
+      changed = true;
+    } else if (patch.emailVerified !== undefined) {
+      principal.emailVerified = Boolean(patch.emailVerified);
+      changed = true;
+    }
+    if (patch.role !== undefined) {
+      principal.role = patch.role === "admin" ? "admin" : "member";
+      changed = true;
+    }
+    if (patch.status !== undefined) {
+      principal.status = patch.status === "disabled" ? "disabled" : "active";
+      changed = true;
+    }
+    if (changed) write(state);
+    return principal;
+  };
+
+  /** Remember when an admin last sent this person a sign-in link (never the link itself). */
+  const markInvited = (principalId, at = iso(now())) => {
+    const state = read();
+    const principal = state.principals.find((entry) => entry.id === principalId && entry.kind === "user");
+    if (!principal) return undefined;
+    principal.invitedAt = at;
+    write(state);
+    return principal;
+  };
+
+  const setGrant = ({ agentId, principalId, caps, grantedBy = "admin" }) => {
+    const state = read();
+    if (!agentId) throw new Error("an agent is required");
+    if (!state.principals.some((entry) => entry.id === principalId)) throw new Error("no such principal");
+    const clean = normalizeCaps(caps);
+    const index = state.grants.findIndex(
+      (entry) => entry.agentId === agentId && entry.principalId === principalId,
+    );
+
+    if (clean.length === 0) {
+      if (index < 0) return undefined;
+      state.grants.splice(index, 1);
+      write(state);
+      audit("grant.remove", grantedBy, agentId, { principalId });
+      return undefined;
+    }
+
+    let grant;
+    if (index >= 0) {
+      grant = state.grants[index];
+      grant.caps = clean;
+      grant.grantedBy = grantedBy;
+      grant.grantedAt = iso(now());
+    } else {
+      grant = { agentId, principalId, caps: clean, grantedAt: iso(now()), grantedBy };
+      state.grants.push(grant);
+    }
+    write(state);
+    audit("grant.set", grantedBy, agentId, { principalId, caps: clean });
+    return grant;
+  };
+
+  const removeGrant = ({ agentId, principalId, grantedBy = "admin" }) => {
+    const state = read();
+    const index = state.grants.findIndex(
+      (entry) => entry.agentId === agentId && entry.principalId === principalId,
+    );
+    if (index < 0) return false;
+    state.grants.splice(index, 1);
+    write(state);
+    audit("grant.remove", grantedBy, agentId, { principalId });
+    return true;
+  };
+
+  const publicRuntime = (runtime) => ({
+    id: runtime.id,
+    status: runtime.status,
+    kind: runtime.kind,
+    host: runtime.host,
+    instance: runtime.instance,
+    port: runtime.port,
+    rpc: runtime.rpc,
+    profile: runtime.profile,
+    capabilities: Array.isArray(runtime.capabilities) ? runtime.capabilities : [],
+    createdAt: runtime.createdAt,
+    ...(runtime.acceptedAt ? { acceptedAt: runtime.acceptedAt } : {}),
+  });
+
+  /** The admin creates an agent before any runtime exists; it is a principal and a tree identity too. */
+  const createAgent = ({ id, name, hue, createdBy = "admin" }) => {
+    const state = read();
+    const agentId = String(id ?? "").trim().toLowerCase();
+    const agentName = String(name ?? "").trim();
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(agentId)) {
+      throw Object.assign(new Error("agent id must be a short slug (a-z, 0-9, . _ -)"), { status: 400 });
+    }
+    if (!agentName) throw Object.assign(new Error("an agent needs a name"), { status: 400 });
+    if (state.principals.some((entry) => entry.id === agentId)) {
+      throw Object.assign(new Error("that id is already a principal"), { status: 409 });
+    }
+    if (Number.isInteger(hue) && (hue < 0 || hue > 359)) {
+      throw Object.assign(new Error("hue must be 0-359"), { status: 400 });
+    }
+    const agent = {
+      id: agentId,
+      name: agentName.slice(0, 200),
+      ...(Number.isInteger(hue) ? { hue } : {}),
+      status: "active",
+      createdAt: iso(now()),
+      createdBy: String(createdBy),
+    };
+    state.agents.push(agent);
+    state.principals.push({
+      id: agentId,
+      kind: "agent",
+      displayName: agent.name,
+      role: "member",
+      status: "active",
+      createdAt: iso(now()),
+    });
+    write(state);
+    audit("agent.create", String(createdBy), agentId, {});
+    return agent;
+  };
+
+  /**
+   * A service account is an agent principal that holds the deployment administrator role: its runtime
+   * token may call the administration API. Only a registry agent can carry it here — an agent of the
+   * deployment roster is trusted by the deployment (`AVIARY_SERVICE_ACCOUNTS`), not by this store.
+   */
+  const isServiceAccount = (state, agentId) => {
+    const principal = state.principals.find((entry) => entry.id === agentId && entry.kind === "agent");
+    return principal?.status === "active" && principal.role === "admin";
+  };
+
+  /** Grant or revoke an agent's service account; the audit line names who decided. */
+  const setServiceAccount = ({ agentId, serviceAccount, actor = "admin" }) => {
+    const state = read();
+    const agent = state.agents.find((entry) => entry.id === agentId);
+    if (!agent) throw Object.assign(new Error("no such agent"), { status: 404 });
+    const principal = state.principals.find((entry) => entry.id === agentId && entry.kind === "agent");
+    if (!principal) throw Object.assign(new Error("this agent has no principal"), { status: 409 });
+    const next = serviceAccount === true;
+    const changed = (principal.role === "admin") !== next;
+    if (changed) {
+      principal.role = next ? "admin" : "member";
+      write(state);
+      audit(next ? "agent.service_account.grant" : "agent.service_account.revoke", String(actor), agentId, {});
+    }
+    return { agent: { ...agent, serviceAccount: next }, changed };
+  };
+
+  /** The latest onboarding link's public state (never its token): waiting, used, expired or revoked. */
+  const latestEnrollment = (state, agentId) => {
+    const entries = state.enrollments.filter((entry) => entry.agentId === agentId);
+    if (entries.length === 0) return undefined;
+    const latest = entries.reduce((newest, entry) =>
+      String(entry.createdAt ?? "") > String(newest.createdAt ?? "") ? entry : newest,
+    );
+    let status = "ready";
+    if (latest.revokedAt) status = "revoked";
+    else if (latest.usedAt) status = "used";
+    else if (Number(latest.expiresAt) <= now()) status = "expired";
+    return {
+      status,
+      createdAt: latest.createdAt,
+      expiresAt: latest.expiresAt,
+      ...(latest.usedAt ? { usedAt: latest.usedAt } : {}),
+    };
+  };
+
+  /** The admin's view: registry agents and every runtime they have reported. */
+  const adminAgents = () => {
+    const state = read();
+    return {
+      agents: state.agents.map((agent) => {
+        const enrollment = latestEnrollment(state, agent.id);
+        return {
+          id: agent.id,
+          name: agent.name,
+          ...(agent.hue !== undefined ? { hue: agent.hue } : {}),
+          status: agent.status,
+          source: "registry",
+          serviceAccount: isServiceAccount(state, agent.id),
+          runtimes: state.runtimes.filter((runtime) => runtime.agentId === agent.id).map(publicRuntime),
+          ...(enrollment ? { enrollment } : {}),
+        };
+      }),
+    };
+  };
+
+  /** A one-time, short-lived enrollment token; old unused links for the same agent are revoked. */
+  const createEnrollment = ({ agentId, createdBy = "admin", ttlMs = 60 * 60 * 1000 }) => {
+    const state = read();
+    const agent = state.agents.find((entry) => entry.id === agentId && entry.status === "active");
+    if (!agent) throw Object.assign(new Error("no such active agent"), { status: 404 });
+    const ttl = Number.isFinite(ttlMs) ? Math.min(Math.max(ttlMs, 5 * 60 * 1000), 24 * 60 * 60 * 1000) : 60 * 60 * 1000;
+    const at = iso(now());
+    for (const entry of state.enrollments) {
+      if (entry.agentId === agentId && !entry.usedAt && !entry.revokedAt && Number(entry.expiresAt) > now()) {
+        entry.revokedAt = at;
+      }
+    }
+    const token = randomBytes(32).toString("base64url");
+    const enrollment = {
+      id: `enr_${randomBytes(9).toString("base64url")}`,
+      agentId,
+      tokenHash: digest(token),
+      createdAt: at,
+      expiresAt: now() + ttl,
+      createdBy: String(createdBy),
+    };
+    state.enrollments.push(enrollment);
+    write(state);
+    audit("agent.enrollment", String(createdBy), agentId, { expiresAt: iso(enrollment.expiresAt) });
+    return { token, enrollment: { id: enrollment.id, agentId, expiresAt: enrollment.expiresAt } };
+  };
+
+  /** Inspect an enrollment token without consuming it (onboarding page/status; no secrets). */
+  const inspectEnrollment = ({ token } = {}) => {
+    const state = read();
+    const hash = digest(String(token ?? ""));
+    const enrollment = state.enrollments.find((entry) => entry.tokenHash === hash);
+    if (!enrollment) return { valid: false, status: "invalid" };
+    const agent = state.agents.find((entry) => entry.id === enrollment.agentId);
+    let status = "ready";
+    if (enrollment.revokedAt) status = "revoked";
+    else if (enrollment.usedAt) status = "used";
+    else if (Number(enrollment.expiresAt) <= now()) status = "expired";
+    else if (!agent || agent.status !== "active") status = "unavailable";
+    return {
+      valid: status === "ready",
+      status,
+      ...(agent ? { agent: { id: agent.id, name: agent.name } } : {}),
+      expiresAt: enrollment.expiresAt,
+    };
+  };
+
+  /**
+   * The runtime consumes its link: one pending runtime (or active when the onboarding link was minted
+   * by an admin as the authorization), a hashed secret, and the reported endpoint. Ports are optional
+   * for channel-only runtimes (reported as 0).
+   */
+  const consumeEnrollment = ({ token, runtime = {}, actor = "enrollment", activate = false }) => {
+    const state = read();
+    const hash = digest(String(token ?? ""));
+    const enrollment = state.enrollments.find((entry) => entry.tokenHash === hash);
+    if (!enrollment) throw Object.assign(new Error("this enrollment link is not valid"), { status: 400 });
+    if (enrollment.usedAt) throw Object.assign(new Error("this enrollment link was already used"), { status: 409 });
+    if (enrollment.revokedAt) throw Object.assign(new Error("this enrollment link was revoked"), { status: 409 });
+    if (Number(enrollment.expiresAt) <= now()) {
+      throw Object.assign(new Error("this enrollment link expired"), { status: 410 });
+    }
+    const agent = state.agents.find((entry) => entry.id === enrollment.agentId);
+    if (!agent || agent.status !== "active") {
+      throw Object.assign(new Error("this agent is not accepting runtimes"), { status: 409 });
+    }
+    if (state.runtimes.some((entry) => entry.agentId === agent.id && entry.status !== "disabled")) {
+      throw Object.assign(new Error("this agent already has a runtime"), { status: 409 });
+    }
+
+    const id = String(runtime.id ?? `dsh-${agent.id}`).trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(id)) {
+      throw Object.assign(new Error("the runtime id is missing or unsafe"), { status: 400 });
+    }
+    // the DSH plugin calls itself `dsh-<profile>`; the agent id is that profile name, so sessions map
+    if (id !== `dsh-${agent.id}`) {
+      throw Object.assign(
+        new Error(`this enrollment link belongs to ${agent.id}; the runtime reported ${id}`),
+        { status: 400 },
+      );
+    }
+    if (state.runtimes.some((entry) => entry.id === id)) {
+      throw Object.assign(new Error("that runtime id is already registered"), { status: 409 });
+    }
+    const port = runtime.port === undefined || runtime.port === null || runtime.port === "" ? 0 : Number(runtime.port);
+    const rpc = runtime.rpc === undefined || runtime.rpc === null || runtime.rpc === "" ? 0 : Number(runtime.rpc);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      throw Object.assign(new Error("the plugin port must be 0-65535 (0 for a channel-only runtime)"), { status: 400 });
+    }
+    if (!Number.isInteger(rpc) || rpc < 0 || rpc > 65535) {
+      throw Object.assign(new Error("the DSH RPC port must be 0-65535 (0 for a channel-only runtime)"), { status: 400 });
+    }
+
+    // a disabled runtime is replaced; two live runtimes of one agent would duplicate the tree row
+    state.runtimes = state.runtimes.filter((entry) => entry.agentId !== agent.id);
+    const secret = randomBytes(32).toString("base64url");
+    const row = {
+      id,
+      agentId: agent.id,
+      kind: "dsh",
+      host: String(runtime.host ?? (activate ? "channel" : "127.0.0.1")).slice(0, 200),
+      instance: String(runtime.instance ?? (activate ? agent.id : "")).slice(0, 200),
+      port,
+      rpc,
+      profile: agent.id,
+      capabilities: Array.isArray(runtime.capabilities)
+        ? runtime.capabilities.filter((cap) => typeof cap === "string").slice(0, 50).map((cap) => cap.slice(0, 64))
+        : [],
+      status: activate ? "active" : "pending",
+      secretHash: digest(secret),
+      createdAt: iso(now()),
+      ...(activate ? { acceptedAt: iso(now()) } : {}),
+      enrolledBy: String(actor).slice(0, 200),
+    };
+    state.runtimes.push(row);
+    enrollment.usedAt = iso(now());
+    write(state);
+    audit("runtime.enroll", agent.id, agent.id, { runtimeId: id, host: row.host, port, rpc, activated: activate });
+    return { agent: { id: agent.id, name: agent.name }, runtime: publicRuntime(row), secret };
+  };
+
+  const acceptRuntime = (runtimeId, actor = "admin") => {
+    const state = read();
+    const runtime = state.runtimes.find((entry) => entry.id === runtimeId);
+    if (!runtime) throw Object.assign(new Error("no such runtime"), { status: 404 });
+    if (runtime.status !== "pending") throw Object.assign(new Error("this runtime is not pending"), { status: 409 });
+    runtime.status = "active";
+    runtime.acceptedAt = iso(now());
+    write(state);
+    audit("runtime.accept", String(actor), runtime.agentId, { runtimeId });
+    return publicRuntime(runtime);
+  };
+
+  const dismissRuntime = (runtimeId, actor = "admin") => {
+    const state = read();
+    const index = state.runtimes.findIndex((entry) => entry.id === runtimeId);
+    if (index < 0) throw Object.assign(new Error("no such runtime"), { status: 404 });
+    const [runtime] = state.runtimes.splice(index, 1);
+    write(state);
+    audit("runtime.dismiss", String(actor), runtime.agentId, { runtimeId });
+    return true;
+  };
+
+  const disableRuntime = (runtimeId, actor = "admin") => {
+    const state = read();
+    const runtime = state.runtimes.find((entry) => entry.id === runtimeId);
+    if (!runtime) throw Object.assign(new Error("no such runtime"), { status: 404 });
+    runtime.status = "disabled";
+    runtime.disabledAt = iso(now());
+    write(state);
+    audit("runtime.disable", String(actor), runtime.agentId, { runtimeId });
+    return publicRuntime(runtime);
+  };
+
+  /** Active registry rows, in the shape the fleet overlay needs. */
+  const activeRegistry = () => {
+    const state = read();
+    const byId = new Map(state.agents.map((agent) => [agent.id, agent]));
+    return state.runtimes
+      .filter((runtime) => runtime.status === "active")
+      .map((runtime) => {
+        const agent = byId.get(runtime.agentId);
+        return agent ? { agent, runtime } : undefined;
+      })
+      .filter(Boolean);
+  };
+
+  const bindSubject = (principalId, { issuer, subject, displayName, avatar }) => {
+    const state = read();
+    const principal = state.principals.find((entry) => entry.id === principalId);
+    if (!principal) return undefined;
+    if (
+      state.principals.some(
+        (entry) => entry.id !== principalId && entry.issuer === issuer && entry.subject === subject,
+      )
+    ) {
+      throw new Error("this identity is already bound to another principal");
+    }
+    principal.issuer = issuer;
+    principal.subject = subject;
+    // the bootstrap's name wins; an IdP display name only fills an empty one
+    if (displayName && !principal.displayName) principal.displayName = String(displayName).slice(0, 200);
+    if (avatar && !principal.avatar) principal.avatar = String(avatar);
+    write(state);
+    return principal;
+  };
+
+  const can = (principal, agentId, cap) => {
+    if (!principal || principal.status !== "active") return false;
+    if (!CAPABILITIES.includes(cap)) return false;
+    // the deployment admin may touch every agent, including ones created after the grant snapshot
+    if (principal.role === "admin") return true;
+    const grant = read().grants.find(
+      (entry) => entry.agentId === agentId && entry.principalId === principal.id,
+    );
+    return Boolean(grant && Array.isArray(grant.caps) && grant.caps.includes(cap));
+  };
+
+  const visibleAgentIds = (principal, agentIds) => {
+    if (!principal) return [];
+    if (principal.role === "admin") return [...agentIds];
+    return agentIds.filter((agentId) => can(principal, agentId, "read"));
+  };
+
+  const pruneSessions = (state) => {
+    const at = now();
+    let changed = false;
+    for (const [key, session] of Object.entries(state.sessions)) {
+      if (!session || Number(session.expiresAt) <= at) {
+        delete state.sessions[key];
+        changed = true;
+      }
+    }
+    return changed;
+  };
+
+  const createSession = (principalId, { authTime = now(), ttlMs = SESSION_TTL_MS } = {}) => {
+    const principal = findById(principalId);
+    if (!principal || principal.status !== "active") throw new Error("no active principal to sign in");
+    const state = read();
+    pruneSessions(state);
+    const secret = randomBytes(32).toString("base64url");
+    const expiresAt = now() + ttlMs;
+    state.sessions[digest(secret)] = { principalId, authTime, expiresAt };
+    write(state);
+    return { secret, expiresAt };
+  };
+
+  const principalBySession = (secret) => {
+    if (!secret || typeof secret !== "string") return undefined;
+    const key = digest(secret);
+    const state = read();
+    const session = state.sessions[key];
+    if (!session) return undefined;
+    if (Number(session.expiresAt) <= now()) {
+      delete state.sessions[key];
+      write(state);
+      return undefined;
+    }
+    const principal = state.principals.find((entry) => entry.id === session.principalId);
+    if (!principal || principal.status !== "active") return undefined;
+    return principal;
+  };
+
+  const destroySession = (secret) => {
+    if (!secret || typeof secret !== "string") return false;
+    const state = read();
+    const key = digest(secret);
+    if (!state.sessions[key]) return false;
+    delete state.sessions[key];
+    write(state);
+    return true;
+  };
+
+  /** A read-only copy for tests and future admin surfaces. */
+  const snapshot = () => clone(read());
+
+  return {
+    storePath,
+    auditPath,
+    bootstrap,
+    adminPrincipal,
+    findById,
+    findBySubject,
+    findByEmail,
+    addPrincipal,
+    addGrant,
+    updatePrincipal,
+    markInvited,
+    setGrant,
+    removeGrant,
+    createAgent,
+    setServiceAccount,
+    adminAgents,
+    createEnrollment,
+    inspectEnrollment,
+    consumeEnrollment,
+    acceptRuntime,
+    dismissRuntime,
+    disableRuntime,
+    activeRegistry,
+    bindSubject,
+    can,
+    visibleAgentIds,
+    createSession,
+    principalBySession,
+    destroySession,
+    audit,
+    snapshot,
+  };
+}

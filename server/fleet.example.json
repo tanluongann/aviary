@@ -1,0 +1,21 @@
+{
+  "dsh": [
+    {
+      "id": "example-dsh",
+      "name": "Example (DSH)",
+      "hue": 165,
+      "host": "localhost"
+    }
+  ],
+  "other": [
+    {
+      "id": "example-aerie",
+      "name": "Example (aerie)",
+      "hue": 288,
+      "kind": "aerie",
+      "runtimeId": "aerie-example",
+      "host": "aerie-host",
+      "instance": "example-aerie"
+    }
+  ]
+}

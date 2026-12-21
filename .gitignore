@@ -1,0 +1,28 @@
+# deps
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+
+# build
+dist/
+.next/
+build/
+desktop/release/
+desktop/native/bin/
+android/.gradle/
+android/signing/
+android/release/
+
+# local
+.env
+.env.local
+*.log
+.DS_Store
+.zcode/
+
+# aviary stores the agent portraits it ingests
+data/
+
+# the deployment owns the roster; the repo ships an example
+server/fleet.json

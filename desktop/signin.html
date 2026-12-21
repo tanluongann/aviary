@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign in to Aviary</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --page: #161616;
+        --card: #202020;
+        --edge: #2b2b2b;
+        --text: #ececec;
+        --muted: #a0a0a0;
+        --faint: #777;
+        --mint: #8fe3b8;
+        --ink: #10241b;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        display: grid;
+        align-content: center;
+        gap: 12px;
+        padding: 24px 28px;
+        background: var(--page);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
+      p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+      input {
+        width: 100%;
+        min-height: 40px;
+        padding: 0 12px;
+        border: 1px solid var(--edge);
+        border-radius: 8px;
+        background: var(--card);
+        color: var(--text);
+        font-family: "SF Mono", ui-monospace, Menlo, monospace;
+        font-size: 11px;
+      }
+      input:focus { outline: 2px solid var(--mint); outline-offset: 1px; }
+      .error { min-height: 18px; color: #ff9494; font-size: 12px; }
+      .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+      button {
+        min-height: 36px;
+        padding: 0 16px;
+        border-radius: 8px;
+        font: inherit;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      button.primary { border: 0; background: var(--mint); color: var(--ink); font-weight: 600; }
+      button.quiet { border: 1px solid var(--edge); background: transparent; color: var(--text); }
+      button:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+      @media (hover: hover) {
+        button.primary:hover { filter: brightness(1.06); }
+        button.quiet:hover { background: #2b2b2b; }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Sign in with a link</h1>
+    <p>Paste the one-time link your admin sent. It expires in ten minutes and works once.</p>
+    <input id="link" type="text" spellcheck="false" autocomplete="off" placeholder="https://…/api/auth/magic-link/verify?token=…" autofocus />
+    <p class="error" id="error"></p>
+    <div class="actions">
+      <button class="quiet" id="cancel">Cancel</button>
+      <button class="primary" id="continue">Continue</button>
+    </div>
+    <script>
+      const input = document.getElementById("link");
+      const error = document.getElementById("error");
+      const submit = async () => {
+        error.textContent = "";
+        if (!input.value.trim()) {
+          error.textContent = "Paste a link first.";
+          return;
+        }
+        const result = await window.aviarySignIn?.submit(input.value);
+        if (result && !result.ok) error.textContent = result.error || "That link did not work.";
+      };
+      document.getElementById("continue").addEventListener("click", submit);
+      document.getElementById("cancel").addEventListener("click", () => window.aviarySignIn?.cancel());
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") submit();
+        if (event.key === "Escape") window.aviarySignIn?.cancel();
+      });
+    </script>
+  </body>
+</html>

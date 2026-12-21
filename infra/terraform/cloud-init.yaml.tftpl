@@ -1,0 +1,215 @@
+#cloud-config
+package_update: true
+package_upgrade: false
+disable_root: false
+ssh_pwauth: false
+
+users:
+  - name: aviary
+    system: true
+    shell: /usr/sbin/nologin
+    homedir: /opt/aviary
+    lock_passwd: true
+  - name: deploy
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys:
+      - ${deploy_ssh_public_key}
+
+packages:
+  - curl
+  - ca-certificates
+  - gnupg
+  - git
+  - rsync
+  - build-essential
+  - python3
+  - fail2ban
+  - caddy
+
+write_files:
+  - path: /etc/aviary/aviary.env
+    owner: root:root
+    permissions: '0644'
+    content: |
+      AVIARY_PUBLIC_URL=https://${domain}
+      AVIARY_AUTH=better
+      AVIARY_TRUST_PROXY=1
+      BETTER_AUTH_SECRET_FILE=/mnt/aviary_bridge_data/auth.secret
+      AVIARY_AUTH_DB=/mnt/aviary_bridge_data/auth.db
+      AVIARY_CONTROL_PLANE=/mnt/aviary_bridge_data/control-plane.json
+      AVIARY_PREFS=/mnt/aviary_bridge_data/preferences.json
+      AVIARY_NOTES=/mnt/aviary_bridge_data/notes.json
+      AVIARY_NOTE_BLOBS=/mnt/aviary_bridge_data/notes-blobs
+      AVIARY_RUNTIME_TOKENS=/mnt/aviary_bridge_data/runtime-tokens.json
+      AVIARY_AVATARS=/mnt/aviary_bridge_data/avatars
+      AVIARY_AUDIT=/mnt/aviary_bridge_data/audit.jsonl
+      AVIARY_EVENTS_DB=/mnt/aviary_bridge_data/events.db
+      AVIARY_A2A_DB=/mnt/aviary_bridge_data/a2a.db
+      AVIARY_A2A_POLICY=/mnt/aviary_bridge_data/a2a-policy.json
+      AVIARY_ROSTER=/mnt/aviary_bridge_data/roster.json
+      AVIARY_OBJECTS_DB=/mnt/aviary_bridge_data/objects.db
+      AVIARY_OBJECTS_DIR=/mnt/aviary_bridge_data/objects
+      NODE_OPTIONS=--dns-result-order=ipv4first
+      ${admin_email_line}
+
+  - path: /etc/aviary/fleet.json
+    owner: root:root
+    permissions: '0644'
+    content: |
+      {"dsh":[],"other":[]}
+
+  - path: /etc/systemd/system/aviary.service
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Aviary bridge (public, behind Caddy)
+      Documentation=https://github.com/example/aviary
+      After=network-online.target
+      Wants=network-online.target
+      ConditionPathExists=/opt/aviary/app/server/app.mjs
+
+      [Service]
+      Type=simple
+      User=aviary
+      Group=aviary
+      WorkingDirectory=/opt/aviary/app
+      EnvironmentFile=/etc/aviary/aviary.env
+      Environment=NODE_ENV=production
+      Environment=AVIARY_HOST=127.0.0.1
+      Environment=AVIARY_FLEET=/etc/aviary/fleet.json
+      Environment=AVIARY_LEGACY_PLUGINS=0
+      ExecStart=/usr/bin/node /opt/aviary/app/server/app.mjs 4173
+      Restart=always
+      RestartSec=3
+      NoNewPrivileges=yes
+      PrivateTmp=yes
+      StandardOutput=journal
+      StandardError=journal
+
+      [Install]
+      WantedBy=multi-user.target
+
+  - path: /etc/caddy/Caddyfile
+    owner: root:root
+    permissions: '0644'
+    content: |
+      ${domain}, ${origin_domain} {
+        @notEvents not path /api/events
+        encode @notEvents zstd gzip
+        reverse_proxy 127.0.0.1:4173 {
+          flush_interval -1
+        }
+        header {
+          Strict-Transport-Security "max-age=31536000; includeSubDomains"
+          X-Content-Type-Options "nosniff"
+          Referrer-Policy "no-referrer"
+          Permissions-Policy "camera=(), geolocation=(), microphone=(self)"
+          -Server
+        }
+      }
+
+  - path: /usr/local/sbin/aviary-set-fleet
+    owner: root:root
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      set -eu
+      tmp=$(mktemp)
+      cat > "$tmp"
+      python3 -m json.tool "$tmp" >/dev/null
+      install -m 640 -o root -g aviary "$tmp" /etc/aviary/fleet.json
+      rm -f "$tmp"
+
+  - path: /usr/local/sbin/aviary-token
+    owner: root:root
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      set -eu
+      agent="$1"
+      if [ -z "$agent" ]; then
+        echo "usage: aviary-token <agent>" >&2
+        exit 2
+      fi
+      exec sudo -u aviary env \
+        AVIARY_FLEET=/etc/aviary/fleet.json \
+        AVIARY_CONTROL_PLANE=/mnt/aviary_bridge_data/control-plane.json \
+        AVIARY_RUNTIME_TOKENS=/mnt/aviary_bridge_data/runtime-tokens.json \
+        AVIARY_AUDIT=/mnt/aviary_bridge_data/audit.jsonl \
+        /usr/bin/node /opt/aviary/app/server/admin-cli.mjs runtime-token --agent "$agent"
+
+  - path: /etc/sudoers.d/aviary-deploy
+    owner: root:root
+    permissions: '0440'
+    content: |
+      deploy ALL=(root) NOPASSWD: /usr/local/sbin/aviary-set-fleet, /usr/local/sbin/aviary-token, /usr/bin/systemctl restart aviary.service, /usr/bin/systemctl start aviary.service, /usr/bin/systemctl status aviary.service
+
+  - path: /etc/ssh/sshd_config.d/99-aviary.conf
+    owner: root:root
+    permissions: '0644'
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin prohibit-password
+
+  - path: /usr/local/sbin/aviary-bootstrap
+    owner: root:root
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      set -eu
+
+      # Node 24 is the runtime the bridge is tested and deployed on.
+      curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
+      apt-get update
+      apt-get install -y nodejs
+
+      # The app directory is owned by deploy (CI rsyncs into it); the service user only reads it.
+      install -d -o deploy -g deploy -m 0755 /opt/aviary/app
+
+      # DigitalOcean auto-mounts the volume at /mnt/aviary_bridge_data (systemd mount unit).
+      # Fall back to mounting the attached device there if the platform did not.
+      data=/mnt/aviary_bridge_data
+      if ! mountpoint -q "$data"; then
+        install -d -o root -g root -m 0755 "$data"
+        dev="${data_device}"
+        i=0
+        while [ ! -e "$dev" ] && [ "$i" -lt 60 ]; do
+          i=$((i + 1))
+          sleep 2
+        done
+        if [ ! -e "$dev" ]; then
+          echo "data volume did not appear: $dev" >&2
+          exit 1
+        fi
+        if ! blkid "$dev" >/dev/null 2>&1; then
+          mkfs.ext4 -L aviary-data "$dev"
+        fi
+        grep -q "$dev $data" /etc/fstab || echo "$dev $data ext4 defaults,nofail 0 2" >> /etc/fstab
+        mount "$dev" "$data"
+      fi
+      chown aviary:aviary "$data"
+      chmod 0700 "$data"
+
+      # Session signing secret lives on the data volume, so a droplet rebuild keeps sessions valid.
+      if [ ! -s "$data/auth.secret" ]; then
+        openssl rand -base64 48 > "$data/auth.secret"
+      fi
+      chown aviary:aviary "$data/auth.secret"
+      chmod 0600 "$data/auth.secret"
+
+      install -d -o root -g aviary -m 0750 /etc/aviary
+      visudo -cf /etc/sudoers.d/aviary-deploy
+
+      systemctl daemon-reload
+      systemctl enable aviary.service
+      systemctl enable caddy
+      systemctl restart caddy
+      systemctl enable fail2ban
+      systemctl restart fail2ban
+      systemctl reload ssh
+
+runcmd:
+  - [ /usr/local/sbin/aviary-bootstrap ]

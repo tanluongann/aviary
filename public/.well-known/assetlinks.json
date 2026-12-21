@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.aviary.app",
+      "sha256_cert_fingerprints": ["B4:43:13:E0:8C:B8:93:8D:00:09:DE:18:F7:C2:56:C3:1F:4B:81:C4:21:ED:D4:13:11:6E:B7:72:49:62:A4:8B"]
+    }
+  }
+]

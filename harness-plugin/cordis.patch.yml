@@ -1,0 +1,22 @@
+# Aviary harness API — bundle patch.
+#
+# Mounted by adding "dsh-aviary" to a profile's dsh.profile.bundles. One row per instance. The plugin
+# owns the profile's persisted session index and cold transcripts; the bridge only speaks the channel.
+# Mint the token on the bridge host:
+#
+#   node server/admin-cli.mjs runtime-token --agent fennel
+#
+# and put it here (or in the profile's own patch). Never commit a real token.
+- insert:
+    - id: aviary
+      name: 'dsh-aviary'
+      config:
+        host: 127.0.0.1
+        # the harness's own session/list port (titles, model, running state for persisted sessions)
+        # rpc: 9207
+        # bridge: http://127.0.0.1:4173
+        # token: avr_REPLACE_ME
+        # agent: fennel
+        # runtime: dsh-fennel
+        # opt-in loopback API for local curl; production is channel-only
+        # debug_port: 9211

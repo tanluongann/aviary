@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 800" width="640" height="800" role="img" aria-label="A hooded delver holding a brass lantern">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#090b0e"/>
+      <stop offset="0.62" stop-color="#121820"/>
+      <stop offset="1" stop-color="#07090b"/>
+    </linearGradient>
+    <linearGradient id="cloak" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1b222a"/>
+      <stop offset="0.55" stop-color="#0c1015"/>
+      <stop offset="1" stop-color="#05070a"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffd27b" stop-opacity="0.95"/>
+      <stop offset="0.35" stop-color="#e8a23c" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#e8a23c" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+    <filter id="grain">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+      <feComponentTransfer>
+        <feFuncA type="linear" slope="0.07"/>
+      </feComponentTransfer>
+    </filter>
+  </defs>
+
+  <rect width="640" height="800" fill="url(#bg)"/>
+  <ellipse cx="320" cy="704" rx="272" ry="62" fill="#04060a" opacity="0.8"/>
+  <circle cx="398" cy="480" r="168" fill="url(#glow)" filter="url(#soft)"/>
+
+  <!-- the figure: a heavy cloak, the hood down to the eyes -->
+  <path d="M238 770 Q248 566 278 474 Q298 412 330 400 L352 400 Q390 410 410 474 Q440 566 450 770 Z" fill="url(#cloak)"/>
+  <path d="M262 474 Q248 362 300 300 Q330 264 366 286 Q396 306 402 362 Q410 424 392 474 Z" fill="#0b0f14"/>
+  <path d="M300 300 Q330 264 366 286 Q396 306 402 362" fill="none" stroke="#c98a3a" stroke-opacity="0.5" stroke-width="3"/>
+  <path d="M262 474 Q248 362 300 300" fill="none" stroke="#5d7083" stroke-opacity="0.32" stroke-width="2"/>
+  <path d="M310 342 Q330 316 356 332 Q368 352 356 382 Q340 402 320 388 Q306 368 310 342 Z" fill="#10161c"/>
+  <path d="M348 344 Q358 352 356 368 Q352 386 342 392" fill="none" stroke="#b98552" stroke-opacity="0.35" stroke-width="2"/>
+
+  <!-- shoulder and sleeve rim light -->
+  <path d="M240 628 Q300 566 332 562" fill="none" stroke="#7b5b34" stroke-opacity="0.32" stroke-width="2"/>
+  <path d="M420 600 Q438 630 442 690" fill="none" stroke="#5d7083" stroke-opacity="0.22" stroke-width="2"/>
+
+  <!-- the lantern hand -->
+  <path d="M378 520 Q400 504 416 520 L420 550 Q404 562 382 550 Z" fill="#0d1116"/>
+  <path d="M382 550 L424 550 L418 648 L386 648 Z" fill="#1a1610" stroke="#8a6a33" stroke-width="3"/>
+  <rect x="392" y="562" width="20" height="68" rx="8" fill="#f4b455" opacity="0.92"/>
+  <path d="M386 550 L418 550 L412 530 L392 530 Z" fill="#2a2418" stroke="#8a6a33" stroke-width="2"/>
+  <circle cx="402" cy="550" r="5" fill="#d8a24e"/>
+  <path d="M420 520 Q436 508 444 516" fill="none" stroke="#c98a3a" stroke-opacity="0.5" stroke-width="2"/>
+
+  <!-- light on the cloak and a cold edge on the other side -->
+  <path d="M382 520 Q424 566 420 648" fill="none" stroke="#f0b65e" stroke-opacity="0.22" stroke-width="7" filter="url(#soft)"/>
+  <path d="M238 770 Q260 560 300 470" fill="none" stroke="#8fa6ba" stroke-opacity="0.12" stroke-width="5" filter="url(#soft)"/>
+
+  <rect width="640" height="800" filter="url(#grain)" opacity="0.55"/>
+</svg>

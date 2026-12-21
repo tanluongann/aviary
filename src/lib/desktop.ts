@@ -1,0 +1,89 @@
+// The macOS shell's optional surface. In a browser this is undefined and every call is a no-op;
+// in Electron the preload exposes the same page to the window's tray, dock badge and notifications.
+
+/** What the rail knows that the shell can show: unread messages first, then decisions waiting and work in flight. */
+export type DesktopBadge = { working: number; attention: number; unread: number };
+export type DesktopNotice = { title: string; body: string };
+
+export interface DesktopKv {
+  get(key: string): string | null;
+  set(key: string, value: string): boolean;
+  delete(key: string): boolean;
+  keys(prefix?: string): string[];
+}
+
+export interface DesktopMedia {
+  cached(key: string): string | null;
+  cache(key: string, url: string, mime?: string | null): Promise<string | null>;
+}
+
+export interface DesktopSaveRequest {
+  url?: string;
+  text?: string;
+  filename?: string;
+  mime?: string;
+}
+
+export interface DesktopTransferResult {
+  ok: boolean;
+  canceled?: boolean;
+  path?: string;
+  error?: string;
+}
+
+export interface DesktopShareRequest extends DesktopSaveRequest {
+  link?: string;
+  title?: string;
+}
+
+export interface DesktopSpeechRequest {
+  /** a 16-bit PCM mono 16 kHz WAV recording */
+  audio: Uint8Array;
+  /** BCP-47 locale, e.g. en-US */
+  lang?: string;
+}
+
+export interface DesktopSpeechResult {
+  ok: boolean;
+  text?: string;
+  onDevice?: boolean;
+  locale?: string;
+  error?: string;
+  code?: string;
+}
+
+export interface DesktopSpeech {
+  transcribe(request: DesktopSpeechRequest): Promise<DesktopSpeechResult>;
+}
+
+export interface DesktopBridge {
+  platform?: string;
+  setBadge?: (badge: DesktopBadge) => void;
+  notify?: (notice: DesktopNotice) => void;
+  retry?: () => void;
+  openExternal?: (url: string) => void;
+  /** open a same-origin Aviary route in a new shell window */
+  openWindow?: (url: string) => void;
+  /** Electron-owned SQLite cache; absent in the browser/PWA (localStorage is used there). */
+  kv?: DesktopKv;
+  /** Electron-owned filesystem blob cache served through the aviary-blob:// protocol. */
+  media?: DesktopMedia;
+  /** Native save dialog in the macOS shell; absent in the browser/PWA. */
+  saveFile?: (request: DesktopSaveRequest) => Promise<DesktopTransferResult>;
+  /** Native file drag-out: writes a temp copy and starts the OS drag to Finder/Explorer. */
+  startDrag?: (request: DesktopSaveRequest) => Promise<DesktopTransferResult>;
+  /** Native macOS share sheet; present only on macOS. */
+  share?: (request: DesktopShareRequest) => Promise<DesktopTransferResult>;
+  /** Native macOS dictation through SFSpeechRecognizer; present when the helper is bundled. */
+  speech?: DesktopSpeech;
+}
+
+declare global {
+  interface Window {
+    aviaryDesktop?: DesktopBridge;
+  }
+}
+
+export function desktopBridge(): DesktopBridge | undefined {
+  return typeof window === "undefined" ? undefined : window.aviaryDesktop;
+}

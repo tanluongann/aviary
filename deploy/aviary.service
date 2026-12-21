@@ -1,0 +1,48 @@
+[Unit]
+Description=Aviary — the fleet's web front door (bridge + built UI)
+Documentation=https://github.com/example/aviary
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aviary
+Group=aviary
+WorkingDirectory=/home/aviary/repos/aviary
+Environment=NODE_ENV=production
+# the Zitadel edge occasionally blackholes one of its addresses; prefer IPv4 for the OIDC fetches
+Environment=NODE_OPTIONS=--dns-result-order=ipv4first
+# the fleet roster lives with the deployment, not in the checkout
+Environment=AVIARY_FLEET=/etc/aviary/fleet.json
+# Deployment service accounts, by token hash (<id>=<sha256>,…): automation that may call /api/admin/*.
+# Hashes only — a token never belongs in this file. An id that already names an agent is refused.
+# Environment=AVIARY_SERVICE_ACCOUNTS=ops=<sha256>
+# the A2A communication hub, its policy and the public agent roster live on the data volume
+# Environment=AVIARY_A2A_DB=/var/lib/aviary/a2a.db
+# Environment=AVIARY_A2A_POLICY=/var/lib/aviary/a2a-policy.json
+# Environment=AVIARY_ROSTER=/var/lib/aviary/roster.json
+# runtimes dial this bridge; never the reverse. Set to 1 only while migrating an old loopback plugin.
+Environment=AVIARY_LEGACY_PLUGINS=0
+# M7 authentication. AVIARY_AUTH=off is refused while NODE_ENV=production.
+# The client secret is a 0600 file, never a literal here.
+# Environment=AVIARY_AUTH=oidc
+# Environment=AVIARY_PUBLIC_URL=https://<aviary-host>
+# Environment=AVIARY_OIDC_ISSUER=https://<instance>.zitadel.cloud
+# Environment=AVIARY_OIDC_CLIENT_ID=<client id>
+# Environment=AVIARY_OIDC_CLIENT_SECRET_FILE=/etc/aviary/oidc.secret
+# Environment=AVIARY_BOOTSTRAP_ADMIN_EMAIL=<verified email>
+# Environment=AVIARY_BOOTSTRAP_USERS_FILE=/etc/aviary/users.json
+# one-time passkey registration links (a dedicated ZITADEL service-user PAT, 0600)
+# Environment=AVIARY_ZITADEL_URL=https://<instance>.zitadel.cloud
+# Environment=AVIARY_ZITADEL_TOKEN_FILE=/etc/aviary/zitadel.token
+ExecStart=/usr/bin/node /home/aviary/repos/aviary/server/app.mjs 4173
+Restart=always
+RestartSec=3
+# the bridge reads ~/.dsh profiles and session logs; keep it in the user's own namespace
+NoNewPrivileges=yes
+PrivateTmp=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

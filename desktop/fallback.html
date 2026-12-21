@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Aviary</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --page: #161616;
+        --card: #202020;
+        --edge: #2b2b2b;
+        --text: #ececec;
+        --muted: #a0a0a0;
+        --faint: #777;
+        --mint: #8fe3b8;
+        --ink: #10241b;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        display: grid;
+        place-items: center;
+        padding: 32px;
+        background: var(--page);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      .card {
+        width: min(26rem, 100%);
+        display: grid;
+        gap: 16px;
+        padding: 32px;
+        border: 1px solid var(--edge);
+        border-radius: 16px;
+        background: var(--card);
+      }
+      .mark { display: flex; align-items: center; gap: 8px; color: var(--text); }
+      .mark svg { width: 22px; height: 22px; color: var(--mint); }
+      .word { font-size: 15px; font-weight: 600; letter-spacing: -0.011em; }
+      h1 { margin: 8px 0 0; font-size: 24px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; }
+      p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+      code {
+        overflow-wrap: anywhere;
+        color: var(--faint);
+        font-family: "SF Mono", ui-monospace, Menlo, monospace;
+        font-size: 11px;
+      }
+      .error { color: #ff9494; }
+      .actions { display: flex; gap: 8px; margin-top: 8px; }
+      button {
+        min-height: 40px;
+        padding: 0 18px;
+        border: 0;
+        border-radius: 8px;
+        background: var(--mint);
+        color: var(--ink);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button.quiet { border: 1px solid var(--edge); background: transparent; color: var(--text); font-weight: 500; }
+      button:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+      @media (hover: hover) {
+        button:hover { filter: brightness(1.06); }
+        button.quiet:hover { background: #2b2b2b; filter: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="mark">
+        <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path
+            d="M3 12.6c3.1.1 5.8-1.2 7.6-3.7L15.4 3c.4 2.7-.4 5.1-2.3 6.9-1.8 1.8-4.2 2.8-7 2.8"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path d="M4.4 15.4c1.4-2 3.3-3.3 5.8-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+          <circle cx="13" cy="6.6" r="0.9" fill="currentColor" />
+        </svg>
+        <span class="word">aviary</span>
+      </div>
+      <h1>Aviary is unreachable</h1>
+      <p>The bridge did not answer. Check the network, then try again.</p>
+      <code id="url"></code>
+      <p class="error" id="error"></p>
+      <div class="actions">
+        <button id="retry" autofocus>Try again</button>
+        <button class="quiet" id="connect">Change server</button>
+        <button class="quiet" id="open">Open in browser</button>
+      </div>
+    </main>
+    <script>
+      const params = new URLSearchParams(location.search);
+      const url = params.get("url") || "";
+      document.getElementById("url").textContent = url;
+      document.getElementById("error").textContent = params.get("error") || "";
+      document.getElementById("retry").addEventListener("click", () => window.aviaryDesktop?.retry());
+      document.getElementById("connect").addEventListener("click", () => window.aviaryDesktop?.openConnect());
+      document.getElementById("open").addEventListener("click", () => window.aviaryDesktop?.openExternal(url));
+    </script>
+  </body>
+</html>

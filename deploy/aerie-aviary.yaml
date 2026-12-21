@@ -1,0 +1,13 @@
+plugin: aviary
+enabled: true
+host: 127.0.0.1
+# debug-only loopback HTTP listener; production is channel-only
+# port: 9218
+mgmt_timeout: 8.0
+
+# Runtime channel: the plugin dials out, the bridge never connects to this host.
+# Mint the token on the bridge host: `node server/admin-cli.mjs runtime-token --agent coral`
+# then fill both keys and restart the agent (`aerie agent restart coral`).
+# bridge: https://agent-host.example.ts.net
+# token: avr_REPLACE_ME
+# runtime: aerie-main

@@ -1,0 +1,190 @@
+#cloud-config
+package_update: true
+package_upgrade: false
+disable_root: true
+ssh_pwauth: false
+
+users:
+  - name: aviary
+    system: true
+    shell: /usr/sbin/nologin
+    homedir: /opt/aviary
+    lock_passwd: true
+
+packages:
+  - curl
+  - ca-certificates
+  - gnupg
+  - rsync
+  - build-essential
+  - python3
+  - unzip
+  - awscli
+  - fail2ban
+
+write_files:
+  - path: /etc/aviary/fleet.json
+    owner: root:root
+    permissions: '0644'
+    content: |
+      {"dsh":[],"other":[]}
+
+  - path: /etc/systemd/system/aviary.service
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Aviary bridge origin (behind ALB + CloudFront)
+      Documentation=https://github.com/example/aviary
+      After=network-online.target
+      Wants=network-online.target
+      ConditionPathExists=/opt/aviary/app/server/app.mjs
+
+      [Service]
+      Type=simple
+      User=aviary
+      Group=aviary
+      WorkingDirectory=/opt/aviary/app
+      EnvironmentFile=/etc/aviary/aviary.env
+      Environment=NODE_ENV=production
+      Environment=AVIARY_HOST=0.0.0.0
+      Environment=AVIARY_FLEET=/etc/aviary/fleet.json
+      Environment=AVIARY_LEGACY_PLUGINS=0
+      ExecStart=/usr/bin/node /opt/aviary/app/server/app.mjs 4173
+      Restart=always
+      RestartSec=3
+      NoNewPrivileges=yes
+      PrivateTmp=yes
+      StandardOutput=journal
+      StandardError=journal
+
+      [Install]
+      WantedBy=multi-user.target
+
+  - path: /usr/local/sbin/aviary-set-fleet
+    owner: root:root
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      set -eu
+      tmp=$(mktemp)
+      cat > "$tmp"
+      python3 -m json.tool "$tmp" >/dev/null
+      install -m 640 -o root -g aviary "$tmp" /etc/aviary/fleet.json
+      rm -f "$tmp"
+
+  - path: /usr/local/sbin/aviary-token
+    owner: root:root
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      set -eu
+      agent="$1"
+      [ -n "$agent" ] || { echo "usage: aviary-token <agent>" >&2; exit 2; }
+      exec sudo -u aviary env \
+        AVIARY_FLEET=/etc/aviary/fleet.json \
+        AVIARY_CONTROL_PLANE=/mnt/aviary_bridge_data/control-plane.json \
+        AVIARY_RUNTIME_TOKENS=/mnt/aviary_bridge_data/runtime-tokens.json \
+        AVIARY_AUDIT=/mnt/aviary_bridge_data/audit.jsonl \
+        /usr/bin/node /opt/aviary/app/server/admin-cli.mjs runtime-token --agent "$agent"
+
+  - path: /usr/local/sbin/aviary-bootstrap
+    owner: root:root
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      set -eu
+
+      # Node 24 is the runtime the bridge is tested and deployed on (ARM64 supported by NodeSource).
+      curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
+      apt-get install -y nodejs
+      if ! command -v aws >/dev/null 2>&1; then
+        curl -fsSL https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip -o /tmp/awscli.zip
+        unzip -q -o /tmp/awscli.zip -d /tmp
+        /tmp/aws/install
+      fi
+
+      data=/mnt/aviary_bridge_data
+      mkdir -p "$data" /opt/aviary/app /etc/aviary
+      root_src=$(findmnt -n -o SOURCE /)
+      root_parent=$(lsblk -no PKNAME "$root_src" | head -1)
+      if [ -n "$root_parent" ]; then root_disk="/dev/$root_parent"; else root_disk="$root_src"; fi
+      data_dev=""
+      i=0
+      while [ "$i" -lt 60 ]; do
+        i=$((i + 1))
+        for dev in $(lsblk -dpno NAME | grep -Ev '^(/dev/loop|/dev/sr)'); do
+          [ "$dev" = "$root_disk" ] && continue
+          if ! lsblk -no MOUNTPOINT "$dev" | grep -q .; then
+            data_dev="$dev"
+            break
+          fi
+        done
+        [ -n "$data_dev" ] && break
+        sleep 2
+      done
+      [ -n "$data_dev" ] || { echo "data volume did not appear" >&2; exit 1; }
+      if ! blkid "$data_dev" >/dev/null 2>&1; then
+        mkfs.ext4 -L aviary-data "$data_dev"
+      fi
+      uuid=$(blkid -s UUID -o value "$data_dev")
+      grep -q "$uuid" /etc/fstab || echo "UUID=$uuid $data ext4 defaults,nofail 0 2" >> /etc/fstab
+      mount -a
+      chown aviary:aviary "$data"
+      chmod 0700 "$data"
+
+      if [ ! -s "$data/auth.secret" ]; then
+        openssl rand -base64 48 > "$data/auth.secret"
+      fi
+      chown aviary:aviary "$data/auth.secret"
+      chmod 0600 "$data/auth.secret"
+
+      key_id=$(aws ssm get-parameter --region ${aws_region} \
+        --name /${name}/delivery/cloudfront-key-pair-id \
+        --query Parameter.Value --output text)
+      aws ssm get-parameter --region ${aws_region} \
+        --name /${name}/delivery/cloudfront-signing-key --with-decryption \
+        --query Parameter.Value --output text > "$data/cloudfront-signing-key.pem"
+      chown aviary:aviary "$data/cloudfront-signing-key.pem"
+      chmod 0600 "$data/cloudfront-signing-key.pem"
+
+      cat > /etc/aviary/aviary.env <<ENV
+      AVIARY_PUBLIC_URL=https://${domain}
+      AVIARY_AUTH=better
+      AVIARY_TRUST_PROXY=1
+      BETTER_AUTH_SECRET_FILE=$data/auth.secret
+      AVIARY_AUTH_DB=$data/auth.db
+      AVIARY_CONTROL_PLANE=$data/control-plane.json
+      AVIARY_PREFS=$data/preferences.json
+      AVIARY_NOTES=$data/notes.json
+      AVIARY_NOTE_BLOBS=$data/notes-blobs
+      AVIARY_RUNTIME_TOKENS=$data/runtime-tokens.json
+      AVIARY_AVATARS=$data/avatars
+      AVIARY_AUDIT=$data/audit.jsonl
+      AVIARY_EVENTS_DB=$data/events.db
+      AVIARY_A2A_DB=$data/a2a.db
+      AVIARY_A2A_POLICY=$data/a2a-policy.json
+      AVIARY_ROSTER=$data/roster.json
+      AVIARY_OBJECTS_DB=$data/objects.db
+      AVIARY_OBJECTS_DIR=$data/objects
+      AVIARY_OBJECTS_BACKEND=s3
+      AVIARY_OBJECTS_BUCKET=${files_bucket}
+      AVIARY_OBJECTS_REGION=${aws_region}
+      AVIARY_FILES_DOMAIN=${files_domain}
+      AVIARY_CF_KEY_PAIR_ID=$key_id
+      AVIARY_CF_PRIVATE_KEY_FILE=$data/cloudfront-signing-key.pem
+      NODE_OPTIONS=--dns-result-order=ipv4first
+      ${admin_email_line}
+      ENV
+      chown root:aviary /etc/aviary/aviary.env
+      chmod 0640 /etc/aviary/aviary.env
+      chown -R aviary:aviary /opt/aviary/app
+      install -d -o root -g aviary -m 0750 /etc/aviary
+
+      systemctl daemon-reload
+      systemctl enable aviary.service || true
+      systemctl enable fail2ban || true
+      systemctl restart fail2ban || true
+
+runcmd:
+  - [ /usr/local/sbin/aviary-bootstrap ]

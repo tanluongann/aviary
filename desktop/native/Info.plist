@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>CFBundleIdentifier</key>
+    <string>net.aviary.desktop.speech</string>
+    <key>CFBundleName</key>
+    <string>Aviary Speech</string>
+    <key>CFBundleDisplayName</key>
+    <string>Aviary Speech</string>
+    <key>CFBundleExecutable</key>
+    <string>aviary-speech</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Aviary uses macOS speech recognition to turn your voice into text.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Aviary uses the microphone for voice notes and dictation.</string>
+  </dict>
+</plist>

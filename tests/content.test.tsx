@@ -1,0 +1,796 @@
+// The content panel, from the model's point of view and from the app's: a pushed payload becomes a
+// tab, a website gets a sandbox of its own, a message link opens beside the conversation, and on a
+// phone the same panel is a sheet the back gesture closes.
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { App } from "../src/App";
+import { ContentPanel } from "../src/components/ContentPanel";
+import { Markdown } from "../src/components/Markdown";
+import { SITE_SANDBOX, tabFromArtifact, tabFromAttachment, tabFromUrl } from "../src/lib/content";
+import { PANEL_MAX, panelMaxWidth } from "../src/lib/useAppearance";
+import { writeContentStore } from "../src/lib/contentStore";
+import { readKey } from "../src/lib/unread";
+import { FakeConnector } from "./fixtures/fakeConnector";
+import { agents, fixtureNow, fixtureSessions, pushedArtifacts } from "./fixtures/canonical";
+import { setViewport } from "./setup";
+import type { Artifact } from "../src/types";
+
+const html = tabFromArtifact(pushedArtifacts.html)!;
+const url = tabFromArtifact(pushedArtifacts.url)!;
+
+const panelProps = () => ({
+  title: "the thread",
+  docked: true,
+  width: 420,
+  onActivate: vi.fn(),
+  onCloseTab: vi.fn(),
+  onOpen: vi.fn(),
+  onClose: vi.fn(),
+  onResize: vi.fn(),
+});
+
+const showPanel = (over: Partial<Parameters<typeof ContentPanel>[0]> = {}) =>
+  render(<ContentPanel tabs={[html, url]} activeId={html.id} {...panelProps()} {...over} />);
+
+const projections = () =>
+  new FakeConnector(undefined, undefined, 0, undefined, { projections: true });
+
+afterEach(() => vi.unstubAllGlobals());
+
+const openCoral = async (connector = projections()) => {
+  render(<App connector={connector} now={fixtureNow} />);
+  await screen.findByRole("navigation", { name: "agents" });
+  await userEvent.click(screen.getByRole("button", { name: /^Coral/ }));
+  await userEvent.click(await screen.findByTestId("session-sess-main"));
+  // Artifacts are cards on the home tab until opened; open both from there, then close the panel so
+  // each test starts from the old "tabs remembered, panel closed" shape.
+  await userEvent.click(await screen.findByTestId("content-toggle"));
+  await userEvent.click(await screen.findByRole("button", { name: "open Grafana — metrics" }));
+  await userEvent.click(screen.getByTestId("content-tab-home"));
+  await userEvent.click(await screen.findByRole("button", { name: "open Alert mix, last 7 days" }));
+  await userEvent.click(screen.getByTestId("content-close"));
+  await waitFor(() => expect(screen.getByTestId("content-toggle")).toHaveAttribute("aria-label", "open content (2 tabs)"));
+  // the phone sheet deliberately ignores an open within 400 ms of its X (one gesture, one close)
+  await new Promise((resolve) => setTimeout(resolve, 450));
+};
+
+describe("ContentPanel — a document surface with tabs", () => {
+  it("renders a pushed html payload in a sandbox with scripts, no same-origin", () => {
+    showPanel();
+    const panel = screen.getByTestId("content-panel");
+    const frame = within(within(panel).getByRole("tabpanel")).getByTitle("Alert mix, last 7 days");
+    expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+    expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
+    const srcdoc = frame.getAttribute("srcdoc") ?? "";
+    expect(srcdoc).toContain("DiskSpaceLow 3");
+    expect(srcdoc).toContain("data-aviary-theme");
+    expect(srcdoc).toContain("color-scheme:dark");
+    // only the active document is mounted; the URL tab is a strip label, not a hidden frame
+    expect(within(within(panel).getByRole("tabpanel")).queryByTitle("Grafana — metrics")).toBeNull();
+  });
+
+  it("embeds a website with scripts and its own origin, and keeps a way out", async () => {
+    const onActivate = vi.fn();
+    showPanel({ activeId: url.id, onActivate });
+    const frame = within(screen.getByRole("tabpanel")).getByTitle("Grafana — metrics");
+    expect(frame).toHaveAttribute("sandbox", SITE_SANDBOX);
+    expect(frame).toHaveAttribute("src", "https://grafana.example.com/d/fleet");
+    expect(screen.getByRole("link", { name: /open in browser/i })).toHaveAttribute(
+      "href",
+      "https://grafana.example.com/d/fleet",
+    );
+    const htmlTab = screen.getByRole("tab", { name: /Alert mix/ });
+    await userEvent.click(htmlTab);
+    expect(onActivate).toHaveBeenCalledWith(html.id);
+  });
+
+  it("closes a tab and moves through the strip with the arrow keys", async () => {
+    const onCloseTab = vi.fn();
+    const onActivate = vi.fn();
+    showPanel({ onCloseTab, onActivate });
+    await userEvent.click(screen.getByTestId(`content-tab-close-${html.id}`));
+    expect(onCloseTab).toHaveBeenCalledWith(html.id);
+
+    const active = screen.getByRole("tab", { name: /Alert mix/ });
+    active.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(onActivate).toHaveBeenCalledWith(url.id);
+  });
+
+  it("opens a typed URL and refuses a scheme that is not a web page", async () => {
+    const onOpen = vi.fn();
+    showPanel({ onOpen });
+    await userEvent.click(screen.getByTestId("content-url-open"));
+    const input = screen.getByLabelText("content URL");
+    await userEvent.type(input, "example.com");
+    await userEvent.click(screen.getByRole("button", { name: "open" }));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ kind: "url", url: "https://example.com/" }));
+
+    await userEvent.click(screen.getByTestId("content-url-open"));
+    await userEvent.type(screen.getByLabelText("content URL"), "javascript:alert(1)");
+    await userEvent.click(screen.getByRole("button", { name: "open" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("only http(s) URLs");
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("says what to do when it has no documents", () => {
+    render(<ContentPanel tabs={[]} title="the thread" {...panelProps()} />);
+    expect(screen.getByText(/nothing open/i)).toBeInTheDocument();
+  });
+
+  it("is a modal dialog as a sheet, and closes on Escape", async () => {
+    const onClose = vi.fn();
+    render(<ContentPanel tabs={[html]} activeId={html.id} {...panelProps()} docked={false} onClose={onClose} />);
+    const dialog = screen.getByRole("dialog", { name: /content/ });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("traps Tab inside the sheet", async () => {
+    render(<ContentPanel tabs={[html]} activeId={html.id} {...panelProps()} docked={false} />);
+    const dialog = screen.getByRole("dialog", { name: /content/ });
+    const first = within(dialog).getByRole("tab", { name: /Alert mix/ });
+    first.focus();
+    // Shift+Tab from the first stop wraps to the last one (the document frame), not the chat behind
+    await userEvent.tab({ shift: true });
+    expect(document.activeElement?.tagName).toBe("IFRAME");
+  });
+});
+
+describe("A document tab reads its bytes", () => {
+  it("retries an artifact in place after a temporary read failure", async () => {
+    const report = tabFromArtifact({ id: "report", kind: "html", title: "Report", url: "/api/sessions/s/artifacts/report" })!;
+    const request = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 503 })
+      .mockResolvedValueOnce(new Response("<p>recovered report</p>"));
+    vi.stubGlobal("fetch", request);
+
+    render(<ContentPanel tabs={[report]} activeId={report.id} {...panelProps()} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("HTTP 503");
+    await userEvent.click(screen.getByRole("button", { name: "retry document" }));
+    const frame = await within(screen.getByRole("tabpanel")).findByTitle("Report");
+    expect(frame.getAttribute("srcdoc")).toContain("recovered report");
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("fetches a Markdown file and renders it at reading measure", async () => {
+    const notes = tabFromAttachment({
+      id: "notes-1",
+      kind: "file",
+      url: "/attachments/notes-1",
+      mime: "text/markdown",
+      title: "notes.md",
+    })!;
+    const request = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => "17" },
+      text: async () => "# Notes\n\nhello",
+    }));
+    vi.stubGlobal("fetch", request);
+    render(<ContentPanel tabs={[notes]} activeId={notes.id} {...panelProps()} />);
+    expect(await screen.findByText("Notes")).toBeInTheDocument();
+    expect(screen.getByText("hello")).toBeInTheDocument();
+    expect(request).toHaveBeenCalledWith("/attachments/notes-1", expect.objectContaining({ signal: expect.anything() }));
+  });
+
+  it("renders a PDF attachment in the built-in viewer with a way out", () => {
+    const pdf = tabFromAttachment({
+      id: "pdf-1",
+      kind: "file",
+      url: "/attachments/pdf-1",
+      mime: "application/pdf",
+      title: "report.pdf",
+    })!;
+    render(<ContentPanel tabs={[pdf]} activeId={pdf.id} {...panelProps()} />);
+    const frame = within(screen.getByRole("tabpanel")).getAllByTitle("report.pdf")[0];
+    expect(frame.tagName).toBe("IFRAME");
+    expect(frame).toHaveAttribute("src", "/attachments/pdf-1");
+    expect(within(screen.getByRole("tabpanel")).getByRole("link", { name: "open original" })).toHaveAttribute(
+      "href",
+      "/attachments/pdf-1",
+    );
+  });
+
+  it("plays a video attachment in the panel with controls", () => {
+    const clip = tabFromAttachment({
+      id: "clip-1",
+      kind: "video",
+      url: "/attachments/clip-1",
+      mime: "video/mp4",
+      title: "walkthrough.mp4",
+    })!;
+    render(<ContentPanel tabs={[clip]} activeId={clip.id} {...panelProps()} />);
+    const video = within(screen.getByRole("tabpanel")).getByLabelText("walkthrough.mp4");
+    expect(video.tagName).toBe("VIDEO");
+    expect(video).toHaveAttribute("src", "/attachments/clip-1");
+    expect(video).toHaveAttribute("controls");
+    expect(within(screen.getByRole("tabpanel")).getByRole("link", { name: "open original" })).toHaveAttribute(
+      "href",
+      "/attachments/clip-1",
+    );
+  });
+
+  it("falls back to a file card when a video cannot be played", () => {
+    const clip = tabFromAttachment({
+      id: "clip-2",
+      kind: "video",
+      url: "/attachments/clip-2",
+      mime: "video/mp4",
+      title: "broken.mp4",
+    })!;
+    render(<ContentPanel tabs={[clip]} activeId={clip.id} {...panelProps()} />);
+    fireEvent.error(within(screen.getByRole("tabpanel")).getByLabelText("broken.mp4"));
+    expect(within(screen.getByRole("tabpanel")).getByText("this video could not be played here.")).toBeInTheDocument();
+    expect(within(screen.getByRole("tabpanel")).getByRole("link", { name: "open file" })).toHaveAttribute(
+      "href",
+      "/attachments/clip-2",
+    );
+  });
+
+  it("fetches an HTML file into the same opaque-origin sandbox", async () => {
+    const report = tabFromAttachment({
+      id: "report-1",
+      kind: "file",
+      url: "/attachments/report-1",
+      mime: "text/html",
+      title: "report.html",
+    })!;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, status: 200, headers: { get: () => "21" }, text: async () => "<p>report body</p>" })),
+    );
+    render(<ContentPanel tabs={[report]} activeId={report.id} {...panelProps()} />);
+    const frame = await within(await screen.findByRole("tabpanel")).findByTitle("report.html");
+    expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+    const srcdoc = frame.getAttribute("srcdoc") ?? "";
+    expect(srcdoc).toContain("<p>report body</p>");
+    expect(srcdoc).toContain("data-aviary-theme");
+  });
+});
+
+describe("A message link — the panel on a plain click, the browser on a modified one", () => {
+  it("opens an http(s) link in the panel", async () => {
+    const onOpenLink = vi.fn();
+    render(<Markdown text="[the fleet](https://grafana.example/d/fleet)" onOpenLink={onOpenLink} />);
+    await userEvent.click(screen.getByRole("link", { name: "the fleet" }));
+    expect(onOpenLink).toHaveBeenCalledWith("https://grafana.example/d/fleet");
+  });
+
+  it("leaves a modified click to the browser", () => {
+    const onOpenLink = vi.fn();
+    render(<Markdown text="[the fleet](https://grafana.example/d/fleet)" onOpenLink={onOpenLink} />);
+    fireEvent.click(screen.getByRole("link", { name: "the fleet" }), { metaKey: true });
+    expect(onOpenLink).not.toHaveBeenCalled();
+  });
+});
+
+describe("App — artifacts are the push channel", () => {
+  it("keeps artifacts from the detail read even when the list is a projection", async () => {
+    // the bridge's list rows carry artifacts: []; the detail read is the authority. Without this,
+    // a pushed dashboard would never reach the panel.
+    await openCoral();
+    const toggle = screen.getByTestId("content-toggle");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(toggle);
+    const panel = screen.getByTestId("content-panel");
+    const frame = within(within(panel).getByRole("tabpanel")).getByTitle("Alert mix, last 7 days");
+    expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+    expect(within(panel).getByRole("tab", { name: /Grafana/ })).toHaveAttribute("aria-selected", "false");
+  });
+
+  it("opens a link in an agent's words as a URL tab", async () => {
+    await openCoral();
+    // the transcript's link is the third way in: normal click opens the panel, modifier is the browser's
+    await userEvent.click(screen.getByRole("link", { name: "storage capacity sweep" }));
+    const panel = screen.getByTestId("content-panel");
+    expect(within(panel).getByRole("tab", { name: "grafana.example.com" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    const frame = within(within(panel).getByRole("tabpanel")).getByTitle("grafana.example.com");
+    expect(frame).toHaveAttribute("sandbox", SITE_SANDBOX);
+    expect(frame).toHaveAttribute("src", "https://grafana.example.com/d/fleet");
+  });
+
+  it("adds an auto artifact to the strip quietly — no panel, no selection change", async () => {
+    const key = Object.keys(fixtureSessions).find((name) => fixtureSessions[name].some((item) => item.id === "sess-main"))!;
+    const base = fixtureSessions[key].find((item) => item.id === "sess-main")!;
+    const auto = {
+      ...base,
+      artifacts: [{ ...pushedArtifacts.html, open: "auto" as const, sessionId: "sess-main" }],
+    };
+    render(
+      <App
+        connector={new FakeConnector(undefined, { [key]: [auto] }, 0, undefined, { projections: true })}
+        now={fixtureNow}
+      />,
+    );
+    await screen.findByRole("navigation", { name: "agents" });
+    await userEvent.click(screen.getByRole("button", { name: /^Coral/ }));
+    await userEvent.click(await screen.findByTestId("session-sess-main"));
+    await waitFor(() => expect(screen.getByTestId("content-toggle")).toHaveAttribute("aria-label", "open content (1 tab)"));
+    // the push never pulls the panel open or takes over the selection
+    expect(screen.queryByTestId("content-panel")).toBeNull();
+    await userEvent.click(screen.getByTestId("content-toggle"));
+    expect(screen.getByRole("tab", { name: /Alert mix/ })).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByTestId("content-tab-home")).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("auto artifacts follow the session unless closed, not only a first-visit snapshot", async () => {
+    const key = Object.keys(fixtureSessions).find((name) => fixtureSessions[name].some((item) => item.id === "sess-main"))!;
+    const base = fixtureSessions[key].find((item) => item.id === "sess-main")!;
+    const auto = {
+      ...base,
+      artifacts: [{ ...pushedArtifacts.html, open: "auto" as const, sessionId: "sess-main" }],
+    };
+    // a saved session with no open tabs but no close mark: the auto artifact is still offered
+    writeContentStore(
+      {
+        open: false,
+        sessions: {
+          [readKey("coral", "aerie-main", "sess-main")]: { tabs: [], closed: [] },
+        },
+      },
+      "avery",
+    );
+    render(
+      <App
+        connector={new FakeConnector(undefined, { [key]: [auto] }, 0, undefined, { projections: true })}
+        now={fixtureNow}
+      />,
+    );
+    await screen.findByRole("navigation", { name: "agents" });
+    await userEvent.click(screen.getByRole("button", { name: /^Coral/ }));
+    await userEvent.click(await screen.findByTestId("session-sess-main"));
+    await waitFor(() => expect(screen.getByTestId("content-toggle")).toHaveAttribute("aria-label", "open content (1 tab)"));
+  });
+
+  it("keeps a closed auto-opened artifact closed after a reload", async () => {
+    const key = Object.keys(fixtureSessions).find((name) => fixtureSessions[name].some((item) => item.id === "sess-main"))!;
+    const base = fixtureSessions[key].find((item) => item.id === "sess-main")!;
+    const auto = {
+      ...base,
+      artifacts: [{ ...pushedArtifacts.html, open: "auto" as const, sessionId: "sess-main" }],
+    };
+    const draw = () =>
+      render(
+        <App
+          connector={new FakeConnector(undefined, { [key]: [auto] }, 0, undefined, { projections: true })}
+          now={fixtureNow}
+        />,
+      );
+    const openSession = async () => {
+      await screen.findByRole("navigation", { name: "agents" });
+      if (!screen.queryByTestId("session-sess-main")) {
+        await userEvent.click(screen.getByRole("button", { name: /^Coral/ }));
+      }
+      await userEvent.click(await screen.findByTestId("session-sess-main"));
+      await screen.findByTestId("session-detail");
+    };
+
+    const first = draw();
+    await openSession();
+    await waitFor(() => expect(screen.getByTestId("content-toggle")).toHaveAttribute("aria-label", "open content (1 tab)"));
+    await userEvent.click(screen.getByTestId("content-toggle"));
+    expect(screen.getByRole("tab", { name: /Alert mix/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("content-tab-close-artifact:a-1"));
+    // the close is durable before the window goes away: the tab is gone and its id is remembered closed
+    await waitFor(() => {
+      const saved = JSON.parse(window.localStorage.getItem("aviary.user.avery.content") ?? "{}");
+      const entry = Object.values(saved.sessions ?? {})[0] as { tabs?: { id: string }[]; closed?: string[] } | undefined;
+      expect(entry?.tabs ?? []).toEqual([]);
+      expect(entry?.closed ?? []).toContain("artifact:a-1");
+    });
+    await userEvent.click(screen.getByTestId("content-close"));
+    await waitFor(() => expect(screen.queryByTestId("content-panel")).toBeNull());
+    first.unmount();
+
+    draw();
+    await openSession();
+    expect(screen.queryByTestId("content-panel")).toBeNull();
+    await userEvent.click(screen.getByTestId("content-toggle"));
+    expect(screen.queryByRole("tab", { name: /Alert mix/ })).toBeNull();
+  });
+
+  it("closes and reopens with its tabs intact", async () => {
+    await openCoral();
+    await userEvent.click(screen.getByTestId("content-toggle"));
+    expect(screen.getByTestId("content-panel")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("content-close"));
+    await waitFor(() => expect(screen.queryByTestId("content-panel")).toBeNull());
+    expect(screen.getByTestId("content-toggle")).toHaveAttribute("aria-expanded", "false");
+
+    await userEvent.click(screen.getByTestId("content-toggle"));
+    expect(screen.getByTestId("content-panel")).toBeInTheDocument();
+    expect(screen.getByTestId(`content-tab-${html.id}`)).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("lets the keyboard resize the panel and remembers the width", async () => {
+    await openCoral();
+    await userEvent.click(screen.getByTestId("content-toggle"));
+    const handle = screen.getByTestId("content-resizer");
+    expect(handle).toHaveAttribute("aria-valuenow", "420");
+    handle.focus();
+    // the panel's seam is on its left edge: ArrowLeft makes the panel wider
+    await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
+    await waitFor(() => expect(handle).toHaveAttribute("aria-valuenow", "452"));
+    expect(window.localStorage.getItem("aviary.user.avery.panelWidth")).toBe("452");
+    await userEvent.keyboard("{Home}");
+    await waitFor(() => expect(handle).toHaveAttribute("aria-valuenow", "420"));
+  });
+
+  it("lets the panel grow past the old 720 px cap on a wide window, stopping with room for the chat", async () => {
+    expect(panelMaxWidth(1600, 336)).toBe(1064);
+    expect(panelMaxWidth(1600, 336, true)).toBe(1400);
+    expect(panelMaxWidth(1180, 560)).toBe(420);
+    expect(panelMaxWidth(0, 336)).toBe(PANEL_MAX);
+    const original = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1600 });
+    try {
+      await openCoral();
+      await userEvent.click(screen.getByTestId("content-toggle"));
+      const handle = screen.getByTestId("content-resizer");
+      expect(handle).toHaveAttribute("aria-valuemax", "1064");
+      handle.focus();
+      for (let step = 0; step < 20; step += 1) await userEvent.keyboard("{ArrowLeft}");
+      await waitFor(() => expect(handle).toHaveAttribute("aria-valuenow", "740"));
+      expect(window.localStorage.getItem("aviary.user.avery.panelWidth")).toBe("740");
+      for (let step = 0; step < 25; step += 1) await userEvent.keyboard("{ArrowLeft}");
+      await waitFor(() => expect(handle).toHaveAttribute("aria-valuenow", "1064"));
+      expect(window.localStorage.getItem("aviary.user.avery.panelWidth")).toBe("1064");
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: original });
+    }
+  });
+});
+
+describe("Home — the agent and the session in the panel", () => {
+  const coralAgent = agents.find((agent) => agent.id === "coral")!;
+  const coralSession = fixtureSessions["coral/aerie-main"].find((session) => session.id === "sess-main")!;
+  const home = (onOpenAgent = vi.fn()) => ({
+    agent: coralAgent,
+    session: coralSession,
+    runtime: coralAgent.runtimes[0],
+    now: fixtureNow,
+    onOpenAgent,
+  });
+
+  it("shows the agent and the current session when the panel has nothing open", () => {
+    const onOpenAgent = vi.fn();
+    render(<ContentPanel tabs={[]} title="the thread" {...panelProps()} home={home(onOpenAgent)} homeActive />);
+    expect(screen.getByTestId("content-tab-home")).toHaveAttribute("aria-selected", "true");
+    const sheet = screen.getByTestId("content-home");
+    expect(sheet).toHaveTextContent("Coral");
+    expect(sheet).toHaveTextContent("the thread");
+    expect(sheet).toHaveTextContent("anthropic/claude-opus-4.6");
+    expect(sheet).toHaveTextContent("aerie · coral");
+  });
+
+  it("reads facts in two groups, with a status badge and a quieter provider than the model", () => {
+    render(<ContentPanel tabs={[]} title="the thread" {...panelProps()} home={home()} homeActive />);
+    const facts = screen.getByTestId("content-home").querySelector(".content-home-facts")!;
+    const groups = facts.querySelectorAll(".fact-group");
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toHaveTextContent("status");
+    expect(groups[0]).toHaveTextContent("model");
+    expect(groups[0]).toHaveTextContent("context");
+    expect(groups[1]).toHaveTextContent("harness");
+    expect(groups[1]).toHaveTextContent("active");
+    expect(facts.querySelector(".status-badge")).toHaveTextContent("idle");
+    expect(facts.querySelector(".fact-model-provider")).toHaveTextContent("anthropic/");
+    expect(facts.querySelector(".fact-model-name")).toHaveTextContent("claude-opus-4.6");
+    expect(facts.querySelector(".fact-runtime-kind")).toHaveTextContent("aerie");
+    expect(facts.querySelector(".fact-runtime-instance")).toHaveTextContent("coral");
+    // each property is one reusable row (label + value), including the context meter
+    const rows = facts.querySelectorAll(".fact-row");
+    expect(rows).toHaveLength(7);
+    for (const row of rows) {
+      expect(row.querySelector("dt")).not.toBeNull();
+      expect(row.querySelector("dd")).not.toBeNull();
+    }
+  });
+
+
+  it("lets the human recolour the conversation in place", async () => {
+    const onPickTheme = vi.fn();
+    render(
+      <ContentPanel
+        tabs={[]}
+        title="the thread"
+        {...panelProps()}
+        home={{ ...home(), theme: { hue: 180 }, inheritedHue: 18, onPickTheme }}
+        homeActive
+      />,
+    );
+    // the agent's hue is the bubble under the wheel; the line would repeat it
+    expect(screen.getByTestId("content-home")).not.toHaveTextContent("the agent's 18°");
+    await userEvent.click(screen.getByTestId("swatch-180"));
+    expect(onPickTheme).toHaveBeenCalledWith(180);
+  });
+
+  it("names the human's pick under the wheel", () => {
+    render(
+      <ContentPanel
+        tabs={[]}
+        title="the thread"
+        {...panelProps()}
+        home={{ ...home(), theme: { hue: 180 }, pickedHue: 180, inheritedHue: 18, onPickTheme: vi.fn() }}
+        homeActive
+      />,
+    );
+    expect(screen.getByTestId("content-home")).toHaveTextContent("your pick · 180°");
+  });
+
+  it("lists live task progress under its own tasks heading", () => {
+    render(
+      <ContentPanel
+        tabs={[]}
+        title="the thread"
+        {...panelProps()}
+        home={{
+          ...home(),
+          progress: [
+            {
+              id: "render",
+              label: "Rendering the video",
+              percent: 40,
+              etaSeconds: 120,
+              state: "active",
+              at: fixtureNow.toISOString(),
+              updatedAt: fixtureNow.toISOString(),
+            },
+          ],
+        }}
+        homeActive
+      />,
+    );
+    const tasks = screen.getByTestId("content-home").querySelector(".content-home-tasks");
+    expect(tasks).toHaveTextContent("tasks");
+    expect(tasks).toHaveTextContent("Rendering the video");
+    expect(tasks).toHaveTextContent("40%");
+  });
+
+  it("gives the agent's artifacts a files heading and opens one from here", async () => {
+    const onOpenArtifact = vi.fn();
+    const artifact: Artifact = { id: "art-1", kind: "html", title: "Fleet report", html: "<p>ok</p>" };
+    render(
+      <ContentPanel
+        tabs={[]}
+        title="the thread"
+        {...panelProps()}
+        home={{ ...home(), artifacts: [artifact], onOpenArtifact }}
+        homeActive
+      />,
+    );
+    const files = screen.getByTestId("content-home").querySelector(".content-home-files");
+    expect(files).toHaveTextContent("files");
+    expect(files).toHaveTextContent("1");
+    await userEvent.click(screen.getByRole("button", { name: /open Fleet report/ }));
+    expect(onOpenArtifact).toHaveBeenCalledWith(artifact);
+    expect(screen.getByTestId("content-home")).toHaveTextContent("html");
+  });
+
+  it("shows one harness fact, beside the model and the context", () => {
+    // 2026-12-10: the harness moved out of its own footer into the session's properties
+    render(<ContentPanel tabs={[]} title="the thread" {...panelProps()} home={home()} homeActive />);
+    const facts = screen.getByTestId("content-home").querySelector(".content-home-facts");
+    expect(facts).toHaveTextContent("model");
+    expect(facts).toHaveTextContent("harness");
+    expect(facts).toHaveTextContent("context");
+  });
+
+  it("does not print a creation time the harness only copied from the last activity", () => {
+    // DSH reports no creation time; printing updatedAt twice made "started" and "active" identical
+    const same = { ...coralSession, createdAt: fixtureNow.toISOString(), updatedAt: fixtureNow.toISOString() };
+    render(<ContentPanel tabs={[]} title="the thread" {...panelProps()} home={{ ...home(), session: same }} homeActive />);
+    const facts = screen.getByTestId("content-home").querySelector(".content-home-facts");
+    expect(facts).toHaveTextContent("active");
+    expect(facts).not.toHaveTextContent("started");
+  });
+
+  it("does not print two timestamps that read the same age", () => {
+    // 2 h 01 vs 2 h 00 are different times but both read "2h ago" — one line says both facts
+    const at = (minutesAgo: number) => new Date(fixtureNow.getTime() - minutesAgo * 60_000).toISOString();
+    const sameBucket = { ...coralSession, createdAt: at(121), updatedAt: at(120) };
+    render(<ContentPanel tabs={[]} title="the thread" {...panelProps()} home={{ ...home(), session: sameBucket }} homeActive />);
+    const facts = screen.getByTestId("content-home").querySelector(".content-home-facts");
+    expect(facts).not.toHaveTextContent("started");
+  });
+
+  it("says when the session is read-only and who owns it", () => {
+    render(
+      <ContentPanel
+        tabs={[]}
+        title="the thread"
+        {...panelProps()}
+        home={{ ...home(), session: { ...coralSession, surface: "feishu", acceptsTurns: false } }}
+        homeActive
+      />,
+    );
+    const sheet = screen.getByTestId("content-home");
+    expect(sheet).toHaveTextContent("feishu");
+    expect(sheet).toHaveTextContent("read-only");
+  });
+
+  it("lets the human close and reopen the session from the home tab", async () => {
+    const onSetClosed = vi.fn(async () => true);
+    const { rerender } = render(
+      <ContentPanel tabs={[]} title="the thread" {...panelProps()} home={{ ...home(), onSetClosed }} homeActive />,
+    );
+    await userEvent.click(screen.getByTestId("session-close-toggle"));
+    expect(onSetClosed).toHaveBeenCalledWith(true);
+    rerender(
+      <ContentPanel
+        tabs={[]}
+        title="the thread"
+        {...panelProps()}
+        home={{ ...home(), session: { ...coralSession, closed: true }, onSetClosed }}
+        homeActive
+      />,
+    );
+    const button = screen.getByTestId("session-close-toggle");
+    expect(button).toHaveTextContent("unclose");
+    await userEvent.click(button);
+    expect(onSetClosed).toHaveBeenLastCalledWith(false);
+  });
+
+  it("does not offer to close a session whose turn is still running", () => {
+    render(
+      <ContentPanel
+        tabs={[]}
+        title="the thread"
+        {...panelProps()}
+        home={{ ...home(), session: { ...coralSession, status: "running" }, onSetClosed: vi.fn(async () => true) }}
+        homeActive
+      />,
+    );
+    expect(screen.getByTestId("session-close-toggle")).toBeDisabled();
+  });
+
+  it("shows the agent's computed state in the hero, not only the session's", () => {
+    render(
+      <ContentPanel
+        tabs={[]}
+        title="the thread"
+        {...panelProps()}
+        home={{ ...home(), status: { label: "working", tone: "is-working" } }}
+        homeActive
+      />,
+    );
+    const hero = screen.getByTestId("content-home").querySelector(".content-home-status");
+    expect(hero).toHaveTextContent("working");
+    expect(hero).toHaveClass("is-working");
+  });
+
+  it("writes working, not idle, while a background task is still running", () => {
+    const task = {
+      id: "t1",
+      label: "render",
+      state: "active" as const,
+      at: fixtureNow.toISOString(),
+      updatedAt: fixtureNow.toISOString(),
+    };
+    const facts = () => screen.getByTestId("content-home").querySelector(".content-home-facts");
+    const busy = render(
+      <ContentPanel
+        tabs={[]}
+        title="the thread"
+        {...panelProps()}
+        home={{ ...home(), session: { ...coralSession, status: "idle", progress: [task] } }}
+        homeActive
+      />,
+    );
+    expect(facts()).toHaveTextContent("working");
+    expect(facts()).not.toHaveTextContent("idle");
+    // without an agent-level status the hero falls back to the same session word
+    const hero = screen.getByTestId("content-home").querySelector(".content-home-status");
+    expect(hero).toHaveTextContent("working");
+    busy.unmount();
+
+    // once the job is done the session is idle again
+    render(
+      <ContentPanel
+        tabs={[]}
+        title="the thread"
+        {...panelProps()}
+        home={{ ...home(), session: { ...coralSession, status: "idle", progress: [{ ...task, state: "done" }] } }}
+        homeActive
+      />,
+    );
+    expect(facts()).toHaveTextContent("idle");
+  });
+
+  it("opts into the full agent overview", async () => {
+    const onOpenAgent = vi.fn();
+    render(<ContentPanel tabs={[]} title="the thread" {...panelProps()} home={home(onOpenAgent)} homeActive />);
+    await userEvent.click(screen.getByRole("button", { name: /open Coral overview/ }));
+    expect(onOpenAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays beside documents, and comes back when chosen", async () => {
+    const onHome = vi.fn();
+    const { rerender } = render(
+      <ContentPanel tabs={[html]} activeId={html.id} {...panelProps()} home={home()} homeActive={false} onHome={onHome} />,
+    );
+    expect(screen.getByTestId(`content-tab-${html.id}`)).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("content-home")).toBeNull();
+    await userEvent.click(screen.getByTestId("content-tab-home"));
+    expect(onHome).toHaveBeenCalled();
+    rerender(<ContentPanel tabs={[html]} activeId={html.id} {...panelProps()} home={home()} homeActive onHome={onHome} />);
+    expect(screen.getByTestId("content-home")).toBeInTheDocument();
+    expect(screen.getByTestId(`content-tab-${html.id}`)).toHaveAttribute("aria-selected", "false");
+  });
+});
+
+describe("The panel opens on home when nothing is open", () => {
+  it("shows the current agent and session instead of an empty panel", async () => {
+    render(<App connector={new FakeConnector()} now={fixtureNow} />);
+    await screen.findByRole("navigation", { name: "agents" });
+    await userEvent.click(screen.getByTestId("content-toggle"));
+    expect(screen.getByTestId("content-tab-home")).toHaveAttribute("aria-selected", "true");
+    const sheet = screen.getByTestId("content-home");
+    expect(sheet).toHaveTextContent("Fennel");
+    expect(sheet).toHaveTextContent(/Release triage|old node failure/);
+  });
+
+  it("re-reads the session when the panel opens, so files written since the last poll are there", async () => {
+    const connector = new FakeConnector();
+    const read = vi.spyOn(connector, "getSession");
+    render(<App connector={connector} now={fixtureNow} />);
+    await screen.findByRole("navigation", { name: "agents" });
+    await waitFor(() => expect(read).toHaveBeenCalled());
+    const before = read.mock.calls.length;
+    await userEvent.click(screen.getByTestId("content-toggle"));
+    await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(before));
+  });
+});
+
+describe("Phone — the content panel is a sheet", () => {
+  it("opens over the chat, closes with its X, and returns focus to the toggle", async () => {
+    setViewport("narrow");
+    await openCoral();
+    await userEvent.click(screen.getByTestId("content-toggle"));
+    const dialog = screen.getByRole("dialog", { name: /content/ });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    await waitFor(() => expect(dialog).toHaveClass("is-sliding-in"));
+    const frame = within(within(dialog).getByRole("tabpanel")).getByTitle("Alert mix, last 7 days");
+    expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+
+    await userEvent.click(screen.getByTestId("content-close"));
+    const leaving = screen.getByTestId("content-panel");
+    await waitFor(() => expect(leaving).toHaveClass("is-sliding-out"));
+    expect(leaving).toHaveAttribute("aria-hidden", "true");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /content/ })).toBeNull());
+    expect(screen.getByTestId("session-detail")).toBeVisible();
+    await waitFor(() => expect(screen.getByTestId("content-toggle")).toHaveFocus());
+  });
+
+  it("does not reopen when a fast second tap lands on the toggle after the X closed it", async () => {
+    // 2026-12-11: the sheet's X sits over the header's content toggle; a double-tap reopened the sheet
+    setViewport("narrow");
+    await openCoral();
+    await userEvent.click(screen.getByTestId("content-toggle"));
+    await userEvent.click(screen.getByTestId("content-close"));
+    await userEvent.click(screen.getByTestId("content-toggle"));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /content/ })).toBeNull());
+  });
+
+  it("closes with the back gesture without leaving the session", async () => {
+    setViewport("narrow");
+    await openCoral();
+    await userEvent.click(screen.getByTestId("content-toggle"));
+    expect(screen.getByRole("dialog", { name: /content/ })).toBeInTheDocument();
+    await waitFor(() => expect(window.location.search).toContain("panel=1"));
+
+    window.history.back();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /content/ })).toBeNull());
+    await waitFor(() => expect(window.location.search).not.toContain("panel=1"));
+    // still on the conversation, not back at the tree
+    expect(screen.getByTestId("session-detail")).toBeVisible();
+    expect(screen.getByTestId("mbar-back")).toBeInTheDocument();
+  });
+});

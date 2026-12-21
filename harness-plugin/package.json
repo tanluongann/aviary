@@ -1,0 +1,34 @@
+{
+  "name": "dsh-aviary",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Aviary harness API for DSH: a loopback contract the window reads instead of its session log",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/",
+    "aviary.py",
+    "aviary.mjs",
+    "a2a.py",
+    "a2a.mjs",
+    "enroll.mjs",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  }
+}

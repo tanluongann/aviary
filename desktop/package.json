@@ -1,0 +1,85 @@
+{
+  "name": "aviary-desktop",
+  "productName": "Aviary",
+  "version": "0.3.3",
+  "private": true,
+  "description": "Aviary's macOS shell: the bridge in a window, not a second backend.",
+  "author": "Aviary contributors",
+  "license": "UNLICENSED",
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "npm run build:speech && electron .",
+    "pack": "npm run build:speech && electron-builder --mac --dir",
+    "dist": "npm run build:speech && electron-builder --mac",
+    "postinstall": "node node_modules/electron/install.js",
+    "build:speech": "node scripts/build-speech.cjs"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "net.aviary.desktop",
+    "productName": "Aviary",
+    "copyright": "Copyright © 2026 Aviary contributors",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.mjs",
+      "local-store.mjs",
+      "updater.mjs",
+      "preload.cjs",
+      "fallback.html",
+      "connect.html",
+      "connect-preload.cjs",
+      "signin.html",
+      "signin-preload.cjs",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "assets",
+        "to": "assets"
+      },
+      {
+        "from": "native/bin/AviarySpeech.app",
+        "to": "native/AviarySpeech.app"
+      }
+    ],
+    "asar": true,
+    "afterPack": "scripts/after-pack.cjs",
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.icns",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "assets/entitlements.mac.plist",
+      "entitlementsInherit": "assets/entitlements.mac.plist",
+      "minimumSystemVersion": "13.0",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Aviary uses the microphone for voice notes and dictation.",
+        "NSHumanReadableCopyright": "Copyright © 2026 Aviary contributors",
+        "NSSpeechRecognitionUsageDescription": "Aviary uses macOS speech recognition to turn your voice into text."
+      }
+    },
+    "dmg": {
+      "title": "Aviary ${version}"
+    }
+  }
+}

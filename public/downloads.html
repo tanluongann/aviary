@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Download Aviary</title>
+    <link rel="icon" href="/icons/icon-192.png?v=2" />
+    <style>
+      @font-face {
+        font-family: "Aviary Inter";
+        src: url("/aviary-inter.woff2") format("woff2");
+        font-weight: 100 900;
+        font-display: swap;
+      }
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f5;
+        --surface: #ffffff;
+        --ink: #18181b;
+        --muted: #68686f;
+        --line: #e4e4e7;
+        --accent: #2f6f4e;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #141414;
+          --surface: #1b1b1d;
+          --ink: #f4f4f5;
+          --muted: #a1a1aa;
+          --line: #2c2c30;
+          --accent: #7bc59a;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 32px 20px;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: "Aviary Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      main { width: min(680px, 100%); }
+      header { display: flex; align-items: center; gap: 12px; margin-bottom: 28px; }
+      header img { width: 36px; height: 36px; border-radius: 9px; }
+      h1 { font-size: 24px; letter-spacing: -0.02em; margin: 0; }
+      header p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+      .version { color: var(--muted); font-size: 13px; margin: 0 0 18px; }
+      .cards { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+      section.card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 20px;
+      }
+      h2 { font-size: 16px; margin: 0 0 6px; letter-spacing: -0.01em; }
+      .hint { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 0 0 16px; }
+      a.button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        width: 100%;
+        padding: 10px 14px;
+        margin-top: 8px;
+        border-radius: 9px;
+        border: 1px solid var(--line);
+        color: var(--ink);
+        text-decoration: none;
+        font-size: 14px;
+        font-weight: 550;
+      }
+      a.button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+      @media (prefers-color-scheme: dark) { a.button.primary { color: #0d1a12; } }
+      a.button[aria-disabled="true"] { opacity: 0.5; pointer-events: none; }
+      .checks { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 18px; font-size: 12.5px; }
+      .checks a { color: var(--muted); }
+      .note { color: var(--muted); font-size: 12.5px; line-height: 1.55; margin: 18px 0 0; }
+      [data-release-only] { display: none; }
+      body.has-release [data-release-only] { display: block; }
+      body.has-release [data-waiting] { display: none; }
+      .error { color: #b42318; font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="/icons/icon-192.png?v=2" alt="" />
+        <div>
+          <h1>Download Aviary</h1>
+          <p>macOS and Android apps for the Aviary bridge</p>
+        </div>
+      </header>
+
+      <p class="version" data-release-only>Version <span id="version">—</span> · released <span id="released">—</span></p>
+      <div class="cards">
+        <section class="card" aria-labelledby="mac-title">
+          <h2 id="mac-title">macOS</h2>
+          <p class="hint">Apple silicon (arm64), macOS 13 or later. The app checks for shell updates automatically from this server and installs them when it quits.</p>
+          <a class="button primary" id="download-dmg" aria-disabled="true" href="#">Download DMG</a>
+          <a class="button" id="download-zip" aria-disabled="true" href="#">Download zip</a>
+        </section>
+        <section class="card" aria-labelledby="android-title">
+          <h2 id="android-title">Android</h2>
+          <p class="hint">Signed Trusted Web Activity installer. The Aviary interface always loads live from this server; the APK itself is updated from this page.</p>
+          <a class="button primary" id="download-apk" aria-disabled="true" href="#">Download APK</a>
+        </section>
+      </div>
+
+      <p class="version" data-waiting>Checking the latest release…</p>
+      <p class="error" id="error" role="alert" hidden>No published release was found on this server yet.</p>
+
+      <div class="checks" data-release-only>
+        <a id="checksums" href="/downloads/SHA256SUMS">SHA-256 checksums</a>
+        <a id="manifest" href="/downloads/latest.json">latest.json</a>
+      </div>
+      <p class="note">
+        The macOS build is ad-hoc signed (not notarized by Apple), so the first launch needs
+        <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>. Android installs require allowing
+        installation from your browser or file manager.
+      </p>
+    </main>
+    <script>
+      (function () {
+        var body = document.body;
+        var error = document.getElementById("error");
+        function formatDate(value) {
+          var date = new Date(value);
+          if (isNaN(date.getTime())) return "—";
+          return date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+        }
+        function wire(id, name, label) {
+          var link = document.getElementById(id);
+          if (!name) return;
+          link.href = "/downloads/" + encodeURIComponent(name);
+          link.removeAttribute("aria-disabled");
+          if (label) link.textContent = label + " " + name;
+        }
+        fetch("/downloads/latest.json", { cache: "no-store" })
+          .then(function (response) {
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            return response.json();
+          })
+          .then(function (manifest) {
+            var version = typeof manifest.version === "string" ? manifest.version : "";
+            if (!version || !manifest.mac || !manifest.android) throw new Error("bad manifest");
+            document.getElementById("version").textContent = version;
+            document.getElementById("released").textContent = formatDate(manifest.releasedAt);
+            wire("download-dmg", manifest.mac.dmg, "Download DMG");
+            wire("download-zip", manifest.mac.zip, "Download zip");
+            wire("download-apk", manifest.android.apk, "Download APK");
+            body.classList.add("has-release");
+          })
+          .catch(function () {
+            document.querySelector("[data-waiting]").hidden = true;
+            error.hidden = false;
+          });
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,1888 @@
+@import "./tokens.css";
+
+/* Every value below is a token from tokens.css. No colour literal appears in this file — the token
+   test enforces it, and re-theming is editing tokens.css alone.
+
+   Shape language (2026-12-04, after "too many borders, objects don't use space wisely"): a pane is a
+   tone, not a box. Rules survive only on inputs and the popover. State is a fill. Nesting is
+   indentation. A coloured outline around a chip is four strokes of ink saying nothing the text and the
+   fill do not already say.
+
+   Proportions (2026-12-04, measured from a reference harness for "font size and colors and
+   contrast"): 14 px type nearly everywhere and hierarchy from colour and weight rather than from
+   shrinking it, air around every row, 16 px between content and every edge, and a composer that floats
+   inside the pane instead of banding across its foot. */
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+/* A desktop shell owns the viewport: the document never scrolls, the panes do. Without this the
+   transcript's content also stretched the document, and the chat pane grew a second scrollbar
+   (measured 2026-12-04: app.scrollHeight 2341 with a 900 px viewport). */
+html, body, #root { height: 100%; margin: 0; overflow: hidden; }
+body {
+  background: var(--surface-0);
+  color: var(--text);
+  font: var(--text-md) / var(--leading) var(--font-sans);
+  letter-spacing: var(--tracking-body);
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+}
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; touch-action: manipulation; }
+a { color: var(--text-accent); }
+
+/* Mono is set on its own grid: the body's optical tracking would set a command a fraction tighter than
+   the cell it is drawn in, and a monospace face has no kerning to give back. Only code and the command
+   line are mono; a runtime name, a model id and a measurement are text (see the rail meta rules). */
+code, pre, .command-head, .item-tool summary, .popover code { letter-spacing: 0; }
+
+/* Browser surfaces belong to the design (DESIGN.md, Impeccable craft floor). */
+::selection { background: var(--tint-accent-strong); color: var(--text); }
+body { caret-color: var(--accent); scrollbar-color: var(--scroll-thumb) transparent; scrollbar-width: thin; }
+:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--radius-sm); }
+
+/* ---------- layout: chrome, list, reading pane ---------- */
+/* The rail is chrome on the card tone, the same tone as the headers and the session cards; the pane
+   behind the conversation is the page tone. The hairline is the seam, not a second background. */
+.app { display: grid; grid-template-columns: var(--rail-w, 336px) minmax(0, 1fr); height: 100%; background: var(--surface-0); position: relative; }
+/* a popped-out conversation window has no rail: the reading pane is the window */
+.app.is-popout { grid-template-columns: minmax(0, 1fr); }
+/* the avatar-only rail: a narrow strip, kept in step with RAIL_COLLAPSED_WIDTH in useAppearance.ts */
+.app.is-rail-collapsed { grid-template-columns: 72px minmax(0, 1fr); }
+/* the seam: a 6 px grab area on a pane's edge, invisible until you are near it */
+.pane-resizer { position: absolute; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; touch-action: none; }
+.pane-resizer.is-rail { left: var(--rail-w, 336px); margin-left: -3px; }
+.app.is-rail-collapsed .pane-resizer.is-rail { left: 72px; }
+.pane-resizer.is-panel { left: 0; margin-left: -3px; }
+/* The fold eases its grid track and seam; the class is set only for toggle/keyboard/reset changes, so
+   dragging the seam while open stays immediate and does not lag the pointer. */
+.app.is-rail-animating { transition: grid-template-columns 220ms cubic-bezier(0.32, 0.72, 0, 1); }
+.app.is-rail-animating .pane-resizer.is-rail { transition: left 220ms cubic-bezier(0.32, 0.72, 0, 1); }
+.app.is-rail-animating .rail { overflow: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .app.is-rail-animating { transition: none; }
+  .app.is-rail-animating .pane-resizer.is-rail { transition: none; }
+}
+.pane-resizer::after { content: ""; position: absolute; inset: 0 2px; background: var(--guide); opacity: 0; transition: opacity 120ms ease-out; }
+/* The rail seam starts below the header band; its grab guide must not draw through the connected top. */
+.pane-resizer.is-rail::after { top: var(--head-h); }
+@media (hover: hover) { .pane-resizer:hover::after { opacity: 1; } }
+.pane-resizer:focus-visible { box-shadow: none; }
+.pane-resizer:focus-visible::after { opacity: 1; background: var(--accent); }
+/* One seam rule on both sides: the content panel has a left hairline, so the rail has a right one.
+   Without it the panel's edge was the only vertical line in the window (2026-12-08). The rail and the
+   right header share the card tone, so the seam starts below the header band and the top reads as one
+   connected surface. */
+.rail { position: relative; background: var(--surface-rail); display: flex; flex-direction: column; min-height: 0; border-right: 0; }
+.rail::after { content: ""; position: absolute; top: var(--head-h); right: 0; bottom: 0; width: 1px; background: var(--border); pointer-events: none; }
+.right { display: flex; flex-direction: column; overflow: hidden; }
+
+/* The top strip reserves the fixed top-left rail-toggle seat (on macOS also the traffic-light gap
+   and window drag handle); the toggle itself sits above every pane so one seat serves both states
+   and its clicks are never inside another pane's drag region. */
+.rail-top { flex: 0 0 var(--head-h); }
+.rail-toggle { position: absolute; top: calc((var(--head-h) - 28px) / 2); left: var(--space-2); z-index: 45; }
+/* ---------- collapsed rail: agents as avatars only ---------- */
+.rail-collapsed-account { display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: var(--radius-md); color: var(--text-faint); }
+@media (hover: hover) {
+  .rail-collapsed-account:hover { color: var(--text); background: var(--fill-hover); }
+}
+.rail-collapsed-error { display: grid; place-items: center; margin: 0; padding: var(--space-2) 0; color: var(--danger); }
+.rail-collapsed-skeleton { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); flex: 1 1 auto; padding: var(--space-2) 0; }
+.rail-collapsed-skeleton > span:not(.sr-only) { width: 32px; height: 32px; border-radius: var(--radius-pill); background: var(--surface-2); opacity: 0.72; }
+.rail-collapsed-list { list-style: none; margin: 0; padding: var(--space-2) 0 var(--space-4); display: flex; flex-direction: column; align-items: center; gap: 2px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
+.rail-collapsed-item { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: var(--radius-md); }
+@media (hover: hover) { .rail-collapsed-item:hover { background: var(--fill-hover); } }
+.rail-collapsed-item.is-active { background: var(--fill-selected); }
+.rail-collapsed-item .avatar-wrap { display: inline-flex; align-items: center; justify-content: center; }
+.rail-collapsed-item .avatar { width: 32px; height: 32px; font-size: calc(13px * var(--scale)); }
+/* Match the expanded tree: the notes row is followed by a 6 px gap, then every agent row is 48 px
+   tall with the same 2 px rhythm as the uncollapsed agent list. */
+.rail-collapsed-self-item { margin-bottom: calc(var(--space-2) - 2px); }
+.rail-collapsed-attention { position: absolute; top: 0; right: 0; margin-left: 0; min-width: 16px; height: 15px; padding: 0 4px; font-size: 10px; line-height: 15px; }
+.rail-collapsed-item .unread { position: absolute; left: 0; bottom: 0; grid-column: auto; grid-row: auto; min-width: 16px; height: 15px; padding: 0 4px; font-size: 10px; line-height: 15px; }
+.rail-collapsed-item .unread-dot { min-width: 0; width: 8px; height: 8px; padding: 0; }
+.rail-collapsed-foot { display: flex; align-items: center; justify-content: center; padding: var(--space-2) 4px; border-top: 1px solid var(--border); flex: 0 0 auto; }
+
+.detail-tools { display: flex; align-items: center; gap: var(--space-1); flex: 0 0 auto; margin-left: auto; align-self: center; }
+/* the way into the content panel: a panel glyph, with a dot when documents are waiting behind it */
+.content-toggle { position: relative; }
+.sensitive-toggle.is-on { color: var(--private); }
+.content-badge { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.pane-sub { color: var(--text-faint); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* the app mark belongs to the boot screen and the sign-in door, not the rail */
+.logo { display: inline-flex; align-items: flex-start; gap: var(--space-2); min-width: 0; color: var(--text); }
+.logo-mark { width: 18px; height: 18px; flex: 0 0 auto; }
+.logo-mark { margin-top: 0; }
+.logo-lines { display: grid; gap: 0; min-width: 0; }
+.logo-word { font-size: var(--text-md); font-weight: 600; line-height: 18px; letter-spacing: var(--tracking-title); color: var(--text); }
+.logo-subtitle { color: var(--text-faint); font-size: var(--text-xs); line-height: 14px; }
+/* the rail's footer: the human, and the controls that are about the window rather than the tree.
+   The user item spans the row; its action icons overlay the right side instead of shortening it. */
+.rail-foot { position: relative; display: flex; align-items: center; gap: 1px; flex: 0 0 auto; margin-top: auto; padding: var(--space-2) var(--space-2); border-top: 1px solid var(--border); }
+/* The operator is another identity row: same 30 px avatar, 14 px name, 12 px role and 48 px height as
+   an agent row, and its avatar starts on the same x as theirs. */
+.rail-user { display: flex; align-items: center; gap: var(--space-3); flex: 1 1 auto; min-width: 0; min-height: 48px; padding: 0 calc(22px * 3 + 2px + var(--space-2)) 0 var(--space-3); border-radius: var(--radius-md); }
+button.rail-user { background: none; border: 0; font: inherit; text-align: left; cursor: pointer; }
+@media (hover: hover) {
+  .rail-foot:hover .rail-user,
+  .rail-foot:focus-within .rail-user { background: var(--fill-hover); }
+  .rail-foot:hover .rail-foot-actions .icon-btn { background: none; }
+}
+.rail-user-body { display: grid; min-width: 0; }
+.rail-user-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: var(--text-md); font-weight: 500; line-height: 20px; letter-spacing: var(--tracking-body); }
+.rail-user-role { overflow: hidden; color: var(--text-faint); font-size: var(--text-xs); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.rail-foot-actions { position: absolute; top: 50%; right: var(--space-2); z-index: 1; display: flex; align-items: center; gap: 1px; transform: translateY(-50%); }
+.rail-foot .scheme-toggle { flex: 0 0 auto; width: 22px; height: 22px; }
+
+/* ---------- rows: the only object that matters ----------
+   lead (a glyph or an avatar, never a box) · body (title + clock, then one meta line).
+   Hover and selection are a wash of the text colour, so they read the same on the rail, in a menu and
+   on a button (the reference's +5 % and +10 %). Two fixed line heights keep every row the same height. */
+.row { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-width: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); text-align: left; }
+@media (hover: hover) { .row:hover { background: var(--fill-hover); } }
+.row.is-selected { background: var(--fill-selected); }
+.row:focus-visible { background: var(--fill-hover); }
+.row-body { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; gap: 1px var(--space-3); flex: 1 1 auto; min-width: 0; }
+.row-title-line { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.row-title { min-width: 0; overflow: hidden; font-size: var(--text-md); font-weight: 500; line-height: 20px; letter-spacing: var(--tracking-body); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.row-sub { grid-column: 1 / -1; grid-row: 2; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-faint); font-size: var(--text-xs); line-height: 16px;
+  /* Chromium will not draw the ellipsis when the run ends in an atomic inline (our chips are
+     inline-flex), so the cut is faded instead: the line is hard-capped at one line, and the last
+     quarter-inch says "there is more" without a truncated word. */
+  mask-image: linear-gradient(to right, black calc(100% - 28px), transparent); }
+/* the facts are separated by the same middot as the agent row's harness · instance. The line is one
+   line, so there is never a trailing dot; each fact still owns its colour (accent = main, amber =
+   wants you, rose = late). */
+.row-dot { margin: 0 var(--space-2); color: var(--text-faint); }
+.row-time { grid-column: 2; grid-row: 1; align-self: center; color: var(--text-faint); font-size: var(--text-xs); line-height: 20px; }
+.row-lead { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 16px; height: 16px; color: var(--text-faint); }
+.row-end { flex: 0 0 auto; margin-left: auto; }
+
+.avatar { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 30px; height: 30px; border-radius: var(--radius-pill); background: var(--avatar-bg); color: var(--avatar-ink); font-size: calc(12px * var(--scale)); font-weight: 560; letter-spacing: 0; line-height: 1; text-transform: uppercase; overflow: hidden; }
+/* Private mode: a slow particle ring around the user avatar and around agents that have sensitive
+   sessions. Decorative, quiet, and static under reduced motion. */
+.avatar-aura { position: relative; display: inline-flex; flex: 0 0 auto; border-radius: 50%; isolation: isolate; }
+.avatar-aura > .avatar { position: relative; z-index: 2; }
+.avatar-aura-ring { position: absolute; inset: -1px; z-index: 0; padding: 1px; pointer-events: none; opacity: 0.9; border-radius: 46% 54% 52% 48% / 48% 45% 55% 52%; background: conic-gradient(from 0deg, transparent 0deg 205deg, var(--private) 282deg, transparent 350deg 360deg); -webkit-mask: linear-gradient(var(--text) 0 0) content-box, linear-gradient(var(--text) 0 0); -webkit-mask-composite: xor; mask: linear-gradient(var(--text) 0 0) content-box, linear-gradient(var(--text) 0 0); mask-composite: exclude; filter: drop-shadow(0 0 1px var(--private)) drop-shadow(0 0 4px color-mix(in oklab, var(--private) 42%, transparent)); animation: private-aura-spin 5.4s linear infinite, private-aura-morph 7.2s ease-in-out infinite; }
+.avatar-aura-particles { position: absolute; inset: -4px; z-index: 1; pointer-events: none; filter: blur(0.22px); }
+.avatar-aura-particles-layer { position: absolute; inset: 0; border-radius: 50%; }
+.avatar-aura-particles-layer.is-one { background: radial-gradient(circle at 80% 14%, var(--private) 0 1.05px, transparent 1.75px), radial-gradient(circle at 15% 68%, var(--private) 0 0.85px, transparent 1.5px), radial-gradient(circle at 87% 74%, color-mix(in oklab, var(--private) 65%, transparent) 0 0.75px, transparent 1.4px), radial-gradient(circle at 44% 4%, var(--private) 0 0.7px, transparent 1.35px); animation: private-aura-orbit-a 8.2s linear infinite, private-aura-fade-a 3.9s ease-in-out infinite; animation-delay: 0s, -1.1s; }
+.avatar-aura-particles-layer.is-two { background: radial-gradient(circle at 64% 7%, var(--private) 0 0.9px, transparent 1.6px), radial-gradient(circle at 8% 44%, var(--private) 0 0.75px, transparent 1.4px), radial-gradient(circle at 92% 52%, color-mix(in oklab, var(--private) 65%, transparent) 0 0.98px, transparent 1.65px), radial-gradient(circle at 60% 93%, var(--private) 0 0.7px, transparent 1.3px); animation: private-aura-orbit-b 11.5s linear infinite, private-aura-fade-b 4.6s ease-in-out infinite; animation-delay: 0s, -2.2s; }
+.avatar-aura-particles-layer.is-three { background: radial-gradient(circle at 72% 22%, var(--private) 0 0.75px, transparent 1.4px), radial-gradient(circle at 24% 84%, color-mix(in oklab, var(--private) 65%, transparent) 0 0.9px, transparent 1.55px), radial-gradient(circle at 80% 88%, var(--private) 0 0.62px, transparent 1.25px), radial-gradient(circle at 28% 12%, var(--private) 0 0.85px, transparent 1.5px); animation: private-aura-orbit-c 6.8s linear infinite, private-aura-fade-c 3.2s ease-in-out infinite; animation-delay: 0s, -0.7s; }
+@keyframes private-aura-spin { to { transform: rotate(360deg); } }
+@keyframes private-aura-orbit-a { 0% { transform: rotate(0deg) scale(0.86); } 25% { transform: rotate(90deg) scale(1.12); } 50% { transform: rotate(180deg) scale(0.9); } 75% { transform: rotate(270deg) scale(1.08); } 100% { transform: rotate(360deg) scale(0.86); } }
+@keyframes private-aura-orbit-b { 0% { transform: rotate(360deg) scale(1.11); } 25% { transform: rotate(270deg) scale(0.88); } 50% { transform: rotate(180deg) scale(1.14); } 75% { transform: rotate(90deg) scale(0.9); } 100% { transform: rotate(0deg) scale(1.11); } }
+@keyframes private-aura-orbit-c { 0% { transform: rotate(0deg) scale(0.92); } 25% { transform: rotate(90deg) scale(1.1); } 50% { transform: rotate(180deg) scale(0.86); } 75% { transform: rotate(270deg) scale(1.13); } 100% { transform: rotate(360deg) scale(0.92); } }
+@keyframes private-aura-fade-a { 0%, 100% { opacity: 0.2; } 30% { opacity: 0.95; } 55% { opacity: 0.35; } 80% { opacity: 1; } }
+@keyframes private-aura-fade-b { 0%, 100% { opacity: 0.85; } 22% { opacity: 0.18; } 48% { opacity: 0.9; } 72% { opacity: 0.3; } }
+@keyframes private-aura-fade-c { 0%, 100% { opacity: 0.45; } 28% { opacity: 1; } 52% { opacity: 0.15; } 78% { opacity: 0.8; } }
+@keyframes private-aura-morph {
+  0%, 100% { border-radius: 46% 54% 52% 48% / 48% 45% 55% 52%; }
+  33% { border-radius: 57% 43% 55% 45% / 42% 56% 44% 58%; }
+  66% { border-radius: 42% 58% 47% 53% / 55% 47% 53% 45%; }
+}
+@media (prefers-reduced-motion: reduce) { .avatar-aura-ring, .avatar-aura-particles-layer { animation: none; } }
+.rail-user-avatar { position: relative; display: inline-flex; flex: 0 0 auto; border-radius: 50%; }
+/* a small padlock tucked onto a session's glyph when the chat is NSFW / intimate */
+.private-badge { display: inline-grid; place-items: center; width: 12px; height: 12px; border-radius: 50%; background: color-mix(in oklab, var(--private) 20%, var(--surface-0)); color: var(--private); box-shadow: 0 0 0 1px color-mix(in oklab, var(--private) 55%, transparent); }
+.row-lead-private { position: absolute; right: -4px; bottom: -2px; }
+/* an agent's own portrait replaces the monogram in the same box once it has loaded; the monogram
+   underneath means a slow image is never an empty disc */
+.avatar-fallback { display: inline-flex; align-items: center; justify-content: center; }
+.avatar-image { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 120ms ease-out; }
+.avatar-image.is-loaded { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .avatar-image { transition: none; } }
+/* A transcript face for a counterparty with no portrait: the nightly moon, a delegation's branch, the
+   agent's own system prompt, or a Feishu chat. The same box as .avatar, neutral by design. */
+.item-glyph { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 30px; height: 30px; border-radius: var(--radius-pill); background: var(--surface-1); color: var(--text-muted); }
+
+/* ---------- surfaces, stack ---------- */
+.surface-rail { background: var(--surface-rail); }
+.surface-raised { background: var(--surface-2); }
+.surface-inset { background: var(--surface-3); }
+.stack { display: flex; flex-direction: column; }
+.stack-1 { gap: var(--space-1); } .stack-2 { gap: var(--space-2); } .stack-3 { gap: var(--space-3); }
+.stack-4 { gap: var(--space-4); } .stack-5 { gap: var(--space-5); } .stack-6 { gap: var(--space-6); }
+
+/* ---------- buttons ---------- */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 32px; padding: 0 var(--space-4); border-radius: var(--radius-md); font-size: var(--text-md); font-weight: 500; color: var(--text-muted); background: var(--surface-2); }
+@media (hover: hover) { .btn:hover { color: var(--text); background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-2); } }
+.btn-primary { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+@media (hover: hover) { .btn-primary:hover { background: var(--accent); color: var(--accent-ink); filter: brightness(1.06); } }
+.btn-quiet { background: none; padding: 0; color: var(--text-muted); }
+@media (hover: hover) { .btn-quiet:hover { background: none; color: var(--text); } }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: var(--icon-btn-size, 28px); height: var(--icon-btn-size, 28px); border-radius: var(--radius-md); color: var(--text-faint); }
+@media (hover: hover) { .icon-btn:hover { color: var(--text); background: var(--fill-hover); } }
+.icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* ---------- switch ----------
+   One control for every on/off setting: the input stays a real checkbox for keyboard, form semantics
+   and `.checked`, while the track and thumb carry the look. A pill track with a sliding knob is the
+   iPhone switch; words belong to the setting, not to a ticked box. */
+.switch { position: relative; display: inline-flex; align-items: center; gap: var(--space-3); color: var(--text-muted); font-size: var(--text-sm); cursor: pointer; }
+.switch-input { position: absolute; left: 0; top: 50%; z-index: 1; width: 34px; height: 20px; margin: 0; opacity: 0; transform: translateY(-50%); cursor: pointer; }
+.switch-track { position: relative; flex: 0 0 auto; width: 34px; height: 20px; border-radius: var(--radius-pill); border: 1px solid var(--border-strong); background: var(--surface-0); transition: background-color 160ms ease, border-color 160ms ease; }
+.switch-thumb { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--text-faint); transition: transform 160ms ease, background-color 160ms ease; }
+.switch-input:checked + .switch-track { border-color: transparent; background: var(--accent); }
+.switch-input:checked + .switch-track .switch-thumb { transform: translateX(14px); background: var(--accent-ink); }
+.switch-input:focus-visible + .switch-track { box-shadow: var(--focus-ring); }
+@media (hover: hover) { .switch:not(.is-disabled):hover .switch-track { border-color: var(--text-faint); } }
+.switch.is-disabled { opacity: 0.45; cursor: not-allowed; }
+.switch-text { min-width: 0; }
+.switch-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+.switch-row.is-wide { grid-column: 1 / -1; }
+@media (prefers-reduced-motion: reduce) { .switch-track, .switch-thumb { transition: none; } }
+
+/* chips and tags are words, not boxes: the outlined pill was decoration wearing a status costume */
+.chip { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--text-muted); white-space: nowrap; }
+.chip-muted { color: var(--text-faint); }
+.chip-on { color: var(--text-accent); }
+@media (hover: hover) { .chip-interactive { color: var(--text-faint); } .chip-interactive:hover { color: var(--text); } }
+/* a running turn is live, and live is the accent (DESIGN.md); amber is reserved for "wants a human" */
+/* ---------- status badge ----------
+   One component for every state word: a small tinted badge in a shared tone vocabulary. The fill and
+   the word carry the meaning; no outline and no bullet. The fill cross-fades when the tone changes and
+   a changed word fades in. The fills are the existing surface tints, so they adapt to both schemes. */
+.status-badge { display: inline-flex; align-items: center; min-width: 0; border-radius: var(--radius-pill); font-weight: 500; white-space: nowrap; transition: background-color 200ms ease, color 200ms ease; }
+.status-badge-sm { padding: 0 6px; font-size: var(--text-xs); line-height: 16px; }
+.status-badge-md { padding: 0 7px; font-size: var(--text-sm); line-height: 18px; }
+.status-badge-lg { padding: 0 8px; font-size: var(--text-md); line-height: 20px; }
+.status-badge.is-focusing { color: var(--text-focusing); background: var(--tint-focusing); }
+.status-badge.is-running { color: var(--text-thinking); background: var(--tint-thinking); }
+.status-badge.is-working { color: var(--text-working); background: var(--tint-working); }
+.status-badge.is-attention { color: var(--warn); background: var(--tint-warn); }
+.status-badge.is-offline { color: var(--danger); background: var(--tint-danger); }
+.status-badge.is-idle { color: var(--text-muted); background: var(--fill-hover); }
+.status-badge.is-done { color: var(--text-faint); background: var(--fill-hover); }
+.status-badge-label.is-changing { animation: status-label-in 180ms ease-out; }
+@keyframes status-label-in { from { opacity: 0; transform: translateY(1px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .status-badge-label.is-changing { animation: none; } }
+
+.tag { font-size: var(--text-xs); letter-spacing: 0.01em; color: var(--text-faint); flex: 0 0 auto; }
+.tag-primary { color: var(--text-lane); }
+/* a session marked NSFW / intimate: a quiet word in the header, never a warning colour */
+.tag-sensitive { color: var(--private); text-transform: lowercase; }
+/* The session's source: the word names the surface, the colour carries writability. Accent belongs to
+   an Aviary-started (writable) session; another surface's session stays faint, because read-only is a
+   fact, not a warning. It is a word like `main` and `status`, with no bullet of its own. */
+.source-tag { white-space: nowrap; }
+.source-tag.is-writable { color: var(--text-accent); }
+.source-tag.is-readonly { color: var(--text-faint); }
+
+.badge { margin-left: auto; color: var(--warn); font-size: var(--text-xs); font-weight: 600; font-variant-numeric: tabular-nums; }
+/* the two facts the tree exists to surface, in the two colours that mean them: amber is "wants a human",
+   rose is "late". Both rules went missing with the sheet's rewrite in eec2b94 and nothing failed,
+   because jsdom does not apply the cascade — they are pinned in tests/tokens.test.ts (2026-12-04). */
+.attention { color: var(--warn); }
+.overdue { color: var(--danger); }
+
+/* ---------- unread: what is new since the human looked ----------
+   A chat that moved since it was read carries a heavier title, and a mark at the end of its meta line:
+   the number of new messages, or a point when the chat changed without a new message (a failed turn,
+   work in progress). Mint is the colour of what is new — the one the new-session word already uses —
+   and amber stays the colour of a decision that waits; the agent row can show both, each its own pill. */
+.row-title.is-unread, .agent-session-title.is-unread { font-weight: 600; }
+/* the mark takes the meta line's last column; the facts keep the first and fade before it */
+.row-body.has-unread .row-sub { grid-column: 1 / 2; }
+.unread { grid-column: 2; grid-row: 2; justify-self: end; align-self: center; display: inline-grid; place-items: center; flex: 0 0 auto; border-radius: var(--radius-pill); background: var(--tint-new); color: var(--text-new); font-size: var(--text-xs); font-weight: 600; line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.unread-count { min-width: 18px; height: 16px; padding: 0 5px; }
+.unread-dot { width: 8px; height: 8px; background: var(--new-dot); }
+/* in the agent row and in a card's line the mark is a flex item, not a grid cell */
+.row-end .unread, .agent-session-line .unread { grid-column: auto; grid-row: auto; }
+.agent-session-line .unread { align-self: center; margin-left: var(--space-2); }
+/* the two numbers are one pair, so the space between them is the pair's, not the row's */
+.row-end { gap: var(--space-2); }
+/* the decision count is a pill like the unread count: a bare number beside a pill read as two different things */
+.badge { display: inline-grid; place-items: center; min-width: 18px; height: 16px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--tint-warn); line-height: 16px; }
+
+/* ---------- column one: agents ---------- */
+.rail-list { list-style: none; margin: 0; padding: var(--space-2) var(--space-2) var(--space-4); overflow-y: auto; flex: 1 1 auto; min-height: 0; overscroll-behavior: contain; }
+/* Pinned sessions are a compact shelf above the agents: the agent's face, title, age and one state
+   fact. Public mode removes sensitive sessions before this list is resolved, so a sensitive pin still
+   here is shown with the aura. */
+.rail-pinned { flex: 0 0 auto; max-height: min(36vh, 320px); overflow-y: auto; overscroll-behavior: contain; padding: var(--space-2) var(--space-2) var(--space-2); border-bottom: 1px solid var(--border); }
+.rail-pinned-label { display: flex; align-items: center; gap: var(--space-1); margin: 0 0 var(--space-1); padding: 0 var(--space-2); color: var(--text-faint); font-size: var(--text-xs); line-height: 16px; }
+.rail-pinned-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.rail-pinned-item { min-width: 0; }
+.rail-pinned-row { position: relative; min-width: 0; border-radius: var(--radius-sm); background: transparent; --row-bg: var(--surface-rail); }
+.pinned-row { width: 100%; min-width: 0; gap: var(--space-2); padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); background: transparent; }
+.rail-pinned-row .pinned-row:hover,
+.rail-pinned-row .pinned-row:focus-visible,
+.rail-pinned-row .pinned-row.is-selected { background: transparent; }
+@media (hover: hover) {
+  .rail-pinned-row:hover { background: var(--fill-hover); --row-bg: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-rail); }
+}
+.rail-pinned-row:focus-within:not(.is-selected) { background: var(--fill-hover); --row-bg: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-rail); }
+.rail-pinned-row.is-selected { background: var(--fill-selected); --row-bg: linear-gradient(var(--fill-selected), var(--fill-selected)), var(--surface-rail); }
+@media (hover: hover) {
+  .rail-pinned-row.is-selected:hover { background: var(--fill-selected); --row-bg: linear-gradient(var(--fill-selected), var(--fill-selected)), var(--surface-rail); }
+}
+.pinned-avatar .avatar { width: 26px; height: 26px; font-size: calc(11px * var(--scale)); }
+.pinned-avatar .presence { right: -2px; bottom: -2px; width: 8px; height: 8px; }
+.pinned-body { display: grid; gap: 1px; flex: 1 1 auto; min-width: 0; }
+.pinned-title-line { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.pinned-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: 500; line-height: 18px; letter-spacing: var(--tracking-body); }
+.pinned-title.is-unread { font-weight: 600; }
+.pinned-title.is-untitled { color: var(--text-muted); font-weight: 400; }
+.pinned-time { flex: 0 0 auto; color: var(--text-faint); font-size: var(--text-xs); line-height: 16px; font-variant-numeric: tabular-nums; }
+.pinned-title-line .unread { grid-column: auto; grid-row: auto; align-self: center; }
+.pinned-meta { display: flex; align-items: center; gap: var(--space-2); min-width: 0; overflow: hidden; white-space: nowrap; color: var(--text-faint); font-size: var(--text-xs); line-height: 16px; mask-image: linear-gradient(to right, black calc(100% - 18px), transparent); }
+.pinned-agent { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pinned-meta .row-dot { margin: 0; }
+/* Row actions overlay the right edge while visible instead of reserving a column: the row, its
+   timestamp and its selection/fill extend to the panel edge. The overlay carries the same opaque
+   fill as its row so text underneath is covered, with a short fade at its left edge. */
+.session-actions { position: absolute; top: 0; right: 0; bottom: 0; z-index: 1; display: flex; align-items: center; gap: 1px; padding: 0 var(--space-1) 0 var(--space-3); border-radius: inherit; background: var(--row-bg, var(--surface-rail)); -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--space-3)); mask-image: linear-gradient(to right, transparent 0, black var(--space-3)); }
+@media (hover: hover) {
+  .session-actions { opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
+  .rail-pinned-row:hover .session-actions,
+  .rail-pinned-row:focus-within .session-actions,
+  .session-row-line:hover .session-actions,
+  .session-row-line:focus-within .session-actions,
+  .agent-session-wrap:hover .session-actions,
+  .agent-session-wrap:focus-within .session-actions,
+  .session-actions:has(.session-action.is-failed) { opacity: 1; pointer-events: auto; }
+}
+@media (prefers-reduced-motion: reduce) { .session-actions { transition: none; } }
+/* Touch devices have no hover, so the overlay stays visible: keep its corner clear of the row text. */
+@media (hover: none) {
+  .tree-sessions .session-row-line .session-row,
+  .rail-pinned-row .pinned-row,
+  .agent-session-wrap .agent-session-row { padding-right: calc(24px * 2 + 17px); }
+}
+.session-action { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 24px; height: 24px; border-radius: var(--radius-sm); color: var(--text-faint); background: transparent; cursor: pointer; transition: color 120ms ease, background-color 120ms ease; }
+@media (hover: hover) { .session-action:hover:not(:disabled) { color: var(--text); background: var(--fill-hover); } }
+.session-action:focus-visible { color: var(--text); background: var(--fill-hover); }
+.session-action:disabled { cursor: not-allowed; }
+.session-action:disabled svg { opacity: 0.45; }
+.session-action.is-pinned { color: var(--text-muted); }
+.session-action.is-pinned svg { fill: color-mix(in oklab, currentColor 22%, transparent); }
+.session-action.is-failed { color: var(--danger); }
+@media (prefers-reduced-motion: reduce) { .session-action { transition: none; } }
+/* The first fleet read is a playful placeholder flock: six named agent cards arrive with a slow
+   stagger while their meta/status bars shimmer. The wrapper grows, so the operator footer stays at
+   the bottom meanwhile. */
+.rail-skeleton { display: grid; align-content: start; gap: 2px; flex: 1 1 auto; min-height: 0; overflow: hidden; padding: var(--space-2) var(--space-2) var(--space-4); }
+.rail-skeleton-caption { margin: 2px var(--space-3) var(--space-2); color: var(--text-faint); font-size: var(--text-xs); line-height: 16px; letter-spacing: var(--tracking-body); }
+.rail-skeleton-row { display: flex; align-items: center; gap: var(--space-3); min-height: 48px; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); animation: rail-skeleton-in 620ms ease both; animation-delay: calc(var(--row-index, 0) * 80ms); }
+.rail-skeleton-lines { display: grid; gap: 6px; flex: 1 1 auto; min-width: 0; }
+.rail-skeleton-name { overflow: hidden; color: var(--text-muted); font-size: var(--text-md); font-weight: 500; line-height: 20px; letter-spacing: var(--tracking-body); text-overflow: ellipsis; white-space: nowrap; }
+.rail-skeleton-meta { width: 28%; height: 8px; border-radius: 4px; opacity: 0.72; }
+.rail-skeleton-badge { width: 22px; height: 14px; border-radius: var(--radius-pill); opacity: 0.72; }
+.rail-skeleton-meta, .rail-skeleton-badge {
+  background: linear-gradient(100deg, var(--fill-hover) 20%, var(--surface-2) 45%, var(--fill-hover) 70%);
+  background-size: 220% 100%;
+  animation: rail-skeleton-shimmer 3.2s ease-in-out infinite;
+  animation-delay: calc(var(--row-index, 0) * 110ms);
+}
+@keyframes rail-skeleton-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes rail-skeleton-shimmer {
+  from { background-position: 180% 0; }
+  to { background-position: -90% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail-skeleton-row, .rail-skeleton-meta, .rail-skeleton-badge { animation: none; }
+  .rail-skeleton-row { opacity: 1; transform: none; }
+}
+.rail-agent + .rail-agent { margin-top: 2px; }
+/* The row keeps its disclosure, and the more action sits beside it rather than nesting a button. */
+/* One hover surface for the whole agent row, trailing actions included: the wash runs from the avatar
+   to the caret, not just under the title button. The row, its actions and the caret are siblings, so
+   the fill lives on the wrapper and the children hand their own hover back. The + / ... overlay the
+   right edge only while shown, leaving the count and unread mark sitting just before the caret. */
+.rail-agent-row { position: relative; display: flex; align-items: center; gap: 1px; border-radius: var(--radius-md); --row-bg: var(--surface-rail); --rail-action-size: 22px; }
+@media (hover: hover) {
+  .rail-agent-row:hover { background: var(--fill-hover); --row-bg: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-rail); }
+  .rail-agent-row:hover .rail-agent-btn,
+  .rail-agent-row:hover .agent-twisty { background: none; }
+}
+.rail-agent-row:focus-within { background: var(--fill-hover); --row-bg: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-rail); }
+.rail-agent-row:focus-within .rail-agent-btn,
+.rail-agent-row:focus-within .agent-twisty { background: none; }
+.rail-agent-row .rail-agent-btn { flex: 1 1 auto; min-width: 0; }
+.agent-new, .agent-more, .agent-twisty { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: var(--rail-action-size); height: var(--rail-action-size); border-radius: var(--radius-md); color: var(--text-faint); }
+.agent-actions { position: absolute; top: 0; right: calc(var(--rail-action-size) + 1px); bottom: 0; z-index: 1; display: flex; align-items: center; gap: 1px; padding-left: var(--space-3); border-radius: var(--radius-md) 0 0 var(--radius-md); background: var(--row-bg); -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--space-3)); mask-image: linear-gradient(to right, transparent 0, black var(--space-3)); }
+@media (hover: hover) {
+  .agent-actions { opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
+  .rail-agent-row:hover .agent-actions,
+  .rail-agent-row:focus-within .agent-actions { opacity: 1; pointer-events: auto; }
+  .agent-new:hover:not(:disabled), .agent-more:hover { color: var(--text); background: var(--fill-hover); }
+}
+/* Touch devices have no hover, so the overlay stays visible: keep its corner clear of row text. */
+@media (hover: none) {
+  .rail-agent-row:has(.agent-actions) .rail-agent-btn { padding-right: calc(24px * 2 + 13px); }
+}
+@media (prefers-reduced-motion: reduce) { .agent-actions { transition: none; } }
+.agent-new:disabled { opacity: 0.55; cursor: progress; }
+@media (hover: hover) { .agent-twisty:hover { color: var(--text); background: var(--fill-hover); } }
+@media (hover: hover) { .agent-twisty:hover .twisty { color: var(--text); } }
+.rail-agent-btn { min-height: 48px; }
+.rail-agent-btn .row-title { flex: 0 1 auto; -webkit-line-clamp: 1; }
+/* "the session you are reading is inside this closed group": the caret itself says so, in accent —
+   a second filled row or a second dot would be a second highlight for one choice */
+.twisty.holds-open { color: var(--text-accent); }
+.dot { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 10px; height: 10px; }
+.dot-on { color: var(--new-dot); }
+.dot-off { color: var(--danger); }
+
+/* the twisty sits after the name so the row stays a single text line; it rotates, nothing else moves */
+.twisty { color: var(--text-faint); flex: 0 0 auto; transition: transform 150ms cubic-bezier(0.2, 0.75, 0.25, 1); }
+.row-end { display: inline-flex; align-items: center; gap: var(--space-1); }
+.avatar-wrap { position: relative; display: inline-flex; flex: 0 0 auto; }
+/* the ring is the colour of whatever the avatar sits on, so the dot reads as cut out of it */
+.presence { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 2.5px var(--surface-rail); }
+/* the agent's computed state: one dot in the rail, dot + word on the agent page. Reachability is still
+   the avatar's presence dot; this is what the sessions say the agent is doing. */
+/* the badge sits right after an agent's name; the row's flex gap already gives it air */
+.rail-status { margin-left: var(--space-1); }
+.twisty.is-open { transform: rotate(90deg); }
+.tree-error { margin: var(--space-2) var(--space-3) var(--space-2); }
+
+/* Disclosure panels grow and shrink from their true height in about a tenth of a second: a wrapper
+   grid row goes 0fr → 1fr while fading, then leaves overflow visible when fully open so row focus
+   rings are never clipped. Collapse lingers just for the exit, then unmounts. */
+.rail-collapse { display: grid; grid-template-rows: 1fr; }
+.rail-collapse-inner { min-height: 0; }
+.rail-collapse.is-entering { animation: rail-collapse-in 160ms cubic-bezier(0.2, 0.75, 0.25, 1) both; }
+.rail-collapse.is-closing { animation: rail-collapse-out 130ms cubic-bezier(0.4, 0, 0.75, 0.4) both; pointer-events: none; }
+.rail-collapse.is-entering .rail-collapse-inner,
+.rail-collapse.is-closing .rail-collapse-inner { overflow: hidden; }
+@keyframes rail-collapse-in {
+  from { grid-template-rows: 0fr; opacity: 0; }
+  55% { opacity: 1; }
+  to { grid-template-rows: 1fr; opacity: 1; }
+}
+@keyframes rail-collapse-out {
+  from { grid-template-rows: 1fr; opacity: 1; }
+  to { grid-template-rows: 0fr; opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail-collapse.is-entering, .rail-collapse.is-closing { animation: none; }
+  .rail-collapse.is-closing .rail-collapse-inner { overflow: hidden; }
+}
+
+/* an agent's sessions: flat inside the group (SPEC §2.5), primary pinned, one indent step */
+/* the indent lives on the rows, not on the container, so the guide can be drawn at the agent's
+   monogram centre (container left + --guide-x) instead of at the children's indent */
+.tree-sessions { --guide-x: 23px; --tree-corner: 4px; position: relative; padding: 0 0 var(--space-2); }
+/* width auto, not 100%: a 100%-wide row plus a left margin is a row that runs past the column */
+/* the row extends the full width of its indent box; its actions overlay the right edge. The wrapper
+   owns the hover/selected fill so the whole line reaches the panel edge, not just part of it. */
+.tree-sessions .session-row-line { position: relative; margin-left: 32px; width: calc(100% - 32px); border-radius: var(--radius-sm); background: transparent; --row-bg: var(--surface-rail); }
+.tree-sessions .session-row-line .session-row { display: flex; width: 100%; min-width: 0; margin-left: 0; background: transparent; }
+.tree-sessions .session-row-line .session-row:hover,
+.tree-sessions .session-row-line .session-row:focus-visible,
+.tree-sessions .session-row-line .session-row.is-selected { background: transparent; }
+@media (hover: hover) {
+  .tree-sessions .session-row-line:hover { background: var(--fill-hover); --row-bg: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-rail); }
+}
+.tree-sessions .session-row-line:focus-within:not(.is-selected) { background: var(--fill-hover); --row-bg: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-rail); }
+.tree-sessions .session-row-line.is-selected { background: var(--fill-selected); --row-bg: linear-gradient(var(--fill-selected), var(--fill-selected)), var(--surface-rail); }
+@media (hover: hover) {
+  .tree-sessions .session-row-line.is-selected:hover { background: var(--fill-selected); --row-bg: linear-gradient(var(--fill-selected), var(--fill-selected)), var(--surface-rail); }
+}
+/* the tree's structure, drawn the way an outliner draws it: a vertical from the agent's monogram down
+   its children, and a short tick into each child row's middle (the lead bubble's centre). The base is
+   low-key — structure, not intent. The one state it draws is the active thread below: the path from
+   the parent down to the hovered or selected row, the same 1 px weight as the guide but opaque. */
+.tree-sessions li { position: relative; }
+.tree-sessions li::before { content: ""; position: absolute; left: var(--guide-x); top: 0; bottom: 0; width: 1px; background: var(--guide); }
+.tree-sessions li:first-child::before { top: 0; }
+/* the last child's L is one rounded corner, not two square strokes */
+.tree-sessions li:last-child::before {
+  bottom: auto;
+  height: calc(50% + 0.5px);
+  width: 10px;
+  background: none;
+  border-left: 1px solid var(--guide);
+  border-bottom: 1px solid var(--guide);
+  border-bottom-left-radius: var(--tree-corner);
+}
+.tree-sessions li:last-child::after { display: none; }
+.tree-sessions li::after { content: ""; position: absolute; left: var(--guide-x); top: calc(50% - 0.5px); width: 10px; height: 1px; background: var(--guide); }
+/* The active thread is the path from the parent to the row under the pointer or the selected row, not
+   just that row's short L: every preceding row contributes its full stem ("through"), and the active
+   row its upper stem and the elbow ("to"). The active L is a real border box, so its corner is rounded;
+   it appears at once — no drawing and no fade, because the per-row segments cannot animate as one
+   continuous line. Segments overlap the 1 px list gap; rows below stay on the base guide. */
+.tree-thread { position: absolute; left: var(--guide-x); top: -1px; bottom: -1px; width: 1px; background: var(--guide-active); pointer-events: none; z-index: 1; }
+.tree-sessions li:first-child .tree-thread { top: 0; }
+.tree-thread.is-to {
+  top: 0;
+  bottom: auto;
+  width: 10px;
+  height: calc(50% + 0.5px);
+  background: none;
+  border-left: 1px solid var(--guide-active);
+  border-bottom: 1px solid var(--guide-active);
+  border-bottom-left-radius: var(--tree-corner);
+}
+/* the list itself: no markers, no indent, 1 px between rows — lost when the two columns were folded
+   and the rows came back wearing bullets (2026-12-04) */
+.session-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.tree-sessions .session-list { overflow: visible; }
+.tree-sessions .session-row { padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); }
+.tree-sessions .row-title { font-size: var(--text-sm); -webkit-line-clamp: 1; }
+.tree-sessions .row-sub { font-size: var(--text-xs); }
+.tree-sessions .row-time { font-size: var(--text-xs); }
+.tree-empty { margin: var(--space-1) 0 var(--space-1) 32px; color: var(--text-faint); font-size: var(--text-sm); }
+/* "N more" belongs to the agent's sessions, so it takes the sessions' indent — not the agent's */
+.tree-more { display: block; margin: var(--space-1) 0 0 32px; width: calc(100% - 32px); padding: var(--space-2) var(--space-3); text-align: left; border-radius: var(--radius-sm); color: var(--text-faint); font-size: var(--text-sm); }
+@media (hover: hover) { .tree-more:hover { color: var(--text); background: var(--fill-hover); } }
+/* a session the harness has not named yet: the words stand in for a title, so they carry no weight */
+.row-title.is-untitled { color: var(--text-muted); font-weight: 400; }
+
+/* runtimes appear only where there is a choice to make; one runtime is named in the agent's meta line */
+.rail-runtimes { list-style: none; margin: 0 0 var(--space-1); padding: 0 0 0 34px; }
+.rail-runtime { display: flex; align-items: baseline; gap: var(--space-2); width: 100%; padding: 3px var(--space-2); border-radius: var(--radius-sm); color: var(--text-faint); font-size: var(--text-xs); text-align: left; }
+@media (hover: hover) { .rail-runtime:hover { background: var(--fill-hover); color: var(--text); } }
+.rail-runtime.is-selected { color: var(--text); }
+/* a runtime name is a name, not code: the same face as the row, one step quieter. The mono meta line
+   on every agent was the loudest "terminal" tell in the rail (2026-12-07, the operator: "too much mono"). */
+.rt-kind { color: var(--text-faint); }
+/* how the harness is being read when it is not its own contract: a note, not a warning */
+.rt-source { opacity: 0.85; }
+.rt-host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rt-off { color: var(--danger); margin-left: auto; }
+
+/* ---------- column two: the reading pane ---------- */
+.detail { position: relative; }
+.right > .detail { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; height: 100%; width: 100%; padding: 0; }
+/* A file dragged in from Finder/Explorer: the pane says where it will land, and the drop is a copy. */
+.detail-drop,
+.content-drop { position: absolute; inset: var(--space-3); z-index: 30; display: grid; place-content: center; justify-items: center; gap: var(--space-2); border: 1px dashed var(--accent); border-radius: var(--radius-xl); background: var(--tint-accent); color: var(--text-accent); font-size: var(--text-md); font-weight: 500; pointer-events: none; }
+.detail-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-5) var(--space-5) var(--space-3); }
+/* An empty transcript fills the reading area: the illustration (or the one-line state) sits at the
+   centre of the space above the composer, not at the top of the scroller. */
+.detail-body > .empty { display: grid; min-height: 100%; place-content: center; }
+.right > .empty { padding: var(--space-6); }
+
+/* settings: the person, their preferences and their sign-in on one page — the chat's shape, a
+   full-width band and a scrolling body. The body is a grid: the pane is wide enough for two columns
+   (person + security | appearance + rail + administration), and a phone gets one. */
+.settings { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.settings-head { display: flex; align-items: center; gap: var(--space-3); flex: 0 0 auto; height: var(--head-h); padding: 0 var(--space-5); background: var(--surface-1); border-bottom: 1px solid var(--border); }
+.settings-head h2 { margin: 0; font-size: var(--text-md); font-weight: 600; letter-spacing: var(--tracking-title); }
+.settings-close { margin-left: auto; }
+.settings-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); gap: var(--space-6); align-content: start; align-items: start; padding: var(--space-5) var(--space-6) var(--space-6); }
+.settings-column { display: grid; gap: var(--space-6); align-content: start; min-width: 0; }
+.settings-section { display: grid; gap: var(--space-3); align-content: start; min-width: 0; }
+.settings-section .btn { justify-self: start; }
+.settings-row { display: flex; align-items: flex-start; gap: var(--space-4); }
+.settings-label { width: 7rem; flex: 0 0 auto; padding-top: var(--space-1); color: var(--text-faint); font-size: var(--text-sm); }
+.settings-choices { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
+.choice { padding: var(--space-1) var(--space-3); border-radius: var(--radius-md); font-size: var(--text-md); color: var(--text-muted); }
+@media (hover: hover) { .choice:hover { background: var(--fill-hover); color: var(--text); } }
+.choice.is-on { background: var(--fill-selected); color: var(--text); }
+.settings-note { margin: var(--space-2) 0 0; color: var(--text-faint); font-size: var(--text-sm); line-height: 1.6; }
+
+/* the account block: the same identity the rail's footer carries, with the auth fact and the door out */
+.settings-account { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.settings-account .avatar { width: 48px; height: 48px; font-size: calc(15px * var(--scale)); }
+.settings-user { display: grid; gap: 1px; min-width: 0; }
+.settings-user-name { overflow: hidden; color: var(--text); font-size: var(--text-lg); font-weight: 600; letter-spacing: var(--tracking-title); text-overflow: ellipsis; white-space: nowrap; }
+.settings-user-email { overflow: hidden; color: var(--text-muted); font-size: var(--text-sm); text-overflow: ellipsis; white-space: nowrap; }
+.settings-user-role { color: var(--text-faint); font-size: var(--text-xs); text-transform: lowercase; }
+.settings-link { display: inline-flex; align-items: center; gap: var(--space-2); margin-left: auto; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); color: var(--text-muted); font-size: var(--text-sm); text-decoration: none; }
+@media (hover: hover) { .settings-link:hover { background: var(--fill-hover); color: var(--text); } }
+.settings-admin-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+
+/* People and grants: a list of humans, their fields, and one row per agent with the four capabilities. */
+.people { max-width: 72rem; }
+/* Shared page feedback (src/ui/Feedback.tsx): one notice, one empty card, one loading line. */
+.inline-notice { margin: 0 0 var(--space-3); font-size: var(--text-sm); line-height: 1.5; }
+.inline-notice.is-info { color: var(--text-faint); }
+.inline-notice.is-success { color: var(--text-new); }
+.inline-notice.is-warn { color: var(--warn); }
+.inline-notice.is-danger { color: var(--danger); }
+.loading-state { margin: 0; color: var(--text-faint); font-size: var(--text-sm); }
+.people-layout { display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); gap: var(--space-5); align-items: start; }
+.people-list { display: grid; gap: 1px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--border); }
+.people-row { display: flex; align-items: center; gap: var(--space-3); width: 100%; padding: var(--space-3); border: 0; background: var(--surface-2); color: inherit; text-align: left; cursor: pointer; }
+@media (hover: hover) { .people-row:hover { background: var(--fill-hover); } }
+.people-row.is-on { background: var(--fill-hover); }
+.people-row .avatar { width: 32px; height: 32px; }
+.people-row-main { display: grid; gap: 1px; min-width: 0; }
+.people-row-name { overflow: hidden; color: var(--text); font-size: var(--text-md); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.people-row-meta { overflow: hidden; color: var(--text-faint); font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
+.people-role { margin-left: auto; color: var(--text-faint); font-size: var(--text-xs); }
+.people-role.is-admin { color: var(--accent); }
+.people-detail { display: grid; gap: var(--space-4); min-width: 0; }
+.people-detail-head { display: flex; align-items: center; gap: var(--space-3); padding-bottom: var(--space-4); border-bottom: 1px solid var(--border); }
+.people-detail-head .avatar { width: 44px; height: 44px; }
+.people-detail-name { color: var(--text); font-size: var(--text-lg); font-weight: 600; letter-spacing: var(--tracking-display); }
+.people-detail-meta { color: var(--text-faint); font-size: var(--text-sm); }
+.people-check { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-muted); font-size: var(--text-sm); }
+.people-check.is-wide { grid-column: 1 / -1; }
+.people-link { width: 100%; min-height: 32px; padding: 0 var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); color: var(--text-muted); font: inherit; font-size: var(--text-xs); }
+
+/* Agent onboarding: the registry, the runtime a harness reported, and the one-time link. */
+.agents-admin { max-width: 72rem; }
+.agents-new { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-2); padding: var(--space-3); margin-bottom: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-1); }
+.agents-new .agent-admin-actions { grid-column: 1 / -1; }
+.agents-list { display: grid; gap: var(--space-3); }
+.agent-admin-row { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-1); }
+.agent-admin-head { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
+.agent-admin-name { color: var(--text); font-size: var(--text-md); font-weight: 600; }
+.agent-admin-meta { color: var(--text-faint); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.agent-admin-source { margin-left: auto; color: var(--text-faint); font-size: var(--text-xs); }
+.agent-admin-state { padding: 1px 7px; border-radius: 999px; background: var(--surface-0); color: var(--text-faint); font-size: var(--text-xs); }
+.agent-admin-state.is-active { color: var(--accent); }
+.agent-admin-state.is-pending { color: var(--text-muted); }
+.agent-admin-runtime { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.agent-admin-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.agent-admin-link { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); }
+.agent-admin-link input { width: 100%; min-height: 32px; padding: 0 var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-0); color: var(--text-muted); font-family: var(--font-mono); font-size: var(--text-xs); }
+
+/* ---------- administration console ----------
+   A separate full-window surface, not a page inside the chat: a quiet side navigation on the rail
+   tone, and one section on the page tone with its own header and scrolling body. The navigation is a
+   list of rows with a selected wash, matching the app's row language instead of wearing boxes. */
+.admin-shell { display: grid; grid-template-columns: 252px minmax(0, 1fr); height: 100%; min-height: 0; background: var(--surface-0); }
+.admin-side { display: flex; flex-direction: column; gap: var(--space-5); min-height: 0; overflow-y: auto; padding: var(--space-4) var(--space-3) var(--space-3); background: var(--surface-rail); border-right: 1px solid var(--border); }
+.admin-brand { padding: var(--space-1) var(--space-2) 0; }
+.admin-brand .logo-subtitle { color: var(--text-faint); }
+.admin-nav { display: grid; gap: var(--space-5); align-content: start; flex: 1 1 auto; min-height: 0; }
+.admin-nav-group { display: grid; gap: var(--space-2); }
+.admin-nav-label { padding: 0 var(--space-3); color: var(--text-faint); font-size: var(--text-xs); font-weight: 500; line-height: 16px; }
+.admin-nav-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.admin-nav-item { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 36px; padding: 0 var(--space-3); border-radius: var(--radius-md); color: var(--text-muted); font-size: var(--text-md); font-weight: 500; line-height: 20px; text-align: left; }
+.admin-nav-item svg { flex: 0 0 auto; color: var(--text-faint); }
+@media (hover: hover) { .admin-nav-item:hover { background: var(--fill-hover); color: var(--text); } .admin-nav-item:hover svg { color: var(--text); } }
+.admin-nav-item.is-on { background: var(--fill-selected); color: var(--text); }
+.admin-nav-item.is-on svg { color: var(--text); }
+.admin-side-foot { display: grid; gap: var(--space-2); flex: 0 0 auto; padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.admin-back { display: flex; align-items: center; gap: var(--space-2); min-height: 36px; padding: 0 var(--space-3); border-radius: var(--radius-md); color: var(--text-muted); font-size: var(--text-sm); text-align: left; }
+.admin-back svg { flex: 0 0 auto; transform: rotate(180deg); }
+@media (hover: hover) { .admin-back:hover { background: var(--fill-hover); color: var(--text); } }
+.admin-user { display: flex; align-items: center; gap: var(--space-3); min-width: 0; padding: var(--space-1) var(--space-2); }
+.admin-user .avatar { width: 30px; height: 30px; }
+.admin-user-text { display: grid; gap: 1px; flex: 1 1 auto; min-width: 0; }
+.admin-user-name { overflow: hidden; color: var(--text); font-size: var(--text-sm); font-weight: 500; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.admin-user-role { overflow: hidden; color: var(--text-faint); font-size: var(--text-xs); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.admin-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.admin-head { display: flex; align-items: flex-start; gap: var(--space-4); flex: 0 0 auto; padding: var(--space-5) var(--space-6) var(--space-4); border-bottom: 1px solid var(--border); }
+.admin-head-text { display: grid; gap: var(--space-1); min-width: 0; }
+.admin-head h1 { margin: 0; color: var(--text); font-size: var(--text-lg); font-weight: 600; letter-spacing: var(--tracking-display); line-height: 22px; }
+.admin-head p { margin: 0; max-width: 68ch; color: var(--text-faint); font-size: var(--text-sm); line-height: 1.5; }
+.admin-content { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-5) var(--space-6) var(--space-6); }
+.admin-content > * { width: 100%; max-width: 82rem; }
+.admin-overview { display: grid; gap: var(--space-4); align-content: start; }
+.admin-overview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: var(--space-4); align-items: start; }
+.admin-overview-comm { grid-column: 1 / -1; }
+.admin-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: var(--space-3); }
+.admin-stat { display: grid; gap: 2px; padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-0); min-width: 0; }
+.admin-stat-value { color: var(--text); font-size: var(--text-xl); font-weight: 600; letter-spacing: var(--tracking-display); line-height: 1.1; font-variant-numeric: tabular-nums; }
+.admin-stat-label { color: var(--text-faint); font-size: var(--text-xs); }
+.admin-agents .people-list { border-radius: var(--radius-lg); }
+.admin-agents-detail { display: grid; gap: var(--space-4); align-content: start; min-width: 0; }
+.admin-agents-detail .agent-admin-runtime { border: 0; border-radius: var(--radius-md); background: var(--surface-0); padding: var(--space-2) var(--space-3); }
+.admin-agents-detail .agent-admin-link { border: 0; border-radius: var(--radius-md); background: var(--surface-0); }
+.admin-agents .agents-new { margin-bottom: 0; }
+.admin-list-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--surface-1); color: var(--text-faint); font-size: var(--text-xs); }
+.admin-editor { padding: var(--space-5); border-radius: var(--radius-lg); background: var(--surface-1); }
+.admin-editor .people-detail-head { padding-bottom: 0; border-bottom: 0; }
+.admin-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.admin-field-wide { grid-column: 1 / -1; }
+
+/* A2A communication sections: the sender → receiver access matrix and sharing interests. */
+.a2a-access { display: grid; gap: var(--space-4); min-width: 0; }
+.a2a-access-bar { display: flex; align-items: center; gap: var(--space-3) var(--space-5); flex-wrap: wrap; }
+.a2a-access-bar .settings-hint { flex: 1 1 30rem; }
+.a2a-channel-toggle { margin-left: auto; }
+.a2a-online { margin-left: auto; flex: 0 0 auto; color: var(--text-faint); font-size: var(--text-xs); white-space: nowrap; }
+.a2a-online.is-on { color: var(--accent); }
+.agent-admin-trust-tag { margin-left: auto; flex: 0 0 auto; padding: 1px 7px; border-radius: 999px; background: var(--surface-0); color: var(--text-accent); font-size: var(--text-xs); white-space: nowrap; }
+.agent-admin-trust-tag + .a2a-online { margin-left: 0; }
+.admin-trust-list { display: grid; gap: var(--space-1); }
+.admin-trust-list .settings-hint { margin: 0; padding: 0 var(--space-3) var(--space-2); }
+.a2a-legend { display: flex; align-items: center; gap: var(--space-5); flex-wrap: wrap; color: var(--text-faint); font-size: var(--text-xs); }
+.a2a-legend-item { display: inline-flex; align-items: center; gap: var(--space-2); }
+.a2a-legend-item::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); }
+.a2a-legend-item.is-yes::before { background: var(--accent); }
+.a2a-legend-item.is-no::before { background: var(--text-faint); }
+.a2a-access-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); align-items: start; min-width: 0; }
+.a2a-matrix-pane { min-width: 0; }
+.a2a-matrix-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-1); }
+.a2a-matrix { width: 100%; border-collapse: collapse; font-size: var(--text-xs); }
+.a2a-matrix th, .a2a-matrix td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); text-align: center; white-space: nowrap; }
+.a2a-matrix thead th { color: var(--text-faint); font-weight: 500; background: var(--surface-1); }
+.a2a-matrix tbody th { text-align: left; color: var(--text-muted); font-weight: 600; background: var(--surface-1); }
+.a2a-matrix tbody td { background: var(--surface-0); }
+.a2a-matrix tr:last-child th, .a2a-matrix tr:last-child td { border-bottom: 0; }
+.a2a-matrix-self { color: var(--text-faint); }
+.a2a-matrix-cell { min-width: 52px; min-height: 28px; padding: 0 var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-pill); font: inherit; font-size: var(--text-xs); cursor: pointer; background: var(--surface-0); color: var(--text-faint); }
+@media (hover: hover) { .a2a-matrix-cell:hover { border-color: var(--border-strong); } }
+.a2a-matrix-cell.is-yes { background: var(--tint-accent); color: var(--text-accent); }
+.a2a-matrix-cell.is-no { background: var(--surface-0); color: var(--text-faint); }
+.a2a-matrix-cell.is-on { border-color: var(--border-strong); background: var(--fill-selected); color: var(--text); }
+.a2a-matrix-page { display: grid; gap: var(--space-4); align-content: start; }
+.a2a-matrix-intro { display: flex; align-items: flex-start; gap: var(--space-3) var(--space-5); flex-wrap: wrap; }
+.a2a-matrix-intro .settings-hint { flex: 1 1 32rem; }
+.a2a-matrix-intro strong { color: var(--text-muted); font-weight: 600; }
+.a2a-pair-cell { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-width: 72px; min-height: 42px; padding: var(--space-1) var(--space-2); border-radius: var(--radius-md); text-align: left; }
+.a2a-cell-cat { display: block; max-width: 100%; overflow: hidden; font-size: var(--text-xs); line-height: 15px; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+.a2a-cell-cat.is-access { color: var(--text-accent); }
+.a2a-pair-cell.is-no .a2a-cell-cat.is-access, .a2a-cell-cat.is-blocked { color: var(--text-faint); }
+.a2a-pair-cell.is-on .a2a-cell-cat.is-access { color: var(--text-accent); }
+.a2a-cell-cat.is-interest { color: var(--text); }
+.a2a-editor-panel { display: grid; gap: var(--space-3); }
+.a2a-editor-access { display: grid; gap: var(--space-1); }
+.a2a-matrix th.a2a-participant-human { color: var(--text); }
+.a2a-cell-tooltip { position: fixed; z-index: 80; display: grid; gap: 3px; width: max-content; max-width: 24rem; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); color: var(--text-muted); font-size: var(--text-xs); line-height: 1.45; box-shadow: var(--shadow-pop); transform: translateX(-50%); pointer-events: none; }
+.a2a-cell-tooltip strong { color: var(--text); font-weight: 600; }
+.a2a-cell-tooltip span { overflow-wrap: anywhere; }
+.a2a-editor-pane { position: static; min-width: 0; }
+.a2a-empty-pane { padding: var(--space-5); border-radius: var(--radius-lg); background: var(--surface-1); }
+.a2a-empty-pane p { margin: 0; }
+.a2a-cell-editor { display: grid; gap: var(--space-4); padding: var(--space-5); border-radius: var(--radius-lg); background: var(--surface-1); }
+.a2a-editor-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.a2a-editor-head h2 { margin: 0; color: var(--text); font-size: var(--text-md); font-weight: 600; letter-spacing: var(--tracking-title); }
+.a2a-never-share { gap: var(--space-3); }
+
+.grant-list { display: grid; gap: 1px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--border); }
+.grant-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); background: var(--surface-2); }
+.grant-agent { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--text); font-size: var(--text-sm); text-overflow: ellipsis; white-space: nowrap; }
+.grant-caps { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.settings-hint { margin: 0; color: var(--text-faint); font-size: var(--text-sm); line-height: 1.5; }
+.settings-agent-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.settings-agent-row { display: flex; align-items: center; gap: var(--space-3); min-height: 40px; padding: var(--space-1) 0; }
+.settings-agent-row .avatar { width: 26px; height: 26px; font-size: calc(11px * var(--scale)); }
+.settings-agent-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-md); }
+.settings-agent-row .switch { flex: 0 0 auto; }
+.settings-privacy { padding-top: var(--space-5); border-top: 1px solid var(--border); }
+
+/* the header is a band: a tone of the conversation's own colour, edge to edge, with the two blocks on
+   one baseline grid so their second lines line up instead of floating a pixel or two apart */
+/* min-height, not height: at 900 px the context meter wraps onto a second row, and a fixed height
+   drew that row outside the band, over the transcript (2026-12-04) */
+.detail-head { display: flex; align-items: center; gap: var(--space-2) var(--space-5); flex: 0 0 auto; flex-wrap: nowrap; min-height: var(--head-h); padding: var(--space-2) var(--space-5); background: var(--chat-head, var(--surface-1)); border-bottom: 1px solid var(--border); }
+.detail-back { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: var(--tap); height: var(--tap); margin-left: calc(-1 * var(--space-1)); border-radius: var(--radius-md); color: var(--text-muted); }
+.detail-session { flex: 1 1 auto; min-width: 0; display: grid; grid-template-rows: auto auto; align-content: start; row-gap: 2px; }
+/* the fixed two-row template clipped a third line (the context meter) when the meta wrapped on a phone:
+   auto rows keep the two lines aligned on desktop and let a wrapped one take its own height */
+.detail-agent { display: flex; align-items: flex-start; gap: var(--space-3); flex: 0 1 auto; min-width: 0; max-width: 38%; }
+.detail-agent .row-title, .detail-agent .rt-kind { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* state and context sit in the session's meta line: one band, so the tools stay at the far right */
+.detail-state { flex: 0 1 auto; min-width: 0; max-width: none; display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 0 var(--space-2); }
+/* the state and its action are one line: badge · stop, centred together */
+.detail-run-state { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; }
+/* three stacked facts were a third of the band once the type grew to 12 px: what it waits on gets its own row, under the rest */
+.detail-waiting { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.detail-context { flex: 0 0 auto; margin-left: 0; }
+.detail-agent .identity-lines { display: grid; grid-template-rows: var(--head-line) var(--head-sub); align-content: start; row-gap: 2px; min-width: 0; }
+.detail-agent .avatar { width: 40px; height: 40px; font-size: calc(14px * var(--scale)); background: var(--avatar-bg); color: var(--avatar-ink); }
+.detail-agent .presence { box-shadow: 0 0 0 2.5px var(--chat-head, var(--surface-1)); }
+/* one standard step on both halves: the agent muted, the conversation in text colour */
+.detail-agent .row-title, .detail-head h2 { margin: 0; font-size: var(--text-md); font-weight: 600; line-height: var(--head-line); letter-spacing: var(--tracking-title); }
+.detail-agent .row-title { color: var(--text-muted); }
+.identity-lines .rt-kind { font-size: var(--text-xs); line-height: var(--head-sub); }
+.detail-head h2 { display: flex; gap: var(--space-2); align-items: baseline; flex-wrap: nowrap; min-width: 0; overflow: hidden; }
+.detail-head h2 .detail-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.detail-head h2.is-untitled { color: var(--text-muted); font-weight: 400; }
+.detail-meta { display: flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; min-width: 0; color: var(--text-faint); font-size: var(--text-xs); line-height: var(--head-sub); }
+
+.model-chip { position: relative; }
+.model-chip .btn { background: none; padding: 0; min-height: 0; }
+/* the model in the header is an identifier read as a label: tabular numerals keep the meter and the
+   model from shifting when either changes, but the face stays the UI face */
+.model-chip .chip { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.model-chip .chip .chip-muted { color: var(--text-faint); }
+.popover { position: absolute; z-index: 5; top: 160%; left: 0; background: var(--surface-2); border-radius: var(--radius-lg); padding: var(--space-4); min-width: 240px; box-shadow: var(--shadow-pop); }
+.popover ol { margin: var(--space-1) 0 0; padding-left: var(--space-5); display: grid; gap: 2px; }
+.popover code { font-family: var(--font-mono); font-size: var(--text-xs); }
+.popover time { color: var(--text-faint); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+
+.meter-wrap { display: inline-flex; align-items: center; gap: var(--space-2); }
+.meter { display: inline-block; width: 96px; height: 4px; background: var(--surface-3); border-radius: var(--radius-pill); overflow: hidden; }
+.meter-fill { display: block; height: 100%; background: var(--accent); }
+.meter-mid .meter-fill { background: var(--warn); }
+.meter-high .meter-fill { background: var(--danger); }
+.meter-label { font-size: var(--text-xs); color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.meter-detail { font-size: var(--text-xs); color: var(--text-faint); font-weight: 400; font-variant-numeric: tabular-nums; }
+
+.items { list-style: none; margin: 0; padding: 0 0 var(--space-4); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+.item { min-width: 0; }
+
+/* one message: avatar · bubble · a footer quiet enough to ignore (time, then the model that served it) */
+.item { display: flex; align-items: flex-start; gap: var(--space-3); }
+/* a reading measure, not the window: at 14 px, 72 rem ran to ~130 characters and turned a long answer
+   into a wall. 64 rem still fits a command line and gives the eye a return at the end of every line. */
+.item-body { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; max-width: min(64rem, 92%); }
+.bubble { background: var(--chat-bubble, var(--surface-1)); border-radius: var(--radius-xl); padding: var(--space-3) var(--space-5); }
+.bubble p { margin: 0; white-space: pre-wrap; overflow-wrap: break-word; text-wrap: pretty; }
+
+/* media is the message; the words are its caption. One column, bounded so a picture never becomes the
+   window and a clip keeps its player above the fold. */
+.attachments { display: flex; flex-direction: column; gap: var(--space-2); max-width: min(32rem, 100%); }
+.item-user .attachments { align-items: flex-end; }
+.attachment-image { display: block; max-width: 100%; border-radius: var(--radius-lg); overflow: hidden; background: var(--surface-1); }
+.attachment-image img { display: block; max-width: min(32rem, 100%); max-height: 24rem; width: auto; height: auto; object-fit: contain; }
+.attachment-video { display: block; width: min(32rem, 100%); max-height: 24rem; border-radius: var(--radius-lg); background: var(--surface-1); }
+.attachment-file { display: inline-flex; align-items: center; gap: var(--space-2); max-width: 100%; padding: var(--space-2) var(--space-4); border-radius: var(--radius-lg); background: var(--surface-1); color: var(--text-muted); font-size: var(--text-sm); }
+.attachment-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachment-file-download { flex: 0 0 auto; color: var(--text-faint); }
+@media (hover: hover) { .attachment-file:hover { color: var(--text); } }
+.attachment-video-wrap { position: relative; display: block; width: min(32rem, 100%); }
+.attachment-video-wrap .attachment-video { width: 100%; }
+.attachment-ui { width: min(32rem, 100%); height: 16rem; border: 0; border-radius: var(--radius-lg); background: var(--surface-1); }
+
+/* a voice note: play, seek, time. The native element is the engine, not the surface. */
+.voice { display: flex; align-items: center; gap: var(--space-2); width: min(20rem, 100%); padding: var(--space-2) var(--space-4); border-radius: var(--radius-pill); background: var(--chat-bubble, var(--surface-1)); }
+.item-user .voice { background: var(--bubble-user); }
+.voice audio { display: none; }
+.voice-play { width: 28px; height: 28px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--chat-accent, var(--accent)); color: var(--chat-accent-ink, var(--accent-ink)); }
+.voice-play:disabled { opacity: 0.4; }
+.voice-seek { flex: 1 1 auto; min-width: 64px; accent-color: var(--chat-accent, var(--accent)); }
+.voice-time { font-size: var(--text-xs); color: var(--text-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.voice-download { color: var(--text-accent); font-size: var(--text-sm); }
+.voice-actions { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.voice-action { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: var(--radius-md); color: var(--text-faint); }
+@media (hover: hover) { .voice-action:hover { color: var(--text); background: var(--fill-hover); } }
+.voice.is-failed { background: var(--surface-1); }
+
+/* stopping is a state action in the header: sessions and tasks both have it, whether or not they
+   have a composer. */
+/* a real control, not another status word: a small pill with the stop glyph, so it reads as pressable
+   beside the state badge without becoming a second colour system */
+.stop-control { display: inline-flex; align-items: center; gap: var(--space-1); height: 22px; padding: 0 var(--space-2); border-radius: var(--radius-pill); background: var(--surface-2); color: var(--text-muted); font-size: var(--text-xs); font-weight: 500; line-height: 1; white-space: nowrap; transition: background-color 150ms ease, color 150ms ease; }
+@media (hover: hover) { .stop-control:hover:not(:disabled) { background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-2); color: var(--text); } }
+.stop-control:disabled { opacity: 0.6; }
+.stop-error { color: var(--danger); font-size: var(--text-xs); }
+
+/* a turn that ended in an error sits where the reply would have been: a failed turn, not a message */
+.turn-error { display: grid; gap: var(--space-2); margin: var(--space-4) 0 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--tint-danger); }
+.turn-error-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.turn-error-title { color: var(--text-muted); font-size: var(--text-sm); font-weight: 500; }
+.turn-error-message { margin: 0; color: var(--text-muted); font-size: var(--text-sm); line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
+.turn-error-meta { margin-left: auto; color: var(--text-faint); font-size: var(--text-xs); white-space: nowrap; }
+.turn-error-actions { display: flex; align-items: center; gap: var(--space-3); }
+.turn-error-actions button { color: var(--text-accent); font-size: var(--text-xs); font-weight: 500; }
+@media (hover: hover) { .turn-error-actions button:hover { text-decoration: underline; text-underline-offset: 2px; } }
+
+/* the agent's voice is the themed part of the transcript; the human's words and the chrome are not */
+.item-assistant .bubble p { color: var(--chat-text, var(--text)); }
+/* an agent's words may be Markdown: blocks are spaced inside the bubble, and the renderer supplies the
+   line breaks, so pre-wrap would double them. A human's message stays exactly as typed. */
+.bubble.bubble-md { display: grid; gap: var(--space-3); }
+.bubble.bubble-md p { white-space: normal; }
+/* The Markdown block is the bubble's grid item, so its min-content width was the longest inline code
+   token (`{"command":"feishu",…}`) — 434 px of text inside a 327 px phone bubble, running off the
+   edge. It takes the bubble's width, and a long token breaks at the line rather than the bubble. */
+.bubble.bubble-md > .bubble-md { min-width: 0; }
+.bubble-md .code-inline { overflow-wrap: anywhere; }
+/* space above a heading exceeds the space below it, in a bubble as on a page */
+.bubble-md .md-heading { font-weight: 600; margin-top: var(--space-1); }
+.bubble-md .md-heading-1, .bubble-md .md-heading-2 { font-size: var(--text-lg); letter-spacing: var(--tracking-title); }
+.bubble-md .md-list { margin: 0; padding-left: var(--space-5); display: grid; gap: var(--space-1); }
+.bubble-md .md-quote { margin: 0; padding-left: var(--space-3); border-left: 2px solid var(--border-strong); color: var(--text-muted); }
+.bubble-md .md-quote p + p { margin-top: var(--space-2); }
+.bubble-md .md-rule { border: 0; border-top: 1px solid var(--border); margin: var(--space-1) 0; }
+/* A table is a table, not a wall of pipes: hairlines, no outer box, the header in the muted weight.
+   The wrap is the table's own scroll box, so a narrow pane scrolls sideways instead of squeezing
+   columns into unreadable wraps (the phone rule below keeps the cells on one line). */
+.bubble-md .md-table-wrap { max-width: 100%; margin: var(--space-2) 0; overflow-x: auto; overscroll-behavior-x: contain; }
+.bubble-md .md-table { width: auto; min-width: 100%; border-collapse: collapse; font-size: var(--text-sm); line-height: 18px; }
+.bubble-md .md-table th, .bubble-md .md-table td { padding: 5px var(--space-3); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.bubble-md .md-table th { color: var(--text-muted); font-weight: 600; border-bottom: 1px solid var(--border-strong); }
+.bubble-md .md-table td { border-bottom: 1px solid var(--border); }
+.bubble-md .md-table tbody tr:last-child td { border-bottom: 0; }
+.bubble-md .md-table th + th, .bubble-md .md-table td + td { border-left: 1px solid var(--border); }
+.bubble-md .md-table th.is-center, .bubble-md .md-table td.is-center { text-align: center; }
+.bubble-md .md-table th.is-right, .bubble-md .md-table td.is-right { text-align: right; }
+@media (max-width: 860px) {
+  .bubble-md .md-table { min-width: max-content; }
+  .bubble-md .md-table th, .bubble-md .md-table td { white-space: nowrap; overflow-wrap: normal; }
+}
+.bubble-md .md-code .code { margin: 0; }
+.bubble-md .code-inline { padding: 0 3px; border-radius: 4px; background: var(--code-bg, var(--surface-0)); }
+.bubble-md a { text-decoration: underline; text-underline-offset: 2px; }
+.item-user { flex-direction: row-reverse; }
+.item-user .item-body { align-items: flex-end; }
+.item-user .bubble { background: var(--bubble-user); }
+/* A user-role line whose sender is someone else is not your side of the chat: left, with their face
+   and name, and the ordinary bubble (the user-tone bubble belongs to the reader's own words). */
+.item.item-left { flex-direction: row; }
+.item.item-left .item-body { align-items: flex-start; }
+.item.item-left .bubble { background: var(--chat-bubble, var(--surface-1)); }
+.item.item-left .attachments { align-items: flex-start; }
+.item-sender { font-size: var(--text-xs); line-height: 16px; color: var(--text-muted); font-weight: 500; }
+.item-meta { display: flex; gap: var(--space-2); padding: 0 var(--space-2); font-size: var(--text-xs); line-height: 18px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+/* the footer already reports the model quietly; a second typeface is a second voice for one fact */
+.item-model { color: var(--text-faint); }
+/* a turn is running: the agent gets a bubble of its own, three quiet dots, so "running" is something you
+   see in the conversation instead of a word in a chip */
+.bubble.is-thinking { display: inline-flex; align-items: center; min-height: 37px; padding: 0 var(--space-5); }
+.thinking-dots { display: inline-flex; gap: 5px; }
+.thinking-dots span { width: 5px; height: 5px; border-radius: 50%; background: var(--text-thinking); opacity: 0.35; animation: thinking 1.3s ease-in-out infinite; }
+.thinking-dots span:nth-child(2) { animation-delay: 0.16s; }
+.thinking-dots span:nth-child(3) { animation-delay: 0.32s; }
+@keyframes thinking {
+  0%, 60%, 100% { opacity: 0.28; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-1px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thinking-dots span { animation: none; opacity: 0.6; }
+}
+.item-undelivered { color: var(--danger); }
+.item-failed-actions { display: inline-flex; align-items: center; gap: var(--space-2); }
+.item-failed-actions button { color: var(--text-accent); font-size: var(--text-xs); }
+.item-failed-actions button.is-quiet { color: var(--text-faint); }
+@media (hover: hover) { .item-failed-actions button:hover { text-decoration: underline; text-underline-offset: 2px; } }
+/* a steer is delivered where the turn already is, not at the tail: a quiet marker stays findable */
+.steer-note { position: sticky; bottom: var(--space-2); z-index: 1; display: flex; align-items: center; gap: var(--space-2); width: fit-content; margin: var(--space-2) auto 0; padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4); border-radius: var(--radius-pill); background: var(--surface-2); color: var(--text-muted); font-size: var(--text-xs); box-shadow: var(--shadow-pop); }
+.steer-note button { color: var(--text-accent); font-size: var(--text-xs); }
+
+/* a trace sits under the voice, not beside it: the avatar's width plus its gap */
+.item-tool-row { padding-left: 38px; }
+.item-tool .item-meta { margin-bottom: 0; }
+.item p { margin: 0; white-space: pre-wrap; overflow-wrap: break-word; }
+.item-tool summary { cursor: pointer; color: var(--chat-icon, var(--text-muted)); font-family: var(--font-mono); font-size: var(--text-sm); }
+/* the parent is positioned so the off-screen text stays inside the scroll container: an absolutely
+   positioned `.sr-only` with no positioned ancestor resolves against the page and stretched the
+   document to the length of the transcript (one extra scrollbar, 2026-12-04) */
+.item-meta { position: relative; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.item-tool pre { background: var(--surface-1); border-radius: var(--radius-sm); padding: var(--space-3); font-size: var(--text-sm); overflow-x: auto; margin: var(--space-2) 0 0; }
+
+.banner { border-radius: var(--radius-lg); padding: var(--space-3) var(--space-4); margin: 0 0 var(--space-3); font-size: var(--text-md); background: var(--surface-1); color: var(--text-muted); }
+.banner strong { color: var(--text); font-weight: 500; }
+.banner-warn { background: var(--tint-warn); color: var(--text); }
+.banner-danger { background: var(--tint-danger); color: var(--text); }
+.banner-quiet { background: none; padding: 0; color: var(--text-faint); }
+.detail > .banner { margin-bottom: var(--space-3); }
+
+.approval { background: var(--surface-1); border-radius: var(--radius-xl); padding: var(--space-4) var(--space-5); margin: 0 0 var(--space-5); display: grid; gap: var(--space-2); }
+.approval p { margin: 0; }
+.approval-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-1); }
+.approval-title { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
+
+/* ---------- the composer: one floating field ----------
+   A rounded field with air on every side: the text, then the send action at the foot of the text, and
+   nothing else. It is one of the two bordered things in the pane (the other is the popover) — a 1 px
+   lighter bottom edge, so the field sits on the pane instead of floating past it. Focus is the same
+   edge taking the conversation's colour: the accent means "the thing you send". */
+.composer { display: flex; flex-direction: column; flex: 0 0 auto; padding: var(--space-2) var(--space-5) calc(var(--space-5) + env(safe-area-inset-bottom)); }
+/* the way back to the tail floats above the field, so it never steals height from the transcript */
+.composer-dock { position: relative; flex: 0 0 auto; }
+.tail-jump { position: absolute; right: var(--space-5); bottom: calc(100% + var(--space-1)); z-index: 2; display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-3); border-radius: var(--radius-pill); background: var(--surface-2); color: var(--text-muted); font-size: var(--text-xs); box-shadow: var(--shadow-pop); }
+@media (hover: hover) { .tail-jump:hover { color: var(--text); background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-2); } }
+.tail-jump-icon { transform: rotate(90deg); }
+/* Tasks in the work rail: one row per job, a ring and the agent's words. The ring is the progress. */
+.progress-stack { display: grid; gap: var(--space-2); }
+.progress-stack.is-bare { margin: 0; padding: 0; background: none; border-radius: 0; }
+.content-home-artifacts .progress-stack.is-bare { margin-bottom: var(--space-2); }
+.progress-stack ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.progress-task { display: flex; align-items: center; gap: var(--space-2); min-width: 0; animation: progress-in 180ms ease-out; }
+.progress-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: var(--text-xs); font-weight: 500; }
+.progress-note { flex: 0 0 auto; color: var(--text-faint); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.progress-task.is-failed .progress-label { color: var(--danger); }
+.progress-task.is-overdue .progress-note { color: var(--warn); }
+.progress-more { justify-self: start; display: inline-flex; align-items: center; gap: 2px; padding: 0; color: var(--text-faint); font-size: var(--text-xs); }
+@media (hover: hover) { .progress-more:hover { color: var(--text); } }
+@keyframes progress-in { from { opacity: 0; transform: translateY(1px); } to { opacity: 1; transform: none; } }
+
+/* a round progress: the same state colours as the old bar, without the bar's width */
+.progress-ring { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; color: var(--text-faint); }
+.progress-ring-svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+.progress-ring-track { stroke: var(--fill-selected); }
+.progress-ring-fill { stroke: var(--chat-accent, var(--text-working)); transition: stroke-dashoffset 400ms ease; }
+.progress-ring.is-overdue .progress-ring-fill, .progress-ring.is-stale .progress-ring-fill { stroke: var(--warn); }
+.progress-ring.is-failed .progress-ring-fill { stroke: var(--danger); }
+.progress-ring.is-done .progress-ring-fill { stroke: var(--border-strong); }
+.progress-ring.is-indeterminate .progress-ring-svg { animation: progress-ring-spin 1.2s linear infinite; }
+@keyframes progress-ring-spin { to { transform: rotate(270deg); } }
+
+/* the work rail above the composer: condensed pills, expanding upward into task rows and file bullets */
+.work-summary { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-5) 0; }
+.work-pills { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); }
+.work-pill { display: inline-flex; align-items: center; gap: var(--space-2); max-width: 100%; min-height: 32px; padding: 0 var(--space-4); border-radius: var(--radius-pill); background: var(--surface-2); color: var(--text-muted); font-size: var(--text-sm); }
+@media (hover: hover) { .work-pill:hover { color: var(--text); background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-2); } }
+.work-seg { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.work-seg-dot { color: var(--text-faint); }
+.work-seg.is-done { color: var(--text-faint); }
+.work-seg.is-failed { color: var(--danger); }
+.work-seg.is-failed .work-pill-count { color: var(--danger); }
+.work-pill-ring { display: inline-flex; }
+.work-pill .progress-ring { color: var(--text-faint); }
+.work-pill-word { white-space: nowrap; }
+.work-pill-count { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.work-caret { color: var(--text-faint); transform: rotate(-90deg); transition: transform 150ms ease-out; }
+.work-caret.is-open { transform: rotate(90deg); }
+.work-panel { display: grid; gap: var(--space-2); max-height: min(36vh, 320px); overflow-y: auto; padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--surface-1); }
+.work-panel.work-files { list-style: none; margin: 0; gap: 1px; }
+.work-file { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: 28px; padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); color: var(--text-muted); font-size: var(--text-sm); text-align: left; }
+@media (hover: hover) { .work-file:hover { color: var(--text); background: var(--fill-hover); } }
+.work-file-bullet { width: 4px; height: 4px; flex: 0 0 auto; border-radius: 50%; background: var(--text-faint); }
+.work-file-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) {
+  .progress-task, .progress-ring.is-indeterminate .progress-ring-svg { animation: none; }
+  .progress-ring-fill { transition: none; }
+}
+.composer-field { display: flex; align-items: flex-end; gap: var(--space-1); background: var(--surface-1); border-radius: var(--radius-xl); padding: var(--space-3); box-shadow: inset 0 -1px 0 var(--border); transition: box-shadow 150ms ease-out; }
+.composer:focus-within { box-shadow: inset 0 -1px 0 var(--chat-accent, var(--accent)); }
+/* The textarea's vertical padding is half the gap between a line and a 32 px control, so the last
+   line and the buttons share one centre line; at rest that is the only line, and the placeholder is
+   centred with the mic and the send instead of sitting above them. */
+.composer textarea { flex: 1 1 auto; background: none; color: var(--text); border: 0; padding: calc((32px - var(--text-md) * var(--leading)) / 2) 0; resize: none; font: inherit; line-height: var(--leading); min-height: var(--composer-min); max-height: 40dvh; overflow-y: auto; }
+.composer textarea::placeholder { color: var(--text-faint); }
+.composer textarea:focus-visible { box-shadow: none; }
+/* the send action: a square with an arrow, the weight of a line of text plus its air */
+.composer .btn { flex: 0 0 auto; width: 32px; height: 32px; min-height: 0; padding: 0; border-radius: var(--radius-md); }
+.composer .btn-primary { background: var(--chat-accent, var(--accent)); color: var(--chat-accent-ink, var(--accent-ink)); }
+@media (hover: hover) { .composer .btn-primary:hover { background: var(--chat-accent, var(--accent)); } }
+.composer-field.is-off { padding: var(--space-4) var(--space-5); }
+.composer-off { margin: 0; color: var(--text-faint); font-size: var(--text-md); }
+/* files ride above the field's one control line: chips, not a second composer */
+.composer-field.has-files { flex-wrap: wrap; }
+.composer-files { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: var(--space-1); padding: 0 var(--space-1); }
+.composer-file { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; padding: 2px var(--space-2); border-radius: var(--radius-pill); background: var(--surface-3); color: var(--text-muted); font-size: var(--text-xs); }
+.composer-file-name { max-width: min(16rem, 60vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-file-remove { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin: 0 -2px 0 0; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-faint); }
+@media (hover: hover) { .composer-file-remove:hover { background: var(--fill-selected); color: var(--text); } }
+/* the mic sits where a control belongs: inside the field, before the words; holding it records */
+.composer .composer-mic { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.composer .composer-mic:active { background: var(--surface-3); color: var(--text); }
+.composer .composer-icon { width: 32px; height: 32px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-md); color: var(--text-muted); background: none; }
+@media (hover: hover) { .composer .composer-icon:hover { background: var(--surface-3); color: var(--text); } }
+.composer .composer-icon.is-primary { background: var(--chat-accent, var(--accent)); color: var(--chat-accent-ink, var(--accent-ink)); }
+.composer-note { margin: var(--space-1) 0 0; padding: 0 var(--space-2); color: var(--danger); font-size: var(--text-xs); }
+
+/* recording replaces the field's content: the timer, how it will be sent, the words being heard, and
+   the two actions that end it. It is still one rounded field, not a panel above it. */
+.composer-field.is-recording { align-items: center; padding-left: var(--space-4); }
+.voice-recorder { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; width: 100%; min-height: 32px; padding: 2px 0; }
+.voice-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; background: var(--danger); animation: voice-pulse 1.2s ease-in-out infinite; }
+.voice-timer { font-variant-numeric: tabular-nums; font-size: var(--text-sm); color: var(--text-muted); }
+.voice-modes { display: flex; gap: var(--space-1); }
+.voice-mode { min-height: 24px; padding: 2px var(--space-2); font-size: var(--text-xs); }
+/* the mode is chosen before the hold: a press-and-hold has no spare pointer to open a menu */
+.voice-mode-menu { position: relative; display: inline-flex; flex: 0 0 auto; }
+/* the mic and its mode live in one compact control: hold the mic to speak, tap the mode word to choose */
+.composer .voice-control { display: inline-flex; align-items: center; flex: 0 0 auto; height: 32px; border-radius: var(--radius-md); background: var(--fill-hover); }
+.composer .voice-control .composer-mic { border-radius: var(--radius-md) 0 0 var(--radius-md); }
+.composer .voice-control .voice-mode-menu { height: 100%; }
+.composer .voice-control .voice-mode-trigger { height: 100%; padding: 0 var(--space-1) 0 0; border-radius: 0 var(--radius-md) var(--radius-md) 0; }
+@media (hover: hover) {
+  .composer .voice-control:hover { background: var(--fill-selected); }
+  .composer .voice-control:hover .composer-mic,
+  .composer .voice-control:hover .voice-mode-trigger { color: var(--text); }
+}
+.composer .voice-mode-trigger { display: inline-flex; align-items: center; justify-content: center; gap: 2px; flex: 0 0 auto; height: 32px; padding: 0 var(--space-2); border-radius: var(--radius-md); }
+.voice-mode-chevron { flex: 0 0 auto; }
+.voice-mode-icon { display: none; flex: 0 0 auto; }
+.voice-recorder .voice-mode-trigger { height: 28px; padding: 0 var(--space-2); }
+.voice-mode-popover { top: auto; bottom: calc(100% + var(--space-2)); left: 0; min-width: 10rem; display: grid; gap: var(--space-2); padding: var(--space-2); z-index: 20; }
+.voice-mode-popover .voice-modes { display: grid; gap: var(--space-1); }
+.voice-mode-popover .voice-mode { justify-content: flex-start; min-height: 28px; text-align: left; }
+.voice-mode-hint { max-width: 16rem; color: var(--text-faint); font-size: var(--text-xs); line-height: 1.4; }
+.voice-heard { flex: 1 1 100%; margin: 0; min-height: 1.2em; color: var(--text); font-size: var(--text-sm); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+@keyframes voice-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-dot { animation: none; opacity: 0.8; }
+}
+
+/* The session's pushed content, at the end of the transcript: chips that open the panel. */
+/* the explicit way into the panel from a message; media still reads in place */
+.attachment-image-wrap { position: relative; display: block; max-width: 100%; }
+.attachment-ui-wrap { position: relative; display: block; width: min(32rem, 100%); }
+.attachment-ui-wrap .attachment-ui { width: 100%; }
+.attachment-file-row { display: inline-flex; align-items: center; gap: var(--space-2); max-width: 100%; }
+.attachment-open { display: inline-flex; align-items: center; gap: var(--space-1); padding: 2px var(--space-2); border-radius: var(--radius-pill); background: var(--surface-2); color: var(--text-muted); font-size: var(--text-xs); }
+.attachment-ui-wrap > .attachment-open { position: absolute; top: var(--space-2); right: var(--space-2); z-index: 1; box-shadow: var(--shadow-pop); }
+.attachment-actions { position: absolute; top: var(--space-2); right: var(--space-2); z-index: 1; display: inline-flex; align-items: center; gap: var(--space-1); }
+.attachment-actions .attachment-open { height: 26px; padding: 0 var(--space-2); box-shadow: var(--shadow-pop); }
+.attachment-action { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: var(--radius-pill); background: var(--surface-2); color: var(--text-muted); box-shadow: var(--shadow-pop); }
+@media (hover: hover) {
+  .attachment-open:hover { color: var(--text); background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-2); }
+  .attachment-action:hover { color: var(--text); background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-2); }
+}
+
+/* ---------- the content panel ----------
+   A document surface beside the conversation: pushed UI, a website, a picture, a document. On a
+   wide window it is a column of its own; below the wide breakpoint the same component is a
+   full-height sheet with one history entry. It stays chrome — the agent's colour belongs to the
+   transcript, not to the dashboard it produced. */
+.content-panel { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--surface-1); padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+.content-panel.is-sheet { box-shadow: var(--shadow-push); }
+@media (prefers-reduced-motion: no-preference) {
+  .content-panel.is-sheet.is-sliding-in { animation: sheet-in 280ms cubic-bezier(0.32, 0.72, 0, 1) both; }
+  .content-panel.is-sheet.is-sliding-out { animation: sheet-out 280ms cubic-bezier(0.32, 0.72, 0, 1) both; pointer-events: none; }
+}
+/* Feishu-style push on a phone: the document sheet arrives from and returns to the right edge. */
+@keyframes sheet-in {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+@keyframes sheet-out {
+  from { transform: translateX(0); }
+  to { transform: translateX(100%); }
+}
+@keyframes phone-slide-in {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+@keyframes phone-slide-out {
+  from { transform: translateX(0); }
+  to { transform: translateX(100%); }
+}
+@media (min-width: 1180px) {
+  .app.has-panel { grid-template-columns: var(--rail-w, 336px) minmax(0, 1fr) minmax(0, var(--panel-w, 420px)); }
+  .app.has-panel.is-popout { grid-template-columns: minmax(0, 1fr) minmax(0, var(--panel-w, 420px)); }
+  .app.has-panel.is-rail-collapsed { grid-template-columns: 72px minmax(0, 1fr) minmax(0, var(--panel-w, 420px)); }
+  .content-panel.is-docked { position: relative; inset: auto; z-index: auto; height: 100%; padding: 0; border-left: 1px solid var(--border); }
+  .admin-content .people-layout { grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); }
+  .a2a-access-grid { grid-template-columns: minmax(0, 1fr) minmax(300px, 24rem); }
+  .a2a-editor-pane { position: sticky; top: 0; }
+}
+
+.content-head { flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-2); min-width: 0; height: var(--head-h); padding: 0 var(--space-2) 0 var(--space-4); background: var(--surface-1); border-bottom: 1px solid var(--border); }
+.content-tabs { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: var(--space-1); overflow-x: auto; scrollbar-width: none; }
+.content-tabs::-webkit-scrollbar { display: none; }
+.content-tab { display: inline-flex; align-items: center; flex: 0 0 auto; max-width: 10rem; height: 30px; border-radius: var(--radius-md); color: var(--text-faint); }
+.content-tab.is-active { max-width: 16rem; background: var(--fill-selected); color: var(--text); }
+.content-tab-btn { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; height: 30px; padding: 0 var(--space-2) 0 var(--space-3); color: inherit; font-size: var(--text-sm); }
+.content-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.content-tab-close { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 24px; height: 30px; border-radius: var(--radius-md); color: var(--text-faint); }
+@media (hover: hover) { .content-tab-close:hover { color: var(--text); background: var(--fill-hover); } }
+.content-actions { flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-1); }
+.content-action { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: var(--radius-md); color: var(--text-faint); }
+@media (hover: hover) { .content-action:hover { color: var(--text); background: var(--fill-hover); } }
+
+.content-url-entry { flex: 0 0 auto; padding: var(--space-2) var(--space-3); background: var(--surface-1); border-bottom: 1px solid var(--border); }
+.content-url-form { display: flex; align-items: center; gap: var(--space-2); }
+.content-url-input { flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-1); color: var(--text); font: inherit; font-size: var(--text-md); }
+.content-url-input::placeholder { color: var(--text-faint); }
+.content-url-error { margin: var(--space-2) 0 0; color: var(--danger); font-size: var(--text-xs); }
+
+.content-body { flex: 1 1 auto; min-height: 0; display: flex; background: var(--surface-0); }
+.content-tabpanel { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.content-tabpanel:focus-visible { box-shadow: none; }
+.content-tabpanel > * { flex: 1 1 auto; min-height: 0; }
+.content-empty { padding: var(--space-6); max-width: 34rem; }
+.content-empty p { margin: 0; color: var(--text-muted); }
+
+/* the home tab: the conversation's context, not its transcript. One column, grouped: the agent is a
+   single line, the session is the lead (title, then a labelled fact grid), then the agent's output —
+   tasks, files — and the colour it is read in. */
+.content-home { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; align-content: start; gap: var(--space-6); padding: var(--space-5); }
+/* a sheet can be wider than the docked panel: keep the dossier at a readable measure */
+.content-home > section { max-width: 40rem; }
+.content-home-hero { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.content-home-avatar .avatar { width: 48px; height: 48px; font-size: calc(16px * var(--scale)); }
+.content-home-avatar .presence { box-shadow: 0 0 0 2.5px var(--surface-1); }
+.content-home-id { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }
+.content-home-id h2 { margin: 0; font-size: var(--text-lg); font-weight: 600; line-height: 20px; letter-spacing: var(--tracking-title); }
+.content-home-meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-2); color: var(--text-faint); font-size: var(--text-xs); }
+.content-home-open { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; padding: var(--space-1) var(--space-2); border-radius: var(--radius-md); color: var(--text-muted); font-size: var(--text-xs); white-space: nowrap; }
+@media (hover: hover) { .content-home-open:hover { color: var(--text); background: var(--fill-hover); } }
+.content-home-status { margin: 0; }
+.content-home-session { display: grid; gap: var(--space-3); }
+.content-home-session-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.content-home-session-head h3 { flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; font-size: var(--text-md); font-weight: 600; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+/* the human's close/unclose action: a small pill, the same affordance as the stop control */
+.content-home-close { display: inline-flex; align-items: center; gap: var(--space-1); flex: 0 0 auto; height: 24px; padding: 0 var(--space-2); border-radius: var(--radius-pill); background: var(--surface-2); color: var(--text-muted); font-size: var(--text-xs); font-weight: 500; white-space: nowrap; transition: background-color 150ms ease, color 150ms ease; }
+@media (hover: hover) { .content-home-close:hover:not(:disabled) { background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-2); color: var(--text); } }
+.content-home-close:disabled { opacity: 0.55; }
+/* Facts read as a labelled value list, not a wall of equal rows: one fixed 20 px row height so a
+   meter, badge or plain string never makes its property taller, a fixed label gutter, 4 px between
+   every row (including between the two groups, so the label column is one evenly spaced rhythm),
+   values one step brighter and heavier than their labels. Secondary facts step down to muted so
+   the status, model, context and harness stay the anchors. */
+.content-home-facts { margin: 0; display: grid; gap: var(--space-1); font-size: var(--text-md); }
+.fact-group { display: grid; row-gap: var(--space-1); }
+.fact-row { display: grid; grid-template-columns: 4rem minmax(0, 1fr); column-gap: var(--space-4); align-items: center; min-height: 20px; }
+.fact-row dt { color: var(--text-faint); font-size: var(--text-xs); font-weight: 500; line-height: 20px; }
+.fact-row dd { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--text); font-size: var(--text-md); font-weight: 500; line-height: 20px; }
+.fact-row dd.fact-secondary { color: var(--text-muted); font-weight: 400; }
+.fact-model-provider { color: var(--text-muted); font-weight: 400; }
+.fact-model-name { color: var(--text); }
+.fact-sep { color: var(--text-faint); font-weight: 400; }
+.fact-runtime-kind { color: var(--text); }
+.fact-runtime-instance { color: var(--text-muted); font-weight: 400; }
+.fact-runtime-host, .fact-runtime-via { color: var(--text-faint); font-weight: 400; }
+.content-home-context { display: flex; align-items: center; height: 20px; }
+.content-home-context .meter-wrap { height: 20px; }
+.content-home-context .meter { width: 88px; }
+.content-home-context .meter-label, .content-home-context .meter-detail { line-height: 20px; }
+.content-home-context .meter-label { color: var(--text-muted); }
+.content-home-tasks, .content-home-files, .content-home-colour, .content-home-tags { display: grid; gap: var(--space-2); align-content: start; }
+/* One section heading component (src/ui/SectionHeader.tsx): a quiet glyph, the title in the reading
+   tone, an optional count. Every page uses it, so sections read the same with no per-page CSS. */
+.section-header { display: flex; align-items: center; gap: var(--space-2); margin: 0; color: var(--text); font-size: var(--text-md); font-weight: 600; line-height: 20px; letter-spacing: var(--tracking-title); }
+.section-icon { flex: 0 0 auto; color: var(--text-muted); }
+.section-header-title { min-width: 0; }
+.section-header-trailing { margin-left: auto; min-width: 0; }
+.section-count { color: var(--text-faint); font-size: var(--text-xs); font-weight: 500; font-variant-numeric: tabular-nums; }
+.note-home .content-home-session-head h3 { display: flex; align-items: center; }
+.content-home-note { margin: 0; color: var(--text-muted); font-size: var(--text-xs); }
+.content-home-note.attention { color: var(--warn); }
+.content-home-note.overdue { color: var(--danger); }
+/* One colour picker everywhere (src/ui/ColorPicker.tsx): the full wheel in 16 steps, the same 16 px
+   swatches and selection ring, and an optional inherited-hue marker and reset control. */
+.color-picker { display: grid; gap: var(--space-2); justify-items: start; width: 100%; max-width: 26rem; }
+.color-spectrum { position: relative; width: 100%; }
+.color-spectrum.has-marker { padding-bottom: 22px; }
+.color-swatches { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); width: 100%; }
+.color-swatches .swatch { width: 16px; height: 16px; justify-self: center; border-radius: 50%; background: var(--swatch-fill); }
+.color-swatches .swatch.is-on { box-shadow: 0 0 0 1px var(--surface-0), 0 0 0 2px var(--text); }
+.color-agent-hue { position: absolute; top: 21px; transform: translateX(-50%); display: inline-flex; align-items: center; padding: 0 6px; border-radius: var(--radius-pill); background: var(--surface-2); color: var(--text-faint); font-size: 10px; line-height: 14px; white-space: nowrap; }
+.color-agent-hue::before { content: ""; position: absolute; top: -3px; left: 50%; width: 6px; height: 6px; transform: translateX(-50%) rotate(45deg); background: var(--surface-2); border-radius: 1px; }
+.color-reset { justify-self: start; padding: 0; color: var(--text-muted); font-size: var(--text-sm); text-align: left; }
+@media (hover: hover) { .color-reset:hover { color: var(--text); } }
+.color-reset.is-on { color: var(--text); }
+/* Files are rows in the same reading grammar as sessions: a glyph, a 14 px title, a quiet right-aligned
+   kind, then the actions. Rows are a constant 32 px tall and 1 px apart, so a long list of files stays
+   compact. The hover wash spans the whole row (actions included), so a row reads as one object rather
+   than a title with stray icons beside it. */
+.content-home-files ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.content-home-files li { display: flex; align-items: center; gap: var(--space-1); min-width: 0; min-height: 32px; padding: 0 var(--space-1); border-radius: var(--radius-md); }
+@media (hover: hover) { .content-home-files li:hover { background: var(--fill-hover); } }
+.content-home-files li:focus-within { background: var(--fill-hover); }
+.content-home-file-open { display: flex; align-items: center; gap: var(--space-3); flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 var(--space-2); border-radius: var(--radius-md); color: var(--text-muted); text-align: left; }
+.content-home-file-open > svg { flex: 0 0 auto; color: var(--text-muted); }
+/* The row's transfer actions are secondary to opening the file: on a hovering pointer they appear
+   on the row's hover or focus, keeping the list quiet; touch screens keep them visible. */
+.content-home-file-actions { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; transition: opacity 120ms ease; }
+@media (hover: hover) {
+  .content-home-file-actions { opacity: 0; }
+  .content-home-files li:hover .content-home-file-actions,
+  .content-home-files li:focus-within .content-home-file-actions { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .content-home-file-actions { transition: none; } }
+.content-home-artifact-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: var(--text-md); font-weight: 500; line-height: 20px; }
+.content-home-artifact-kind { flex: 0 0 auto; min-width: 2.25rem; color: var(--text-faint); font-size: var(--text-xs); line-height: 20px; text-align: right; }
+.content-note { margin: 0; padding: var(--space-5); color: var(--text-faint); font-size: var(--text-sm); }
+.content-error { display: grid; gap: var(--space-2); justify-items: start; align-content: start; }
+.content-error a { color: var(--text-accent); font-size: var(--text-sm); }
+
+/* a website or a pushed payload: the frame is the tab */
+.content-frame { display: block; width: 100%; height: 100%; min-height: 0; border: 0; background: var(--surface-1); }
+.content-url { display: flex; flex-direction: column; min-height: 0; }
+.content-urlbar { flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-4); background: var(--surface-1); border-bottom: 1px solid var(--border); font-size: var(--text-xs); }
+.content-url-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); }
+.content-urlbar a { display: inline-flex; align-items: center; gap: var(--space-1); flex: 0 0 auto; color: var(--text-accent); white-space: nowrap; }
+.content-frame-wrap { flex: 1 1 auto; min-height: 0; }
+
+/* a document: Markdown at reading measure, plain text as code, fetched HTML as a frame */
+.content-doc-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.content-doc { max-width: 72ch; margin: 0 auto; padding: var(--space-5) var(--space-5) var(--space-6); }
+.content-doc.bubble-md { display: grid; gap: var(--space-3); }
+.content-doc .md-heading-1 { font-size: var(--text-xl); }
+.content-doc .md-heading-2 { font-size: var(--text-lg); }
+.content-doc .md-heading-3 { font-size: var(--text-md); }
+.content-code { max-width: none; padding: var(--space-4); }
+.content-code .code { padding: 0; background: transparent; font-size: var(--text-md); }
+
+/* a picture is the document; the caption is its footer */
+.content-image { display: flex; flex-direction: column; min-height: 0; }
+.content-image-stage { flex: 1 1 auto; min-height: 0; display: grid; place-items: center; overflow: auto; padding: var(--space-5); }
+.content-image-stage img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--radius-md); background: var(--surface-1); }
+.content-caption { flex: 0 0 auto; display: flex; align-items: baseline; gap: var(--space-3); padding: var(--space-2) var(--space-4); background: var(--surface-1); border-top: 1px solid var(--border); font-size: var(--text-xs); }
+.content-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+.content-caption a { flex: 0 0 auto; color: var(--text-accent); }
+
+/* a file the window cannot preview: still a document with a way to open it */
+.content-video, .content-pdf { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
+.content-video-stage { flex: 1 1 auto; min-height: 0; display: grid; place-items: center; overflow: auto; padding: var(--space-5); background: var(--surface-0); }
+.content-video-stage video { display: block; width: min(100%, 64rem); max-width: 100%; max-height: 100%; border-radius: var(--radius-md); background: var(--surface-0); }
+.content-pdf-stage { flex: 1 1 auto; min-height: 0; background: var(--surface-0); }
+.content-pdf-stage .content-frame { width: 100%; height: 100%; }
+.content-file { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); padding: var(--space-6); text-align: center; color: var(--text-muted); }
+.content-file svg { color: var(--text-faint); }
+.content-file-title { margin: 0; color: var(--text); font-size: var(--text-md); overflow-wrap: anywhere; }
+.content-file-meta { margin: 0; color: var(--text-faint); font-size: var(--text-xs); }
+.content-file .content-note { padding: 0; }
+.content-file .btn { margin-top: var(--space-3); }
+
+.empty { color: var(--text-muted); font-size: var(--text-md); }
+/* A new conversation is drawn, not said: a quiet line scene (desk, laptop, a bubble still typing),
+   centered; the composer below is the invitation. The three dots are the one accent — a message is
+   being written. */
+.empty-intro { display: grid; justify-items: center; align-content: center; gap: var(--space-4); }
+.empty-illustration { width: min(320px, 72vw); height: auto; color: var(--text-muted); }
+.empty-typing { fill: var(--new-dot); }
+/* "not loaded yet" is its own state: the dots say the pane is working, not that the history is gone */
+.transcript-loading { display: flex; align-items: center; gap: var(--space-2); }
+.transcript-loading .thinking-dots span { background: var(--text-muted); }
+.transcript-error { display: grid; gap: var(--space-2); justify-items: start; }
+.transcript-error p { margin: 0; }
+.transcript-retry { color: var(--text-accent); font-size: var(--text-sm); }
+/* the reading pane with nothing in it: a quiet line in the middle of the surface, not a stray sentence
+   pinned to the top-left corner */
+.right > .empty { flex: 1 1 auto; display: grid; place-content: center; margin: 0; padding: var(--space-6); color: var(--text-faint); }
+
+/* ---------- the agent page ----------
+   The rail is a navigator; this is the whole agent: identity, what the harness reports, its computed
+   state, and every session it owns. It uses the standard surfaces, not a conversation's tint. */
+.agent-page { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; height: 100%; background: var(--surface-0); }
+/* The agent header is the chat header without the session: one band, the same 40 px identity.
+   The large avatar belongs to the page body below, not to the chrome. */
+.agent-head { flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-2) var(--space-4); min-height: var(--head-h); padding: var(--space-2) var(--space-5); background: var(--surface-1); border-bottom: 1px solid var(--border); flex-wrap: nowrap; }
+.agent-back { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 32px; height: 32px; border-radius: var(--radius-md); color: var(--text-muted); }
+@media (hover: hover) { .agent-back:hover { color: var(--text); background: var(--fill-hover); } }
+.agent-back-icon { transform: rotate(180deg); }
+.agent-head-identity { display: flex; align-items: center; gap: var(--space-3); min-width: 0; flex: 0 1 auto; }
+.agent-head-identity .avatar { width: 40px; height: 40px; font-size: calc(14px * var(--scale)); }
+.agent-head-identity .presence { box-shadow: 0 0 0 2.5px var(--surface-1); }
+.agent-head-identity .identity-lines { display: grid; grid-template-rows: auto auto; row-gap: 2px; min-width: 0; }
+.agent-head-identity .row-title { font-size: var(--text-md); font-weight: 600; line-height: var(--head-line); letter-spacing: var(--tracking-title); color: var(--text); }
+.agent-head-identity .rt-kind { font-size: var(--text-xs); line-height: var(--head-sub); color: var(--text-faint); }
+.agent-id-runtime { display: inline-flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+.agent-id-host { color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-4) var(--space-5) var(--space-6); }
+/* Two columns: the agent's dossier stays on the left while the session list on the right scrolls.
+   No new breakpoint — the columns fold at the phone breakpoint. */
+.agent-layout { display: grid; grid-template-columns: minmax(16rem, 20rem) minmax(0, 1fr); gap: var(--space-6); align-items: start; }
+.agent-profile { position: sticky; top: 0; display: grid; gap: var(--space-5); min-width: 0; }
+.agent-profile .agent-facts { grid-template-columns: 1fr; gap: var(--space-5); }
+.agent-hero { display: flex; align-items: flex-start; gap: var(--space-4); min-width: 0; }
+.agent-hero-avatar .avatar { width: 72px; height: 72px; font-size: calc(24px * var(--scale)); }
+.agent-hero-avatar .presence { width: 12px; height: 12px; right: -2px; bottom: -2px; box-shadow: 0 0 0 3px var(--surface-0); }
+.agent-hero-id { display: grid; gap: 2px; min-width: 0; }
+.agent-hero-eyebrow { margin: 0; color: var(--text-faint); font-size: var(--text-xs); }
+.agent-hero-title { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; min-width: 0; }
+.agent-hero-title h2 { margin: 0; font-size: var(--text-xl); font-weight: 600; line-height: 1.15; letter-spacing: var(--tracking-display); }
+/* a status is a pill wherever it appears: never a stretched grid child */
+.agent-hero-badge { flex: 0 0 auto; align-self: center; width: max-content; }
+.agent-hero-meta { margin: 2px 0 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-3); color: var(--text-faint); font-size: var(--text-xs); }
+.agent-summary { margin: var(--space-1) 0 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-2); color: var(--text-faint); font-size: var(--text-xs); }
+.agent-summary > span + span::before { content: "·"; margin-right: var(--space-2); color: var(--text-faint); }
+.agent-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 12rem)); justify-content: start; gap: var(--space-5) var(--space-6); padding: 0; border: 0; }
+.agent-fact .section-header { margin-bottom: var(--space-3); }
+.agent-harnesses, .agent-models { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.agent-harnesses li { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; font-size: var(--text-md); line-height: 20px; }
+.fact-runtime { min-width: 0; overflow-wrap: anywhere; }
+.agent-model { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: var(--space-3); min-width: 0; line-height: 20px; }
+.agent-model-id { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: var(--text-md); font-weight: 500; }
+.agent-model-count { flex: 0 0 auto; color: var(--text-faint); font-size: var(--text-xs); line-height: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.agent-fact-number { margin: 0; color: var(--text); font-size: var(--text-md); }
+.agent-fact-muted, .agent-fact-empty { color: var(--text-faint); font-size: var(--text-md); line-height: 20px; }
+.agent-fact-empty { margin: 0; }
+/* The card leads with who is talking: a human and the agent, two agents, or the agent and its
+   nightly moon / a branch for a delegation. Explicit 22 px so the phone's global 34 px avatar rule
+   does not inflate the fixed card. The glyph is a quiet disc, never an accent (these are read-only). */
+.agent-session-lead { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.card-people { display: inline-flex; align-items: center; flex: 0 0 auto; gap: 2px; }
+.agent-session-card .avatar { width: 24px; height: 24px; font-size: calc(10px * var(--scale)); }
+.card-glyph { display: inline-grid; place-items: center; flex: 0 0 auto; width: 24px; height: 24px; border-radius: var(--radius-pill); background: var(--surface-0); color: var(--text-muted); }
+.agent-sessions { padding-top: 0; min-width: 0; }
+.agent-sessions-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: 0; padding: 0 0 var(--space-3); background: var(--surface-0); }
+/* One search field everywhere (src/ui/SearchField.tsx); these classes set only the local width. */
+.search-field { display: flex; align-items: center; gap: var(--space-2); min-width: 0; height: 32px; padding: 0 var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-1); color: var(--text-faint); }
+.search-field:focus-within { border-color: var(--border-strong); }
+.search-field input { flex: 1 1 auto; min-width: 0; height: 100%; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; font-size: var(--text-sm); }
+.search-field input:focus-visible { box-shadow: none; }
+.search-field input::placeholder { color: var(--text-faint); }
+.search-field input::-webkit-search-cancel-button { cursor: pointer; }
+.agent-search { flex: 1 1 14rem; max-width: 24rem; }
+.agent-closed, .agent-attention { gap: var(--space-2); color: var(--text-muted); font-size: var(--text-xs); }
+/* Sessions are rows, not cards: an avatar cluster, then two lines — title + age, and one meta line.
+   The list is the working set; hover is the standard wash, and the row opens the conversation. */
+.agent-session-list { list-style: none; margin: 0; padding: 0 0 var(--space-4); display: flex; flex-direction: column; gap: 1px; max-width: 64rem; }
+.agent-session-wrap { position: relative; border-radius: var(--radius-md); background: transparent; --row-bg: var(--surface-0); }
+.agent-session-wrap .agent-session-row { width: 100%; min-width: 0; }
+.agent-session-wrap.needs-attention { background: var(--tint-warn); --row-bg: var(--tint-warn); }
+.agent-session-wrap.needs-attention.is-failed { background: var(--tint-danger); --row-bg: var(--tint-danger); }
+@media (hover: hover) {
+  .agent-session-wrap:hover { background: var(--fill-hover); --row-bg: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-0); }
+  .agent-session-wrap.needs-attention:hover { background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--tint-warn); --row-bg: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--tint-warn); }
+  .agent-session-wrap.needs-attention.is-failed:hover { background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--tint-danger); --row-bg: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--tint-danger); }
+}
+.agent-session-wrap:focus-within { background: var(--fill-hover); --row-bg: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-0); }
+.agent-session-wrap.needs-attention:focus-within { background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--tint-warn); --row-bg: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--tint-warn); }
+.agent-session-wrap.needs-attention.is-failed:focus-within { background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--tint-danger); --row-bg: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--tint-danger); }
+.agent-session-wrap .agent-session-row,
+.agent-session-wrap .agent-session-row:hover,
+.agent-session-wrap .agent-session-row:focus-visible,
+.agent-session-wrap .agent-session-row.needs-attention,
+.agent-session-wrap .agent-session-row.needs-attention.is-failed,
+.agent-session-wrap .agent-session-row.needs-attention:hover,
+.agent-session-wrap .agent-session-row.needs-attention.is-failed:hover { background: transparent; }
+.agent-session-row { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-width: 0; min-height: 56px; padding: var(--space-3); border-radius: var(--radius-md); background: transparent; text-align: left; }
+@media (hover: hover) { .agent-session-row:hover { background: var(--fill-hover); } }
+.agent-session-row:focus-visible { background: var(--fill-hover); }
+/* a chat waiting on a human is a warm row; a failed turn takes the rose fill and keeps its word */
+.agent-session-row.needs-attention { background: var(--tint-warn); }
+.agent-session-row.needs-attention.is-failed { background: var(--tint-danger); }
+@media (hover: hover) {
+  .agent-session-row.needs-attention:hover { background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--tint-warn); }
+  .agent-session-row.needs-attention.is-failed:hover { background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--tint-danger); }
+}
+.agent-session-body { flex: 1 1 auto; min-width: 0; display: grid; gap: var(--space-1); }
+.agent-session-line { display: flex; align-items: baseline; gap: var(--space-3); min-width: 0; }
+.agent-session-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-md); font-weight: 500; line-height: 20px; }
+.agent-session-time { flex: 0 0 auto; color: var(--text-faint); font-size: var(--text-xs); line-height: 16px; font-variant-numeric: tabular-nums; }
+/* The meta line is a sentence of quieter facts; the model is a step brighter than the clock so the
+   row still has a second readable line under the title. The source keeps its own colour. */
+.agent-session-meta { display: flex; align-items: center; flex-wrap: nowrap; gap: 2px var(--space-3); min-width: 0; overflow: hidden; color: var(--text-muted); font-size: var(--text-xs); line-height: 16px; mask-image: linear-gradient(to right, black calc(100% - 22px), transparent); }
+.agent-session-runtime, .agent-session-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-session-kind { flex: 0 0 auto; color: var(--text-faint); }
+.agent-session-kind.is-lane { color: var(--text-lane); }
+.agent-empty { margin: var(--space-4) 0; color: var(--text-faint); font-size: var(--text-sm); }
+/* The user page is the agent page's frame for a person: display-name edit and session rows share its
+   anatomy; only the editor field and the agent-name label on each row are its own. */
+.user-name-form { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); min-width: 0; }
+.user-name-input { min-width: 9rem; width: min(20rem, 100%); min-height: 30px; padding: 0 var(--space-2); border: 1px solid var(--border-strong, var(--border)); border-radius: var(--radius-md); background: var(--surface-1); color: var(--text); font: inherit; font-size: var(--text-md); }
+.user-name-input:focus-visible { border-color: var(--border-strong); }
+.user-name-edit { min-height: 24px; padding: 0 var(--space-1); }
+.user-session-agent { flex: 0 0 auto; color: var(--text); font-weight: 500; white-space: nowrap; }
+
+/* ---------- phone chrome ---------- */
+.mbar { display: flex; align-items: center; gap: var(--space-2); flex: 0 0 auto; min-height: calc(48px + env(safe-area-inset-top)); padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2); background: var(--surface-0); }
+.mbar-back { display: flex; align-items: center; gap: var(--space-1); min-height: var(--tap); padding: var(--space-2) var(--space-3) var(--space-2) var(--space-1); border-radius: var(--radius-md); color: var(--text-muted); font-size: var(--text-md); }
+.mbar-back-icon { transform: rotate(180deg); }
+@media (hover: hover) { .detail-back:hover { color: var(--text); background: var(--fill-hover); } }
+
+@media (max-width: 860px) {
+  .app { display: flex; flex-direction: column; height: 100dvh; font-size: 14px; }
+  .pane-resizer.is-rail { display: none; }
+  /* a popout has no tree behind the detail to slide over or back to: it is one screen at every width */
+  .app.is-popout { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .app.is-popout .right { position: relative; inset: auto; z-index: auto; box-shadow: none; }
+
+  /* One column: the phone's chat header is one band — back · agent · session · palette — instead of a
+     back bar stacked above the conversation's header. The four desktop columns become two two-line
+     blocks; state and context move into the session's meta line, where they still read left to right. */
+  .detail-head { flex-wrap: nowrap; align-items: center; gap: var(--space-2); min-height: calc(56px + env(safe-area-inset-top)); padding: calc(var(--space-2) + env(safe-area-inset-top)) var(--space-3) var(--space-2); }
+  .detail-back { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: var(--tap); height: var(--tap); margin-left: calc(-1 * var(--space-1)); border-radius: var(--radius-md); color: var(--text-muted); }
+  .detail-head .detail-agent { flex: 0 1 34%; min-width: 0; max-width: 34%; align-items: center; gap: var(--space-2); }
+  .detail-head .detail-agent .avatar { width: 30px; height: 30px; font-size: calc(11px * var(--scale)); }
+  .detail-head .detail-agent .identity-lines { display: grid; grid-template-rows: auto auto; row-gap: 1px; min-width: 0; }
+  .detail-head .detail-agent .row-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); line-height: 17px; }
+  .detail-head .detail-agent .rt-kind { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px; }
+  .detail-head .detail-session { flex: 1 1 auto; min-width: 0; }
+  .detail-head h2 { display: flex; flex-wrap: nowrap; align-items: baseline; gap: 4px; min-width: 0; overflow: hidden; font-size: var(--text-lg); line-height: 19px; letter-spacing: var(--tracking-display); }
+  .detail-head h2 .detail-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .detail-head h2 .tag { flex: 0 0 auto; font-size: 10px; }
+  .detail-meta { align-items: center; flex-wrap: wrap; gap: 2px var(--space-2); font-size: 10.5px; line-height: 14px; }
+  .detail-meta .model-chip .chip, .detail-meta .chip, .detail-meta .detail-waiting { font-size: 10.5px; }
+  .detail-meta .detail-state { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 0 var(--space-2); max-width: none; min-width: 0; }
+  .detail-meta .detail-context { margin-left: 0; }
+  .detail-meta .meter-wrap { gap: var(--space-1); }
+  .detail-meta .meter { width: 26px; height: 3px; }
+  .detail-meta .meter-label { font-size: 10px; }
+  .detail-meta .stop-control { min-height: 0; }
+  .rail, .right { flex: 1 1 auto; min-height: 0; }
+  .rail { padding-top: env(safe-area-inset-top); }
+  .rail::after { display: none; }
+  /* Feishu-style phone push: the tree stays underneath, the detail pane slides over it from the
+     right, and the tree steps back while the detail is in front. Closing slides the detail away and
+     brings the tree forward again. */
+  .app { overflow: hidden; }
+  .rail { transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1), opacity 280ms cubic-bezier(0.32, 0.72, 0, 1); }
+  .app.is-detail .rail { transform: translateX(-22%); opacity: 0.62; pointer-events: none; }
+  .right { position: absolute; inset: 0; z-index: 10; background: var(--surface-0); box-shadow: var(--shadow-push); }
+  .right.is-sliding-in { animation: phone-slide-in 280ms cubic-bezier(0.32, 0.72, 0, 1) both; }
+  .right.is-sliding-out { animation: phone-slide-out 280ms cubic-bezier(0.32, 0.72, 0, 1) both; pointer-events: none; }
+  @media (prefers-reduced-motion: reduce) {
+    .rail { transition: none; }
+    .right.is-sliding-in, .right.is-sliding-out { animation: none; }
+  }
+  .agent-new { width: var(--tap); height: var(--tap); }
+  .agent-more { width: var(--tap); height: var(--tap); }
+  .agent-twisty { width: var(--tap); height: var(--tap); }
+  .agent-head { align-items: center; gap: var(--space-2); min-height: calc(56px + env(safe-area-inset-top)); padding: calc(var(--space-2) + env(safe-area-inset-top)) var(--space-3) var(--space-2); }
+  .agent-back { width: var(--tap); height: var(--tap); margin-left: calc(-1 * var(--space-1)); }
+  .agent-head-identity { gap: var(--space-2); }
+  .agent-head-identity .avatar { width: 30px; height: 30px; font-size: calc(11px * var(--scale)); }
+  .agent-head-identity .row-title { font-size: var(--text-sm); line-height: 17px; }
+  .agent-head-identity .rt-kind { font-size: 11px; line-height: 14px; }
+  .agent-layout { grid-template-columns: 1fr; gap: var(--space-4); }
+  .agent-profile { position: static; gap: var(--space-4); }
+  .agent-facts { grid-template-columns: 1fr; gap: var(--space-4); }
+  .agent-hero { gap: var(--space-3); }
+  .agent-sessions-head { position: static; padding-top: 0; }
+  .agent-hero-avatar .avatar { width: 56px; height: 56px; font-size: calc(18px * var(--scale)); }
+  .agent-hero-title h2 { font-size: var(--text-lg); }
+  .agent-body { padding: var(--space-4); }
+  .agent-search { flex-basis: 100%; max-width: none; height: var(--tap); }
+  .user-name-form { width: 100%; }
+  .user-name-input { width: 100%; min-height: var(--tap); }
+  .user-name-edit { min-height: var(--tap); }
+  .rail-foot { padding: var(--space-2) var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom)); }
+  .rail-foot .scheme-toggle { width: var(--tap); height: var(--tap); }
+  .rail-user { min-height: var(--tap); padding-right: calc(var(--tap) * 3 + 2px + var(--space-2)); }
+  /* the phone's bar already names the page and carries the way back; the band would repeat both */
+  .settings-head { display: none; }
+  .settings-body { padding: var(--space-4); gap: var(--space-5); }
+  .settings-column { gap: var(--space-5); }
+  .settings-account { flex-wrap: wrap; }
+  .settings-link { margin-left: 0; }
+  .signin-card { padding: var(--space-5); }
+  .people-layout { grid-template-columns: 1fr; }
+  .people-check.is-wide { grid-column: auto; }
+  .people-detail-head .avatar { width: 40px; height: 40px; }
+  .agents-new { grid-template-columns: 1fr; }
+
+  .row { padding: var(--space-3); }
+  .rail-agent-btn { min-height: 56px; }
+  .avatar { width: 34px; height: 34px; font-size: calc(13px * var(--scale)); }
+  .item-glyph { width: 34px; height: 34px; }
+  .rail-list { padding: var(--space-2) var(--space-2) var(--space-4); }
+  .rail-agent-row { --rail-action-size: var(--tap); }
+  .rail-agent-row:has(.agent-actions) .rail-agent-btn { padding-right: calc(var(--tap) * 2 + 13px); }
+  .tree-sessions { --guide-x: 25px; }
+  .tree-sessions .session-row-line { margin-left: 41px; width: calc(100% - 41px); }
+  .tree-more { margin-left: 41px; width: calc(100% - 41px); }
+  .tree-empty { margin-left: 41px; }
+  .tree-sessions .session-row { min-height: 48px; padding: var(--space-2) var(--space-3); }
+  .session-action { width: var(--tap); height: var(--tap); }
+  /* touch has no hover, so the action overlay is always shown: reserve its corner in the row's
+     padding instead of letting it cover the timestamp */
+  .tree-sessions .session-row-line .session-row,
+  .rail-pinned-row .pinned-row,
+  .agent-session-wrap .agent-session-row { padding-right: calc(var(--tap) * 2 + 17px); }
+
+  .right > .detail { max-width: none; }
+  .detail-body { padding: var(--space-4) var(--space-4) var(--space-2); }
+  .item-body { max-width: 94%; }
+  .item-tool-row { padding-left: 0; }
+  .btn { min-height: var(--tap); }
+  .composer { padding: var(--space-2) var(--space-3) calc(var(--space-3) + env(safe-area-inset-bottom)); }
+  .tail-jump { right: var(--space-3); }
+  .work-summary { padding: var(--space-2) var(--space-3) 0; }
+  .work-pill { min-height: 36px; }
+  .work-file { min-height: 36px; }
+  .work-panel { max-height: 40dvh; }
+  .composer-field { gap: var(--space-1); padding: var(--space-2); }
+  .composer textarea { font-size: 16px; padding: 10px 0; min-height: var(--tap); }
+  .composer .btn { width: var(--tap); height: var(--tap); border-radius: 12px; }
+  /* the idle voice-mode control folds to one compact settings glyph on a phone; the recording strip
+     keeps the current mode word beside the timer, because it is already speaking. */
+  .composer .voice-control { height: var(--tap); border-radius: 12px; }
+  .composer .voice-control .composer-mic { border-radius: 12px 0 0 12px; }
+  .composer .voice-control .voice-mode-trigger { width: 30px; height: 100%; padding: 0; border-radius: 0 12px 12px 0; }
+  .composer .voice-control .voice-mode-trigger .voice-mode-label,
+  .composer .voice-control .voice-mode-trigger .voice-mode-chevron { display: none; }
+  .composer .voice-control .voice-mode-trigger .voice-mode-icon { display: inline-block; }
+  .composer .voice-recorder .voice-mode-trigger { width: auto; height: 28px; padding: 0 var(--space-2); }
+  .composer .voice-recorder .voice-mode-trigger .voice-mode-label { display: inline; }
+  .composer .voice-recorder .voice-mode-trigger .voice-mode-chevron { display: inline; }
+  .composer .voice-recorder .voice-mode-trigger .voice-mode-icon { display: none; }
+  .approval-actions .btn { flex: 1 1 auto; }
+  /* the content sheet: the same panel, full height and touch-sized */
+  .content-head { gap: var(--space-1); padding: 0 var(--space-2) 0 var(--space-3); }
+  .content-tab { max-width: 10rem; height: var(--tap); }
+  .content-tab-btn { height: var(--tap); padding: 0 var(--space-2); }
+  .content-tab-close { width: 36px; height: var(--tap); }
+  .content-action { width: var(--tap); height: var(--tap); }
+  .content-url-input { height: 40px; font-size: 16px; }
+  .content-doc { padding: var(--space-4); }
+  .content-home { padding: var(--space-4); }
+  .content-caption, .content-urlbar { padding: var(--space-2) var(--space-3); }
+  .attachment-open { min-height: 32px; }
+  .attachment-action { width: 32px; height: 32px; }
+  .voice-action { width: 32px; height: 32px; }
+  .content-home-file-actions .content-action { width: 32px; height: 32px; }
+  .popover { left: auto; right: 0; min-width: min(260px, calc(100vw - 24px)); }
+  .palette-layer { padding: 8vh var(--space-2) var(--space-2); }
+  .palette { max-height: 82dvh; }
+  .palette-field { padding: var(--space-3) var(--space-4); }
+  .palette-field input { font-size: 16px; }
+  .palette-row { min-height: var(--tap); }
+  .palette-foot { display: none; }
+}
+
+/* ---------- commands and code ----------
+   A command is a line you can open, not a paragraph: one mono row (caret · tool · what it ran · how it
+   ended) and, when opened, the output coloured by language. Both take the conversation's colour. */
+.command { background: var(--surface-1); border-radius: var(--radius-md); }
+.command-head { display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-2) var(--space-3); cursor: pointer; list-style: none; font-family: var(--font-mono); font-size: var(--text-sm); color: var(--chat-text, var(--text)); }
+.command-head::marker, .command-head::-webkit-details-marker { content: ""; display: none; }
+.command-caret { align-self: center; color: var(--text-faint); transition: transform 120ms ease-out; }
+.command[open] .command-caret { transform: rotate(90deg); }
+.command-name { color: var(--chat-icon, var(--text-muted)); flex: 0 0 auto; }
+.command-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.command-state { flex: 0 0 auto; color: var(--text-faint); font-size: var(--text-xs); }
+.command-body { padding: 0 var(--space-3) var(--space-3); }
+.command-empty { margin: 0; color: var(--text-faint); font-size: var(--text-sm); }
+
+/* A run of tool calls is one badge in the conversation: the count and whether it is still running.
+   Opening it shows the command lines; each of those opens again to its output. */
+.tool-group { width: 100%; border-radius: var(--radius-md); }
+.tool-group-head { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); border-radius: var(--radius-pill); background: var(--surface-1); cursor: pointer; list-style: none; color: var(--chat-icon, var(--text-muted)); font-size: var(--text-sm); }
+.tool-group-head::marker, .tool-group-head::-webkit-details-marker { content: ""; display: none; }
+.tool-group[open] .command-caret { transform: rotate(90deg); }
+.tool-group-count { font-variant-numeric: tabular-nums; }
+.tool-group-state { color: var(--text-faint); font-size: var(--text-xs); }
+.tool-group-body { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-1); }
+.tool-group-body .command { background: var(--surface-1); }
+
+/* the harness sends a window of the transcript; the older pages are asked for, never silently gone */
+.history-more { display: flex; justify-content: center; padding: var(--space-2) 0 var(--space-3); }
+.history-more button { padding: var(--space-1) var(--space-3); border-radius: var(--radius-pill); background: var(--surface-1); color: var(--text-accent); font-size: var(--text-sm); }
+.history-more button:disabled { color: var(--text-faint); }
+.history-error { margin: 0 0 var(--space-3); text-align: center; color: var(--danger); font-size: var(--text-sm); }
+
+.code { margin: 0; padding: var(--space-3); background: var(--code-bg, var(--surface-0)); border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.55; overflow-x: auto; white-space: pre-wrap; }
+.code-inline { font-family: var(--font-mono); font-size: 0.95em; }
+.tok-plain { color: var(--code-text, var(--text)); }
+.tok-comment { color: var(--code-comment, var(--text-faint)); font-style: italic; }
+.tok-string { color: var(--code-string, var(--text)); }
+.tok-number { color: var(--code-number, var(--text-muted)); }
+.tok-keyword { color: var(--code-keyword, var(--text-accent)); }
+.tok-flag { color: var(--code-flag, var(--chat-icon, var(--text-muted))); }
+.item-tool-row .command { width: 100%; }
+
+/* ---------- command palette: one field, grouped rows, the keyboard in the footer ---------- */
+.palette-layer { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-start; justify-content: center; padding: 12vh var(--space-4) var(--space-4); background: var(--scrim); }
+.palette { display: flex; flex-direction: column; width: min(40rem, 100%); max-height: min(70vh, 40rem); overflow: hidden; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: var(--shadow-pop); animation: palette-in 120ms ease-out; }
+@keyframes palette-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.palette-field { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--border); color: var(--text-faint); }
+.palette-field input { flex: 1 1 auto; min-width: 0; padding: 0; background: none; border: 0; outline: none; color: var(--text); font: inherit; font-size: var(--text-lg); letter-spacing: var(--tracking-title); }
+.palette-field input::placeholder { color: var(--text-faint); }
+.palette-list { overflow-y: auto; padding: var(--space-2); overscroll-behavior: contain; }
+.palette-group + .palette-group { margin-top: var(--space-2); }
+.palette-group-label { margin: var(--space-1) var(--space-3); color: var(--text-faint); font-size: var(--text-xs); letter-spacing: var(--tracking-body); }
+.palette-row { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 40px; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); color: var(--text-muted); text-align: left; }
+.palette-row.is-active { background: var(--surface-2); color: var(--text); }
+.palette-row .palette-icon { flex: 0 0 auto; color: var(--text-faint); }
+.palette-row.is-active .palette-icon { color: var(--text); }
+.palette-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.palette-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-md); }
+.palette-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); font-size: var(--text-sm); }
+.palette-hint { flex: 0 0 auto; margin-left: auto; color: var(--text-faint); font-size: var(--text-xs); }
+.palette-empty { margin: 0; padding: var(--space-6); color: var(--text-faint); font-size: var(--text-md); text-align: center; }
+.palette-foot { display: flex; gap: var(--space-4); padding: var(--space-2) var(--space-5); border-top: 1px solid var(--border); color: var(--text-faint); font-size: var(--text-xs); }
+.palette-foot span { display: inline-flex; align-items: center; gap: 4px; }
+.palette kbd { min-width: 18px; padding: 1px 4px; border: 1px solid var(--border); border-radius: 4px; font-family: inherit; font-size: 10px; line-height: 1.4; text-align: center; color: var(--text-faint); }
+@media (prefers-reduced-motion: reduce) { .palette { animation: none; } }
+
+/* The window before /api/me answers: the same mark and quiet type, with a retry when the bridge is
+   unreachable. It is not a spinner over a blank page. */
+.boot { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4); padding: var(--space-6); background: var(--surface-0); color: var(--text-muted); text-align: center; }
+.boot .logo { color: var(--text); }
+.boot .logo-mark { width: 28px; height: 28px; }
+.boot .logo-word { font-size: var(--text-xl); letter-spacing: var(--tracking-display); }
+.boot-word { margin: 0; color: var(--text-muted); font-size: var(--text-md); }
+.boot-error { margin: 0; max-width: 34rem; color: var(--danger); font-size: var(--text-sm); line-height: 1.5; overflow-wrap: anywhere; }
+
+/* The signed-out door: one card, the mark, the doors. No illustration and no instructions. */
+.signin { min-height: 100dvh; display: grid; place-items: center; padding: var(--space-5); background: var(--surface-0); color: var(--text); font-family: var(--font-sans); }
+.signin-card { width: min(23rem, 100%); display: grid; gap: var(--space-6); padding: calc(var(--space-6) + var(--space-3)); border: 1px solid var(--border); border-radius: calc(var(--radius-md) + 6px); background: var(--surface-1); text-align: left; }
+.signin .logo-mark { width: 20px; height: 20px; }
+.signin .logo-word { font-size: var(--text-md); letter-spacing: var(--tracking-title); }
+.signin-intro { display: grid; gap: var(--space-1); }
+.signin-title { margin: 0; font-family: inherit; font-size: var(--text-2xl); font-weight: 600; letter-spacing: var(--tracking-display); line-height: 1.15; }
+.signin-sub { margin: 0; color: var(--text-muted); font-size: var(--text-sm); line-height: 1.5; }
+.signin-choices { display: grid; gap: var(--space-2); width: 100%; }
+.signin-action, .signin-social { display: flex; align-items: center; justify-content: center; gap: var(--space-2); width: 100%; min-height: 42px; padding: 0 var(--space-4); border-radius: var(--radius-md); font-family: inherit; font-size: var(--text-sm); cursor: pointer; }
+.signin-action { border: 0; background: var(--accent); color: var(--accent-ink); font-weight: 600; text-decoration: none; }
+@media (hover: hover) { .signin-action:hover { filter: brightness(1.06); } }
+.signin-social { border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-weight: 500; }
+@media (hover: hover) { .signin-social:hover { background: var(--fill-hover); } }
+.signin-social:disabled, .signin-action:disabled { opacity: 0.5; cursor: default; }
+.signin-divider { display: flex; align-items: center; gap: var(--space-3); margin: var(--space-1) 0; color: var(--text-faint); font-size: var(--text-xs); }
+.signin-divider::before, .signin-divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.signin-error { margin: 0; color: var(--danger); font-size: var(--text-sm); line-height: 1.5; }
+.signin-email { display: grid; gap: var(--space-2); width: 100%; }
+.signin-field { width: 100%; min-height: 42px; padding: 0 var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-0); color: var(--text); font: inherit; font-size: var(--text-sm); }
+.signin-field::placeholder { color: var(--text-faint); }
+.signin-field:disabled { opacity: 0.5; }
+.signin-code-field { font-family: var(--font-mono); font-size: var(--text-lg); letter-spacing: 0.3em; text-align: center; }
+.signin-code-hint { margin: 0; color: var(--text-muted); font-size: var(--text-sm); line-height: 1.5; }
+.signin-code-hint strong { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.signin-links { display: flex; justify-content: space-between; gap: var(--space-3); }
+.signin-link { padding: 0; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: var(--text-xs); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+@media (hover: hover) { .signin-link:hover { color: var(--text); } }
+.signin-link:disabled { opacity: 0.5; cursor: default; }
+
+/* ---------- notes to self: the signed-in person's own group in the tree ----------
+   The list opens with the user's avatar: name, notes-to-self meta, a + for a new note and a caret; the
+   note rows sit underneath on the same session-row anatomy and guide as an agent's sessions. The
+   bottom footer stays the account/settings block; notes never hang off it. */
+.rail-self { margin-bottom: var(--space-2); }
+.rail-self .row-sub { color: var(--text-faint); }
+.rail-list-self { flex: 0 0 auto; padding-bottom: 0; }
+.rail-notes-error { margin: var(--space-1) 0 var(--space-1) 32px; color: var(--danger); font-size: var(--text-xs); line-height: 16px; overflow-wrap: anywhere; }
+
+/* the note in the reading pane: the chat's frame with one author and a writing field */
+.note-owner { align-items: center; }
+.note-rename { display: inline-flex; align-items: center; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: text; border-radius: var(--radius-sm); }
+@media (hover: hover) { .note-rename:hover .detail-title { color: var(--text-accent, var(--accent)); } }
+.note-title-input { min-width: 8rem; width: min(28rem, 100%); padding: 1px var(--space-2); border: 1px solid var(--border-strong, var(--border)); border-radius: var(--radius-sm); background: var(--surface-1); color: var(--text); font: inherit; }
+.note-title-error { color: var(--danger); }
+.note-delete-actions { display: inline-flex; align-items: center; gap: var(--space-2); flex-wrap: nowrap; }
+.note-delete-word { color: var(--text-muted); font-size: var(--text-xs); white-space: nowrap; }
+.note-delete-cancel { min-height: 0; padding: 0 var(--space-1); font-size: var(--text-xs); }
+.note-delete-confirm { color: var(--danger); min-height: 28px; padding: 0 var(--space-3); font-size: var(--text-sm); background: var(--surface-2); }
+@media (hover: hover) { .note-delete-confirm:hover { color: var(--danger); background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-2); } }
+.note-fallback { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); min-height: 100%; }
+@media (max-width: 860px) {
+  .note-detail .note-owner { display: none; }
+  .note-delete-word { display: none; }
+}
+
+@media (max-width: 860px) {
+  .admin-shell { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .admin-side { flex-direction: row; align-items: center; gap: var(--space-2); overflow-x: auto; overflow-y: hidden; padding: var(--space-2) var(--space-3); border-right: 0; border-bottom: 1px solid var(--border); }
+  .admin-brand { display: none; }
+  .admin-nav { display: flex; align-items: center; gap: var(--space-2); flex: 1 1 auto; min-width: 0; overflow-x: auto; }
+  .admin-nav-group { display: flex; align-items: center; gap: var(--space-1); flex: 0 0 auto; }
+  .admin-nav-label { display: none; }
+  .admin-nav-list { display: flex; align-items: center; gap: var(--space-1); }
+  .admin-nav-item { width: auto; min-height: 32px; padding: 0 var(--space-3); font-size: var(--text-sm); white-space: nowrap; }
+  .admin-nav-item svg { display: none; }
+  .admin-side-foot { display: flex; align-items: center; gap: var(--space-1); flex: 0 0 auto; padding-top: 0; border-top: 0; }
+  .admin-back { min-height: 32px; padding: 0 var(--space-2); }
+  .admin-back span { display: none; }
+  .admin-user { display: none; }
+  .admin-head { padding: var(--space-4); }
+  .admin-head p { font-size: var(--text-xs); }
+  .admin-content { padding: var(--space-4); }
+  .admin-form-grid { grid-template-columns: 1fr; }
+  .a2a-access-grid { grid-template-columns: 1fr; }
+  .a2a-editor-pane { position: static; }
+  .a2a-cell-editor { padding: var(--space-4); }
+}
+
+/* ---------- the macOS shell ----------
+   Electron hides the title bar and draws the traffic lights over the rail's top. The preload adds
+   `is-desktop`; the browser never sees it. With no rail header, a short drag strip above the tree
+   keeps the lights clear and gives the window its handle without making controls undraggable. */
+html.is-desktop .rail-top { -webkit-app-region: drag; }
+html.is-desktop .rail-toggle { left: 86px; -webkit-app-region: no-drag; }
+html.is-desktop .detail-head { -webkit-app-region: drag; }
+html.is-desktop .detail-head button,
+html.is-desktop .detail-head a,
+html.is-desktop .detail-head input,
+html.is-desktop .detail-head select { -webkit-app-region: no-drag; }
+/* A popped-out window has no rail under the macOS traffic lights: leave room at the left of its header
+   (and of a sheet's header) so the lights never cover the agent or the title. */
+html.is-desktop .app.is-popout .detail-head { padding-left: 86px; }
+html.is-desktop .app.is-popout .content-panel.is-sheet .content-head { padding-left: 86px; }
+/* When the rail is folded to 72 px, its top toggle sits just past the rail seam over the right pane's
+   header; clear that same seat in the chat, settings and agent headers. */
+html.is-desktop .app.is-rail-collapsed .detail-head,
+html.is-desktop .app.is-rail-collapsed .settings-head,
+html.is-desktop .app.is-rail-collapsed .agent-head { padding-left: 50px; }
+/* The administration console is a full-window surface on the shell too: reserve the traffic-light
+   corner on its sidebar and let the header band drag the window. */
+html.is-desktop .admin-side { padding-top: 52px; -webkit-app-region: drag; }
+html.is-desktop .admin-nav,
+html.is-desktop .admin-side-foot { -webkit-app-region: no-drag; }
+html.is-desktop .admin-head { -webkit-app-region: drag; }
+
+/* The `hidden` attribute is the contract for "this pane is not the screen you are on" (App.tsx); it must
+   beat the layout `display` rules above, which it does not do by specificity. */
+[hidden] { display: none !important; }
+
+/* ---------- administration directory (standalone console) ----------
+   Agents and Users share one list/detail grammar: a page title + one primary action, a searchable
+   list with avatars and compact badges, and a detail pane made of titled cards. Creation lives in a
+   focused dialog so the list stays scannable. */
+.admin-page { display: grid; gap: var(--space-5); align-content: start; min-width: 0; }
+.admin-page-standalone { height: 100%; overflow-y: auto; padding: var(--space-6); background: var(--surface-0); }
+.admin-page-standalone .admin-page { max-width: 82rem; margin: 0 auto; }
+.admin-page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; }
+.admin-page-heading { display: grid; gap: var(--space-1); min-width: 0; }
+.admin-page-heading h1 { margin: 0; color: var(--text); font-size: var(--text-xl); font-weight: 600; letter-spacing: var(--tracking-display); line-height: 1.2; }
+.admin-page-heading p { margin: 0; max-width: 68ch; color: var(--text-faint); font-size: var(--text-sm); line-height: 1.5; }
+.admin-page-actions { display: flex; align-items: center; gap: var(--space-2); flex: 0 0 auto; }
+
+.admin-split { display: grid; grid-template-columns: minmax(260px, 320px) minmax(0, 1fr); gap: var(--space-5); align-items: start; min-width: 0; }
+.admin-list-panel { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; max-height: calc(100vh - 190px); overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-1); position: sticky; top: 0; }
+.admin-list-toolbar { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); }
+.admin-search { flex: 1 1 auto; background: var(--surface-0); }
+.admin-list-count { flex: 0 0 auto; min-width: 24px; padding: 1px 7px; border-radius: var(--radius-pill); background: var(--surface-2); color: var(--text-faint); font-size: var(--text-xs); font-variant-numeric: tabular-nums; text-align: center; }
+.admin-list-body { display: grid; gap: 1px; align-content: start; overflow-y: auto; padding: var(--space-1); }
+.admin-list-row { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-width: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); color: inherit; text-align: left; }
+@media (hover: hover) { .admin-list-row:hover { background: var(--fill-hover); } }
+.admin-list-row.is-on { background: var(--fill-selected); }
+.admin-list-row .avatar { width: 32px; height: 32px; font-size: calc(12px * var(--scale)); }
+.admin-list-row-text { display: grid; gap: 1px; flex: 1 1 auto; min-width: 0; }
+.admin-list-row-title { overflow: hidden; color: var(--text); font-size: var(--text-md); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.admin-list-row-sub { overflow: hidden; color: var(--text-faint); font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
+.admin-list-row-badges { display: inline-flex; align-items: center; gap: var(--space-1); flex: 0 0 auto; }
+.admin-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: var(--radius-pill); font-size: var(--text-xs); line-height: 16px; white-space: nowrap; }
+.admin-badge.is-neutral { background: var(--surface-2); color: var(--text-muted); }
+.admin-badge.is-accent { background: var(--tint-accent); color: var(--text-accent); }
+.admin-badge.is-warn { background: var(--tint-warn); color: var(--warn); }
+.admin-badge.is-danger { background: var(--tint-danger); color: var(--danger); }
+.admin-badge.is-muted { background: transparent; color: var(--text-faint); }
+.admin-list-empty { display: grid; gap: var(--space-2); justify-items: start; padding: var(--space-4); color: var(--text-faint); font-size: var(--text-sm); }
+.admin-list-empty p { margin: 0; }
+.admin-list-empty .btn { min-height: 0; padding: 0; color: var(--text-accent); }
+.admin-list-foot { padding: var(--space-2) var(--space-3); border-top: 1px solid var(--border); }
+.admin-deploy-note summary { cursor: pointer; color: var(--text-faint); font-size: var(--text-xs); }
+.admin-deploy-note p { margin: var(--space-2) 0 0; font-size: var(--text-xs); line-height: 1.5; }
+.admin-deploy-note code { font-family: var(--font-mono); font-size: var(--text-xs); }
+
+.admin-detail { display: grid; gap: var(--space-4); align-content: start; min-width: 0; }
+.admin-detail-head { display: flex; align-items: center; gap: var(--space-3); padding-bottom: var(--space-4); border-bottom: 1px solid var(--border); }
+.admin-detail-head .avatar { width: 48px; height: 48px; font-size: calc(15px * var(--scale)); }
+.admin-detail-heading { display: grid; gap: 2px; flex: 1 1 auto; min-width: 0; }
+.admin-detail-name { color: var(--text); font-size: var(--text-lg); font-weight: 600; letter-spacing: var(--tracking-display); overflow-wrap: anywhere; }
+.admin-detail-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); color: var(--text-faint); font-size: var(--text-sm); }
+.admin-detail-badges { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: 2px; }
+.admin-detail-actions { display: flex; flex: 0 0 auto; align-items: center; gap: var(--space-2); }
+
+.admin-card { display: grid; gap: var(--space-4); padding: var(--space-5); border-radius: var(--radius-lg); background: var(--surface-1); }
+.admin-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.admin-card-head p { margin: var(--space-1) 0 0; max-width: 72ch; color: var(--text-faint); font-size: var(--text-sm); line-height: 1.5; }
+.admin-card-actions { display: flex; flex: 0 0 auto; gap: var(--space-2); }
+
+.admin-field { display: grid; gap: var(--space-1); min-width: 0; }
+.admin-field.is-wide { grid-column: 1 / -1; }
+.admin-field label { color: var(--text-faint); font-size: var(--text-xs); }
+.admin-field input, .admin-field select, .admin-field textarea { width: 100%; min-height: 34px; padding: 0 var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-0); color: var(--text); font: inherit; font-size: var(--text-sm); }
+.admin-field textarea { padding: var(--space-2) var(--space-3); line-height: 1.5; resize: vertical; }
+.admin-field input:focus-visible, .admin-field select:focus-visible, .admin-field textarea:focus-visible { border-color: var(--border-strong); box-shadow: none; }
+.admin-field-hint { color: var(--text-faint); font-size: var(--text-xs); line-height: 1.4; }
+.admin-form-actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.admin-check { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-muted); font-size: var(--text-sm); }
+.admin-check input { accent-color: var(--accent); width: 15px; height: 15px; }
+.admin-check.is-wide { grid-column: 1 / -1; }
+.admin-agent-picks { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); padding: var(--space-2) 0; }
+
+.admin-dialog-layer { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: var(--space-4); background: var(--scrim); }
+.admin-dialog { width: min(30rem, 100%); max-height: min(88vh, 44rem); overflow-y: auto; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: var(--shadow-pop); }
+.admin-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--border); }
+.admin-dialog-head h2 { margin: 0; color: var(--text); font-size: var(--text-md); font-weight: 600; letter-spacing: var(--tracking-title); }
+.admin-dialog-form { display: grid; gap: var(--space-4); padding: var(--space-5); }
+.admin-dialog-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); padding-top: var(--space-1); }
+
+.empty-state { display: grid; gap: var(--space-2); justify-items: center; padding: var(--space-6) var(--space-5); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-1); text-align: center; }
+.empty-state h2 { margin: 0; color: var(--text); font-size: var(--text-md); font-weight: 600; letter-spacing: var(--tracking-title); }
+.empty-state p { margin: 0; max-width: 48ch; color: var(--text-faint); font-size: var(--text-sm); line-height: 1.5; }
+.empty-state-action { margin-top: var(--space-1); }
+
+.admin-runtime-list { display: grid; gap: var(--space-2); }
+.admin-access-list { display: grid; gap: 1px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--border); }
+.admin-access-list .grant-row { background: var(--surface-2); }
+.admin-access-list .grant-row .avatar { width: 26px; height: 26px; font-size: calc(10px * var(--scale)); }
+.a2a-participant-head { display: inline-flex; align-items: center; gap: var(--space-2); }
+.a2a-participant-head .avatar { width: 22px; height: 22px; font-size: calc(9px * var(--scale)); }
+.a2a-editor-head h2 { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.a2a-editor-person { display: inline-flex; align-items: center; gap: var(--space-2); }
+.a2a-editor-person .avatar { width: 24px; height: 24px; font-size: calc(10px * var(--scale)); }
+.admin-steps { display: grid; gap: var(--space-2); margin: 0; padding: 0 0 0 var(--space-4); color: var(--text-muted); font-size: var(--text-sm); line-height: 1.5; }
+
+@media (max-width: 860px) {
+  .admin-split { grid-template-columns: 1fr; }
+  .admin-list-panel { position: static; max-height: 22rem; }
+  .admin-page-head { align-items: flex-start; flex-direction: column; }
+  .admin-page-actions { width: 100%; justify-content: flex-start; flex-wrap: wrap; }
+  .admin-detail-head { align-items: flex-start; flex-wrap: wrap; }
+  .admin-dialog-form { padding: var(--space-4); }
+  .admin-list-row-badges { flex-wrap: wrap; justify-content: flex-end; max-width: 45%; }
+  .admin-page-standalone { padding: var(--space-4); }
+}
+
+/* The right-click menu: a body portal above everything, same tone/radius as any raised menu. */
+.context-menu { position: fixed; z-index: 120; display: grid; gap: 1px; min-width: 11rem; max-width: 18rem; padding: var(--space-1); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-pop); }
+.context-menu-item { display: flex; align-items: center; width: 100%; min-height: 30px; padding: 0 var(--space-3); border-radius: var(--radius-sm); color: var(--text-muted); font-size: var(--text-sm); text-align: left; white-space: nowrap; }
+@media (hover: hover) { .context-menu-item:hover:not(:disabled) { background: var(--fill-hover); color: var(--text); } }
+.context-menu-item:focus-visible { background: var(--fill-hover); color: var(--text); box-shadow: none; }
+.context-menu-item:disabled { opacity: 0.5; cursor: default; }

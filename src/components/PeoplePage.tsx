@@ -1,0 +1,589 @@
+// Users and grants: who exists and which agents each person may open, message, approve or manage.
+// Built from the same directory parts as Agents — list + search + focused create dialog + detail
+// sections — so running people and running agents feel like one console.
+
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import type { AdminPeople, AdminPerson, Capability, SignInLink } from "../types";
+import { createPasskeyLink, createPerson, listPeople, setGrant, updatePerson } from "../lib/admin";
+import { Avatar } from "../ui/Avatar";
+import { Icon } from "../ui/Icon";
+import { SwitchRow } from "../ui/Switch";
+import { EmptyState, InlineNotice, LoadingState } from "../ui/Feedback";
+import { Button } from "../ui/primitives";
+import {
+  AdminBadge,
+  AdminDetailHeader,
+  AdminDialog,
+  AdminField,
+  AdminListPanel,
+  AdminListRow,
+  AdminPageHead,
+  AdminSection,
+  AdminSplit,
+  slugify,
+} from "./AdminUI";
+
+const CAPS: { key: Capability; label: string }[] = [
+  { key: "read", label: "open" },
+  { key: "send", label: "message" },
+  { key: "decide", label: "approve" },
+  { key: "admin", label: "manage" },
+];
+
+interface Draft {
+  name: string;
+  email: string;
+  emailVerified: boolean;
+  role: "admin" | "member";
+  status: "active" | "disabled";
+}
+
+interface SignInState extends Partial<SignInLink> {
+  personId: string;
+  error?: string;
+}
+
+const draftOf = (person: AdminPerson): Draft => ({
+  name: person.name,
+  email: person.email ?? "",
+  emailVerified: person.emailVerified,
+  role: person.role,
+  status: person.status,
+});
+
+export function PeoplePage({ onClose, embedded = false }: { onClose: () => void; embedded?: boolean }) {
+  const [data, setData] = useState<AdminPeople>();
+  const [selectedId, setSelectedId] = useState<string>();
+  const [draft, setDraft] = useState<Draft>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [notice, setNotice] = useState<string>();
+  const [search, setSearch] = useState("");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createError, setCreateError] = useState<string>();
+  const [newId, setNewId] = useState("");
+  const [newName, setNewName] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [newRole, setNewRole] = useState<"admin" | "member">("member");
+  const [newAgents, setNewAgents] = useState<string[]>([]);
+  const [signInState, setSignInState] = useState<SignInState>();
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const next = await listPeople();
+      setData(next);
+      setSelectedId((current) =>
+        current && next.people.some((person) => person.id === current) ? current : next.people[0]?.id,
+      );
+      setError(undefined);
+    } catch (cause) {
+      setError(String((cause as Error)?.message ?? cause));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const people = data?.people ?? [];
+  const visiblePeople = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return people;
+    return people.filter((person) =>
+      [person.id, person.name, person.email ?? "", person.role]
+        .some((value) => value.toLowerCase().includes(query)),
+    );
+  }, [people, search]);
+
+  const selected = people.find((person) => person.id === selectedId) ?? people[0];
+
+  useEffect(() => {
+    setDraft(selected ? draftOf(selected) : undefined);
+  }, [selectedId, data]);
+
+  const toggleCap = async (agentId: string, cap: Capability) => {
+    if (!selected || busy) return;
+    const current = selected.grants.find((grant) => grant.agentId === agentId)?.caps ?? [];
+    const next = current.includes(cap) ? current.filter((entry) => entry !== cap) : [...current, cap];
+    setBusy(true);
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      await setGrant(agentId, selected.id, next);
+      await load();
+      setNotice("saved");
+    } catch (cause) {
+      setError(String((cause as Error)?.message ?? cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = async () => {
+    if (!selected || !draft || busy) return;
+    setBusy(true);
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      await updatePerson(selected.id, draft);
+      await load();
+      setNotice("saved");
+    } catch (cause) {
+      setError(String((cause as Error)?.message ?? cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const makePasskeyLink = async () => {
+    if (!selected || passkeyBusy) return;
+    const personId = selected.id;
+    setPasskeyBusy(true);
+    setSignInState(undefined);
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      const result = await createPasskeyLink(personId);
+      setSignInState({ personId, ...result });
+      if (result.emailed && result.to) setNotice(`sign-in link sent to ${result.to}`);
+      await load();
+    } catch (cause) {
+      setSignInState({ personId, error: String((cause as Error)?.message ?? cause) });
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
+
+  const openCreate = () => {
+    setNewId("");
+    setNewName("");
+    setNewEmail("");
+    setNewRole("member");
+    setNewAgents([]);
+    setCreateError(undefined);
+    setCreateOpen(true);
+  };
+
+  const closeCreate = () => {
+    if (busy) return;
+    setCreateOpen(false);
+    setCreateError(undefined);
+  };
+
+  const toggleNewAgent = (agentId: string) =>
+    setNewAgents((current) =>
+      current.includes(agentId) ? current.filter((entry) => entry !== agentId) : [...current, agentId],
+    );
+
+  const add = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    const id = (newId.trim() || slugify(newName)).toLowerCase();
+    const email = newEmail.trim().toLowerCase();
+    if (!id || !newName.trim()) {
+      setCreateError("a name is required (an id is generated from it, or enter one)");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setCreateError("a valid email is required — the sign-in link is sent there");
+      return;
+    }
+    setBusy(true);
+    setCreateError(undefined);
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      const { person, signInLink, signInLinkError } = await createPerson({
+        id,
+        name: newName.trim(),
+        email,
+        role: newRole,
+        ...(newAgents.length ? { agents: newAgents.map((agentId) => ({ agentId })) } : {}),
+        sendSignInLink: true,
+      });
+      setCreateOpen(false);
+      setNewId("");
+      setNewName("");
+      setNewEmail("");
+      setNewRole("member");
+      setNewAgents([]);
+      setSearch("");
+      setSelectedId(person.id);
+      await load();
+      if (signInLink) setSignInState({ personId: person.id, ...signInLink });
+      if (signInLinkError) setSignInState({ personId: person.id, error: signInLinkError });
+      if (signInLink?.emailed) {
+        setNotice(`user added — sign-in link sent to ${signInLink.to ?? email}`);
+      } else if (signInLink) {
+        setNotice("user added — sign-in link ready to copy");
+      } else {
+        setNotice("user added");
+      }
+    } catch (cause) {
+      setCreateError(String((cause as Error)?.message ?? cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const page = (
+    <div className="admin-page" data-testid="people">
+      <AdminPageHead
+        title="users"
+        subtitle="Who can sign in, their role, and which agents each person can access."
+        actions={
+          <>
+            {!embedded && (
+              <Button onClick={onClose} ariaLabel="close users" testId="people-close">
+                <Icon name="close" size={15} />
+              </Button>
+            )}
+            <Button variant="primary" onClick={openCreate} testId="new-person-open">
+              <Icon name="plus" size={14} />
+              add user
+            </Button>
+          </>
+        }
+      />
+
+      {error && <InlineNotice tone="danger">{error}</InlineNotice>}
+      {notice && <InlineNotice tone="info">{notice}</InlineNotice>}
+
+      {!data ? (
+        <LoadingState>loading…</LoadingState>
+      ) : people.length === 0 ? (
+        <EmptyState
+          title="No users yet"
+          description="Add a person so they can sign in and be granted access to agents."
+          action={
+            <Button variant="primary" onClick={openCreate} testId="new-person-empty">
+              <Icon name="plus" size={14} />
+              add user
+            </Button>
+          }
+          testId="admin-users-empty"
+        />
+      ) : (
+        <AdminSplit>
+          <AdminListPanel
+            label="users list"
+            search={search}
+            onSearch={setSearch}
+            placeholder="search users"
+            searchTestId="admin-user-search"
+            count={visiblePeople.length}
+          >
+            {visiblePeople.length === 0 ? (
+              <div className="admin-list-empty">
+                <p>No users match “{search}”.</p>
+                <Button variant="quiet" onClick={() => setSearch("")}>
+                  clear search
+                </Button>
+              </div>
+            ) : (
+              visiblePeople.map((person) => (
+                <AdminListRow
+                  key={person.id}
+                  avatar={{ name: person.name, seed: person.id, image: person.avatar }}
+                  title={person.name}
+                  subtitle={person.email ?? "no email"}
+                  badges={
+                    <>
+                      {person.status === "disabled" && <AdminBadge tone="muted">disabled</AdminBadge>}
+                      {!person.bound && person.invitedAt && <AdminBadge tone="warn">invited</AdminBadge>}
+                      <AdminBadge tone={person.role === "admin" ? "accent" : "neutral"}>{person.role}</AdminBadge>
+                    </>
+                  }
+                  selected={selected?.id === person.id}
+                  onClick={() => setSelectedId(person.id)}
+                  testId={`person-${person.id}`}
+                />
+              ))
+            )}
+          </AdminListPanel>
+
+          {selected && draft ? (
+            <div className="admin-detail" data-testid="person-editor">
+              <AdminDetailHeader
+                avatar={{ name: selected.name, seed: selected.id, image: selected.avatar }}
+                title={selected.name}
+                meta={
+                  <>
+                    <span>{selected.id}</span>
+                    <span>·</span>
+                    <span>{selected.email ?? "no email"}</span>
+                    <span>·</span>
+                    <span>{selected.bound ? "signed in" : selected.invitedAt ? "invited" : "not signed in"}</span>
+                  </>
+                }
+                badges={
+                  <>
+                    {selected.status === "disabled" && <AdminBadge tone="muted">disabled</AdminBadge>}
+                    {!selected.bound && selected.invitedAt && <AdminBadge tone="warn">invited</AdminBadge>}
+                    <AdminBadge tone={selected.role === "admin" ? "accent" : "neutral"}>{selected.role}</AdminBadge>
+                  </>
+                }
+              />
+
+              <AdminSection title="profile" icon="people">
+                <div className="admin-form-grid">
+                  <AdminField label="name" htmlFor="person-name">
+                    <input
+                      id="person-name"
+                      value={draft.name}
+                      onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                    />
+                  </AdminField>
+                  <AdminField label="email" htmlFor="person-email">
+                    <input
+                      id="person-email"
+                      type="email"
+                      value={draft.email}
+                      onChange={(event) => setDraft({ ...draft, email: event.target.value })}
+                    />
+                  </AdminField>
+                  <AdminField label="role" htmlFor="person-role">
+                    <select
+                      id="person-role"
+                      value={draft.role}
+                      onChange={(event) =>
+                        setDraft({ ...draft, role: event.target.value === "admin" ? "admin" : "member" })
+                      }
+                    >
+                      <option value="member">member</option>
+                      <option value="admin">admin</option>
+                    </select>
+                  </AdminField>
+                  <AdminField label="status" htmlFor="person-status">
+                    <select
+                      id="person-status"
+                      value={draft.status}
+                      onChange={(event) =>
+                        setDraft({ ...draft, status: event.target.value === "disabled" ? "disabled" : "active" })
+                      }
+                    >
+                      <option value="active">active</option>
+                      <option value="disabled">disabled</option>
+                    </select>
+                  </AdminField>
+                  <SwitchRow
+                    label="email verified"
+                    checked={draft.emailVerified}
+                    onChange={(next) => setDraft({ ...draft, emailVerified: next })}
+                    disabled={busy}
+                    ariaLabel="email verified"
+                    testId="person-verified"
+                    className="is-wide"
+                  />
+                </div>
+                <div className="admin-form-actions">
+                  <Button variant="primary" onClick={() => void save()} disabled={busy} testId="person-save">
+                    save changes
+                  </Button>
+                  {!selected.bound && <span className="settings-hint">binds on the first sign-in with this email</span>}
+                </div>
+              </AdminSection>
+
+              <AdminSection
+                title="sign-in"
+                icon="key"
+                description={
+                  selected.email
+                    ? "A one-time sign-in link, emailed through SES when configured and always shown here for copying. The person opens it, signs in, then adds a passkey."
+                    : "Add an email to create a sign-in link."
+                }
+              >
+                {selected.email && (
+                  <>
+                    <div className="admin-form-actions">
+                      <Button
+                        onClick={() => void makePasskeyLink()}
+                        disabled={busy || passkeyBusy}
+                        testId="person-passkey-link"
+                      >
+                        send sign-in link
+                      </Button>
+                      {signInState?.personId === selected.id && signInState.link && (
+                        <Button onClick={() => void navigator.clipboard?.writeText(signInState.link ?? "")}>
+                          copy
+                        </Button>
+                      )}
+                    </div>
+                    {selected.invitedAt && !selected.bound && (
+                      <p className="settings-hint">
+                        last link sent {new Date(selected.invitedAt).toLocaleString()} — not signed in yet
+                      </p>
+                    )}
+                    {signInState?.personId === selected.id && (
+                      <>
+                        {signInState.emailed && (
+                          <InlineNotice tone="info">
+                            email sent to {signInState.to ?? selected.email} — expires in {signInState.expiresIn}
+                          </InlineNotice>
+                        )}
+                        {!signInState.emailed && signInState.emailError && (
+                          <InlineNotice tone="danger">
+                            email was not sent: {signInState.emailError}. copy the link below instead.
+                          </InlineNotice>
+                        )}
+                        {!signInState.emailed && !signInState.emailError && signInState.link && (
+                          <p className="settings-hint">
+                            copy this link to the person — it expires in {signInState.expiresIn}.
+                          </p>
+                        )}
+                        {signInState.error && <InlineNotice tone="danger">{signInState.error}</InlineNotice>}
+                        {signInState.link && (
+                          <input
+                            className="people-link"
+                            readOnly
+                            value={signInState.link}
+                            aria-label="sign-in link"
+                            data-testid="passkey-link"
+                          />
+                        )}
+                      </>
+                    )}
+                  </>
+                )}
+              </AdminSection>
+
+              <AdminSection
+                title="agent access"
+                icon="lock"
+                description="Open reads, message sends, approve decides, manage edits this agent's people."
+              >
+                <div className="admin-access-list">
+                  {(data?.agents ?? []).map((agent) => {
+                    const caps = selected.grants.find((grant) => grant.agentId === agent.id)?.caps ?? [];
+                    return (
+                      <div className="grant-row" key={agent.id}>
+                        <Avatar name={agent.name} seed={agent.id} hue={agent.hue} image={agent.avatar} />
+                        <span className="grant-agent">{agent.name}</span>
+                        <div className="grant-caps">
+                          {CAPS.map((cap) => (
+                            <button
+                              key={cap.key}
+                              type="button"
+                              className={`choice ${caps.includes(cap.key) ? "is-on" : ""}`}
+                              aria-pressed={caps.includes(cap.key)}
+                              disabled={busy}
+                              onClick={() => void toggleCap(agent.id, cap.key)}
+                              data-testid={`grant-${agent.id}-${cap.key}`}
+                            >
+                              {cap.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </AdminSection>
+            </div>
+          ) : (
+            <div className="admin-detail">
+              <EmptyState
+                title="Select a user"
+                description="Choose a person from the list to edit their details or agent access."
+              />
+            </div>
+          )}
+        </AdminSplit>
+      )}
+
+      {createOpen && (
+        <AdminDialog title="add user" onClose={closeCreate} testId="new-person-dialog">
+          <form className="admin-dialog-form" onSubmit={add} aria-label="add a user">
+            <AdminField label="name" htmlFor="new-person-name">
+              <input
+                id="new-person-name"
+                value={newName}
+                autoFocus
+                onChange={(event) => setNewName(event.target.value)}
+                placeholder="Blair Quinn"
+                data-testid="new-person-name"
+              />
+            </AdminField>
+            <AdminField
+              label="id"
+              htmlFor="new-person-id"
+              hint={`Optional; defaults to ${newId.trim() || slugify(newName) || "auto from the name"}.`}
+            >
+              <input
+                id="new-person-id"
+                value={newId}
+                onChange={(event) => setNewId(event.target.value)}
+                placeholder="blair"
+                data-testid="new-person-id"
+              />
+            </AdminField>
+            <div className="admin-form-grid">
+              <AdminField label="email" htmlFor="new-person-email" hint="the one-time sign-in link is emailed here">
+                <input
+                  id="new-person-email"
+                  type="email"
+                  value={newEmail}
+                  onChange={(event) => setNewEmail(event.target.value)}
+                  placeholder="name@example.com"
+                  data-testid="new-person-email"
+                />
+              </AdminField>
+              <AdminField label="role" htmlFor="new-person-role">
+                <select
+                  id="new-person-role"
+                  value={newRole}
+                  onChange={(event) => setNewRole(event.target.value === "admin" ? "admin" : "member")}
+                  aria-label="new person role"
+                  data-testid="new-person-role"
+                >
+                  <option value="member">member</option>
+                  <option value="admin">admin</option>
+                </select>
+              </AdminField>
+            </div>
+            <AdminField
+              label="agents"
+              htmlFor="new-person-agents"
+              hint="open + message access; adjust later on the person's page"
+              wide
+            >
+              {(data?.agents ?? []).length === 0 ? (
+                <p id="new-person-agents" className="settings-hint">No agents yet — you can assign them later.</p>
+              ) : (
+                <div id="new-person-agents" className="admin-agent-picks" data-testid="new-person-agents">
+                  {(data?.agents ?? []).map((agent) => (
+                    <label className="admin-check" key={agent.id}>
+                      <input
+                        type="checkbox"
+                        checked={newAgents.includes(agent.id)}
+                        onChange={() => toggleNewAgent(agent.id)}
+                        data-testid={`new-person-agent-${agent.id}`}
+                      />
+                      <span>{agent.name}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </AdminField>
+            {createError && <InlineNotice tone="danger">{createError}</InlineNotice>}
+            <div className="admin-dialog-actions">
+              <Button variant="quiet" onClick={closeCreate} disabled={busy}>
+                cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={busy} testId="new-person-add">
+                add &amp; send sign-in link
+              </Button>
+            </div>
+          </form>
+        </AdminDialog>
+      )}
+    </div>
+  );
+
+  return embedded ? (
+    page
+  ) : (
+    <section className="admin-page-standalone" aria-label="users">{page}</section>
+  );
+}
