@@ -86,6 +86,10 @@ tokens. Deployment roster and deployment token agents are disable-only because t
 their definitions. The onboarding card is separate from runtime, shows a visible phase checklist
 (link, claimed, connected, agent follow-through), offers copy-link and copy-command, and the
 standalone onboarding page follows the client's tokens, typography, logo and light/dark schemes.
+The agent details panel also shows that agent's own slices of the access & interests matrix: the
+`from` slice (who it may message and the topics it expects from each peer) and the `to` slice (who
+may message it and what each peer expects from it), including channel-off and read-grant notes, with
+an action to open the full matrix.
 
 **2026-12-10: identity moved into Aviary (Better Auth).** The primary human provider is now
 **Better Auth over SQLite** (`AVIARY_AUTH=better`): passkeys are created and asserted on Aviary's own

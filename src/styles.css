@@ -1883,6 +1883,23 @@ html.is-desktop .admin-head { -webkit-app-region: drag; }
 .admin-onboarding-link-label { color: var(--text-muted); font-size: var(--text-xs); font-weight: 500; }
 .admin-onboarding-link input { width: 100%; min-height: 32px; padding: 0 var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-1); color: var(--text-muted); font-family: var(--font-mono); font-size: var(--text-xs); }
 .admin-danger-row { display: grid; gap: var(--space-2); justify-items: start; }
+.agent-access-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: var(--space-4); align-items: start; }
+.agent-access-group { display: grid; gap: var(--space-3); min-width: 0; padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-0); }
+.agent-access-group-head { display: grid; gap: 2px; }
+.agent-access-title { margin: 0; color: var(--text); font-size: var(--text-sm); font-weight: 600; letter-spacing: var(--tracking-title); }
+.agent-access-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
+.agent-access-row { display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; }
+.agent-access-row .avatar { width: 26px; height: 26px; font-size: calc(10px * var(--scale)); }
+.agent-access-body { display: grid; gap: 2px; flex: 1 1 auto; min-width: 0; }
+.agent-access-main { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; min-width: 0; }
+.agent-access-name { color: var(--text); font-size: var(--text-sm); font-weight: 500; }
+.agent-access-kind { color: var(--text-faint); font-size: var(--text-xs); }
+.agent-access-facts { display: flex; align-items: baseline; gap: 2px var(--space-2); flex-wrap: wrap; min-width: 0; }
+.agent-access-access { color: var(--text-faint); font-size: var(--text-xs); }
+.agent-access-access.is-yes { color: var(--text-accent); }
+.agent-access-interests { color: var(--text-muted); font-size: var(--text-xs); line-height: 1.45; overflow-wrap: anywhere; }
+.agent-access-interests.is-empty { color: var(--text-faint); }
+.agent-access-note { color: var(--warn); font-size: var(--text-xs); line-height: 1.45; }
 .admin-access-list { display: grid; gap: 1px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--border); }
 .admin-access-list .grant-row { background: var(--surface-2); }
 .admin-access-list .grant-row .avatar { width: 26px; height: 26px; font-size: calc(10px * var(--scale)); }

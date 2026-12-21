@@ -2,7 +2,16 @@
 // runtime & onboarding, and trust. Adding an agent is one focused dialog; the list itself is for
 // finding and comparing, not for holding a permanently open form.
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import type { AdminAgents as AdminAgentsResponse, AdminEnrollmentState, AdminRuntime, A2AConsole, AgentProfile, EnrollmentLink } from "../types";
+import type {
+  AdminAgents as AdminAgentsResponse,
+  AdminEnrollmentState,
+  AdminRuntime,
+  A2AConsole,
+  A2APolicy,
+  A2ASharingCell,
+  AgentProfile,
+  EnrollmentLink,
+} from "../types";
 import {
   acceptRuntime,
   createAgent,
@@ -16,6 +25,7 @@ import {
   setAgentStatus,
   updateAgentProfile,
 } from "../lib/admin";
+import { Avatar } from "../ui/Avatar";
 import { Icon } from "../ui/Icon";
 import { SwitchRow } from "../ui/Switch";
 import { EmptyState, InlineNotice, LoadingState } from "../ui/Feedback";
@@ -83,6 +93,123 @@ const enrollmentNote = (row: RosterRow): string | undefined => {
 const onboardingCommand = (link: string) =>
   `d=$(mktemp -d) && curl -fsSL ${window.location.origin}/api/onboarding/enroll.mjs -o "$d/enroll.mjs" && node "$d/enroll.mjs" ${JSON.stringify(link)}; rm -rf "$d"`;
 
+interface SliceParticipant {
+  kind: "agent" | "human";
+  id: string;
+  name: string;
+  hue?: number;
+  avatar?: string;
+}
+
+interface AccessSliceEntry {
+  peer: SliceParticipant;
+  access: boolean;
+  canMessage: boolean;
+  reason?: string;
+  topics: string[];
+}
+
+function policyCell(
+  policy: A2APolicy,
+  from: SliceParticipant,
+  to: SliceParticipant,
+): A2ASharingCell | undefined {
+  return policy.sharingMatrix.cells.find((cell) => {
+    if (from.kind === "human" ? cell.from_user !== from.id : cell.from_agent !== from.id) return false;
+    if (to.kind === "human") return cell.to?.user === to.id && !cell.to?.agent;
+    return cell.to?.agent === to.id;
+  });
+}
+
+function wantsFromOf(entry: unknown): Record<string, string[]> {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return {};
+  const raw = (entry as Record<string, unknown>).wantsFrom;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (Array.isArray(value)) {
+      out[id] = value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+    }
+  }
+  return out;
+}
+
+const sliceTopics = (policy: A2APolicy, fromId: string, toId: string): string[] =>
+  wantsFromOf(policy.interests?.[fromId])[toId] ?? [];
+
+/** One direction of the access & interests matrix slice for an agent: from it or to it. */
+function AgentAccessGroup({
+  direction,
+  agentId,
+  entries,
+}: {
+  direction: "from" | "to";
+  agentId: string;
+  entries: AccessSliceEntry[];
+}) {
+  const title = direction === "from" ? `from ${agentId}` : `to ${agentId}`;
+  const hint =
+    direction === "from"
+      ? `who ${agentId} may message and what it expects from each peer`
+      : `who may message ${agentId} and what each peer expects from it`;
+  return (
+    <div className="agent-access-group" data-testid={`agent-access-${direction}-${agentId}`}>
+      <div className="agent-access-group-head">
+        <h3 className="agent-access-title">{title}</h3>
+        <p className="settings-hint">{hint}</p>
+      </div>
+      {entries.length === 0 ? (
+        <p className="settings-hint">No other agents or people are configured yet.</p>
+      ) : (
+        <ul className="agent-access-rows">
+          {entries.map((entry) => (
+            <li
+              className="agent-access-row"
+              key={`${entry.peer.kind}:${entry.peer.id}`}
+              data-testid={`agent-access-${direction}-${agentId}-${entry.peer.id}`}
+            >
+              <Avatar
+                name={entry.peer.name}
+                seed={`${entry.peer.kind}-${entry.peer.id}`}
+                hue={entry.peer.hue}
+                image={entry.peer.avatar}
+              />
+              <div className="agent-access-body">
+                <div className="agent-access-main">
+                  <span className="agent-access-name">{entry.peer.name}</span>
+                  <span className="agent-access-kind">
+                    {entry.peer.kind}
+                    {entry.peer.id !== entry.peer.name ? ` · ${entry.peer.id}` : ""}
+                  </span>
+                </div>
+                <div className="agent-access-facts">
+                  <span className={`agent-access-access${entry.access ? " is-yes" : ""}`}>
+                    access {entry.access ? "yes" : "no"}
+                  </span>
+                  {entry.topics.length > 0 ? (
+                    <span className="agent-access-interests">interests: {entry.topics.join(", ")}</span>
+                  ) : (
+                    <span className="agent-access-interests is-empty">interests: none</span>
+                  )}
+                  {entry.access && !entry.canMessage && (
+                    <span className="agent-access-note">
+                      {entry.reason === "a2a_disabled"
+                        ? "channel off"
+                        : entry.reason === "no_read_grant"
+                          ? "cannot open a chat yet — grant read under Users"
+                          : "blocked"}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** The onboarding phases an admin can see: link, claim, connection, then the agent's follow-through. */
 function OnboardingSteps({ row, note }: { row: RosterRow; note?: string }) {
   const linked = Boolean(row.enrollment) || row.runtimes.length > 0;
@@ -135,7 +262,7 @@ function OnboardingSteps({ row, note }: { row: RosterRow; note?: string }) {
   );
 }
 
-export function AdminAgents() {
+export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}) {
   const [consoleData, setConsoleData] = useState<A2AConsole>();
   const [adminData, setAdminData] = useState<AdminAgentsResponse>();
   const [selectedId, setSelectedId] = useState<string>();
@@ -229,6 +356,56 @@ export function AdminAgents() {
 
   const selected = rows.find((row) => row.id === selectedId);
   const selectedProfile = selected?.profile ?? (selected ? emptyProfile(selected.id) : undefined);
+  const accessSlices = useMemo(() => {
+    if (!selected || !consoleData) return undefined;
+    const self: SliceParticipant = {
+      kind: "agent",
+      id: selected.id,
+      name: selected.name,
+      ...(selected.hue !== undefined ? { hue: selected.hue } : {}),
+      ...(selected.avatar ? { avatar: selected.avatar } : {}),
+    };
+    const participants: SliceParticipant[] = [
+      ...consoleData.agents.map((agent) => ({
+        kind: "agent" as const,
+        id: agent.id,
+        name: agent.name,
+        ...(agent.hue !== undefined ? { hue: agent.hue } : {}),
+        ...(agent.avatar ? { avatar: agent.avatar } : {}),
+      })),
+      ...consoleData.humans.map((human) => ({
+        kind: "human" as const,
+        id: human.id,
+        name: human.name ?? human.id,
+        ...(human.avatar ? { avatar: human.avatar } : {}),
+      })),
+    ];
+    const inMatrix = participants.some((entry) => entry.kind === "agent" && entry.id === selected.id);
+    const peers = participants.filter((entry) => !(entry.kind === "agent" && entry.id === selected.id));
+    const pairState = (from: SliceParticipant, to: SliceParticipant) => {
+      const row = consoleData.matrix.rows.find(
+        (entry) => entry.from === from.id && (entry.fromKind ?? "agent") === from.kind,
+      );
+      const cell = row?.cells.find((entry) => entry.to === to.id && (entry.toKind ?? "agent") === to.kind);
+      const hasCell = Boolean(policyCell(consoleData.policy, from, to));
+      const access = cell ? Boolean(cell.outbound) : hasCell;
+      const canMessage = cell ? cell.canMessage : consoleData.policy.enabled && hasCell;
+      const reason =
+        cell?.reason ?? (!consoleData.policy.enabled ? "a2a_disabled" : !hasCell ? "no_matrix_cell" : undefined);
+      return {
+        access,
+        canMessage,
+        ...(reason ? { reason } : {}),
+        topics: sliceTopics(consoleData.policy, from.id, to.id),
+      };
+    };
+    return {
+      inMatrix,
+      channelEnabled: consoleData.policy.enabled,
+      outbound: peers.map((peer) => ({ peer, ...pairState(self, peer) })),
+      inbound: peers.map((peer) => ({ peer, ...pairState(peer, self) })),
+    };
+  }, [selected, consoleData]);
 
   // Initialize the profile form when a different agent is selected; a 5 s poll must never overwrite
   // what the admin is typing.
@@ -587,6 +764,39 @@ export function AdminAgents() {
                     save profile
                   </Button>
                 </div>
+              </AdminSection>
+
+              <AdminSection
+                title="access & interests"
+                icon="key"
+                description="From and to this agent in the access & interests matrix — who may message whom and which topics each expects."
+                actions={
+                  onOpenAccess ? (
+                    <Button onClick={onOpenAccess} testId={`open-access-${selected.id}`}>
+                      open matrix
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {accessSlices && accessSlices.inMatrix ? (
+                  <>
+                    {!accessSlices.channelEnabled && (
+                      <InlineNotice tone="warn">
+                        The communication channel is off; access cells are stored, but messages are blocked.
+                      </InlineNotice>
+                    )}
+                    <div className="agent-access-groups">
+                      <AgentAccessGroup direction="from" agentId={selected.id} entries={accessSlices.outbound} />
+                      <AgentAccessGroup direction="to" agentId={selected.id} entries={accessSlices.inbound} />
+                    </div>
+                  </>
+                ) : (
+                  <p className="settings-hint" data-testid="agent-access-empty">
+                    {selected.status === "disabled"
+                      ? "This agent is disabled and not in the access matrix. Re-enable it to manage its access and interests."
+                      : "This agent is not in the access matrix yet; it joins the matrix once its runtime connects."}
+                  </p>
+                )}
               </AdminSection>
 
               <AdminSection

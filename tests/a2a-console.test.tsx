@@ -440,6 +440,44 @@ describe("AdminAgents", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining('"https://aviary.example/api/onboarding#token"')));
     expect(screen.getByText(/give this link to the agent/)).toBeInTheDocument();
   });
+
+  it("shows the agent's own slices of the access & interests matrix, from and to it", async () => {
+    vi.stubGlobal("fetch", async (input: string) => {
+      if (String(input) === "/api/admin/a2a/console") return jsonResponse(consoleData());
+      if (String(input) === "/api/admin/agents") return jsonResponse(adminAgents());
+      return jsonResponse({});
+    });
+    const openAccess = vi.fn();
+    render(<AdminAgents onOpenAccess={openAccess} />);
+    expect(await screen.findByTestId("agent-access-from-dusk")).toBeInTheDocument();
+    // from dusk → willow: this cell exists and dusk expects "design" from willow
+    const outBound = within(screen.getByTestId("agent-access-from-dusk")).getByTestId("agent-access-from-dusk-willow");
+    expect(outBound).toHaveTextContent("access yes");
+    expect(outBound).toHaveTextContent("interests: design");
+    expect(within(screen.getByTestId("agent-access-from-dusk")).getByTestId("agent-access-from-dusk-avery")).toHaveTextContent(
+      "access no",
+    );
+    // to dusk: willow → dusk has no cell in the fixture
+    const inBound = within(screen.getByTestId("agent-access-to-dusk")).getByTestId("agent-access-to-dusk-willow");
+    expect(inBound).toHaveTextContent("access no");
+    expect(screen.getByTestId("agent-access-to-dusk")).toHaveTextContent("interests: none");
+
+    // flipping to willow swaps the slices: dusk → willow is inbound now with dusk's interests
+    fireEvent.click(screen.getByTestId("agent-row-willow"));
+    const toWillow = await screen.findByTestId("agent-access-to-willow-dusk");
+    expect(toWillow).toHaveTextContent("access yes");
+    expect(toWillow).toHaveTextContent("interests: design");
+    expect(within(screen.getByTestId("agent-access-from-willow")).getByTestId("agent-access-from-willow-dusk")).toHaveTextContent(
+      "access no",
+    );
+
+    fireEvent.click(screen.getByTestId("open-access-willow"));
+    expect(openAccess).toHaveBeenCalled();
+
+    // an agent not yet in the matrix (no runtime) says so instead of showing empty slices
+    fireEvent.click(screen.getByTestId("agent-row-echo"));
+    expect(await screen.findByTestId("agent-access-empty")).toHaveTextContent(/not in the access matrix yet/);
+  });
 });
 
 /** A policy endpoint that behaves like the bridge's: GET reads, PATCH applies a targeted edit. */
