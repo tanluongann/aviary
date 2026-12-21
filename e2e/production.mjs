@@ -314,12 +314,13 @@ try {
     check(endpoints?.policy && endpoints?.console, "the guide names no policy or console endpoint");
     return `${principal.trust} · may ${may.length} · may not ${mayNot.length}`;
   });
-  await test("agents, and the deployment service accounts", async () => {
+  await test("agents, including the deployment service account as a row", async () => {
     const roster = await call("GET", "/api/admin/agents");
     const listed = roster.json.agents ?? [];
     check(listed.every((agent) => agent.status === "active"), "an agent is not active");
-    check((roster.json.deploymentServiceAccounts ?? []).some((account) => account.id === ME), `${ME} is not listed as a deployment service account`);
-    return `${listed.length} agent(s) · ${listed.map((agent) => agent.source).filter((s, i, all) => all.indexOf(s) === i).join("/")} · ${roster.json.deploymentServiceAccounts.length} deployment service account(s)`;
+    const self = listed.find((agent) => agent.id === ME);
+    check(self?.serviceAccount === true, `${ME} is not listed as a service account`);
+    return `${listed.length} agent(s) · ${listed.map((agent) => agent.source).filter((s, i, all) => all.indexOf(s) === i).join("/")}`;
   });
   await test("the console reports the channel, the matrix and who is online", async () => {
     const console_ = await call("GET", "/api/admin/a2a/console");

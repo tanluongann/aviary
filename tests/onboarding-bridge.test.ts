@@ -219,6 +219,10 @@ describe("human onboarding through the bridge", () => {
 
       const inspected = await apiCall(bridge.base, "POST", "/api/onboarding/inspect", undefined, { token });
       expect(inspected.body).toMatchObject({ valid: true, status: "ready", agent: { id: "scout", name: "Scout" } });
+      expect(inspected.body.announce).toMatchObject({ to: { kind: "human", id: "avery" } });
+      expect(inspected.body.announce.command).toContain("user:avery");
+      expect(inspected.body.appearance.file).toContain("scout");
+      expect(inspected.body.appearance.example.avatar.image).toBe("avatar.png");
 
       // Fetching the plugin does not consume the link: a retry after a failed install gets it again.
       const bundle = await apiCall(bridge.base, "POST", "/api/onboarding/plugin", undefined, { token });
@@ -233,6 +237,36 @@ describe("human onboarding through the bridge", () => {
       expect(claimed.body.runtime).toMatchObject({ id: "dsh-scout", status: "active" });
       expect(String(claimed.body.runtime.token)).toMatch(/^avr_/);
       expect(String(claimed.body.runtime.secret).length).toBeGreaterThan(20);
+      expect(claimed.body.announce).toMatchObject({
+        to: { kind: "human", id: "avery" },
+        purpose: "onboarding",
+        text: "Scout is online in Aviary.",
+      });
+      expect(claimed.body.announce.command).toContain("send user:avery");
+      expect(claimed.body.announce.command).toContain("--purpose onboarding");
+      expect(claimed.body.appearance.file).toContain("~/.dsh/profiles/scout/aviary-theme.json");
+      expect(claimed.body.firstSteps.join("\n")).toContain("set your avatar");
+      expect(claimed.body.firstSteps.join("\n")).toContain("announce success");
+      // onboarding grants the new agent→admin cell so the announcement opens a new chat
+      const policy = await apiCall(bridge.base, "GET", "/api/admin/a2a/policy", adminCookie);
+      expect(policy.body.policy.sharingMatrix.cells).toContainEqual({
+        from_agent: "scout",
+        to: { user: "avery" },
+        basis: "agent onboarding announcement",
+      });
+      await apiCall(bridge.base, "PATCH", "/api/admin/a2a/policy", adminCookie, { enabled: true });
+      const announced = await fetch(`${bridge.base}/api/a2a/runtime/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${claimed.body.runtime.token}` },
+        body: JSON.stringify({
+          to: { kind: "human", id: "avery" },
+          text: "Scout is online in Aviary.",
+          purpose: "onboarding",
+          clientId: "scout-onboarding",
+        }),
+      });
+      expect(announced.status, JSON.stringify(await announced.clone().json())).toBe(202);
+      expect((await announced.json() as any).state).toBe("queued");
 
       const used = await apiCall(bridge.base, "POST", "/api/onboarding/inspect", undefined, { token });
       expect(used.body).toMatchObject({ valid: false, status: "used" });

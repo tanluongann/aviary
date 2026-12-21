@@ -748,8 +748,16 @@ describe("the Aviary communication hub through the bridge", () => {
       expect(guide.body.endpoints.policy).toContain("PATCH");
       const agentList = await api("GET", "/api/admin/agents");
       expect(agentList.body.agents.find((row: any) => row.id === "scout").serviceAccount).toBe(true);
+      // deployment token accounts are rows in the same list, with their trust managed here too
+      expect(agentList.body.agents.find((row: any) => row.id === "ops")).toMatchObject({
+        id: "ops",
+        serviceAccount: true,
+        deploymentToken: true,
+      });
       // the account that tried to be a real agent is not in force, so it is not listed either
-      expect(agentList.body.deploymentServiceAccounts).toEqual([{ id: "ops" }]);
+      expect(agentList.body.agents.filter((row: any) => row.deploymentToken).map((row: any) => row.id)).toEqual([
+        "ops",
+      ]);
 
       // It sets configuration: a cell, addressed by its participants, and a roster profile.
       const cellEdit = await api(
@@ -775,8 +783,18 @@ describe("the Aviary communication hub through the bridge", () => {
       expect((await api("POST", "/api/admin/people/avery/passkey-link", {}, scout.token)).status).toBe(403);
       expect((await api("PATCH", "/api/admin/agents/scout", { serviceAccount: false }, scout.token)).status).toBe(403);
       expect((await api("PATCH", "/api/admin/agents/scout", { serviceAccount: true }, scout.token)).status).toBe(403);
-      // an agent of the deployment roster is trusted by the deployment, not by the console
-      expect((await api("PATCH", "/api/admin/agents/willow", { serviceAccount: true })).status).toBe(404);
+      // a deployment-roster agent is trusted in the console too: its existing token opens the admin API
+      const willowGrant = await api("PATCH", "/api/admin/agents/willow", { serviceAccount: true });
+      expect(willowGrant.status, logs).toBe(200);
+      expect(willowGrant.body).toMatchObject({ agent: { id: "willow", serviceAccount: true }, changed: true });
+      expect((await api("GET", "/api/admin", undefined, willow.token)).status).toBe(200);
+      expect((await api("GET", "/api/admin", undefined, willow.token)).body.principal).toMatchObject({
+        id: "willow",
+        serviceAccount: true,
+        trust: "granted",
+      });
+      expect((await api("PATCH", "/api/admin/agents/willow", { serviceAccount: false })).status).toBe(200);
+      expect((await api("GET", "/api/admin", undefined, willow.token)).status).toBe(403);
 
       // Its directory says what it is, and it speaks on the channel as its own principal.
       const scoutDirectory = await api("GET", "/api/a2a/runtime/directory", undefined, scout.token);
@@ -797,7 +815,8 @@ describe("the Aviary communication hub through the bridge", () => {
       }
       expect(received.some((payload) => payload.message?.parts?.[0]?.text === "from the service account")).toBe(true);
 
-      // A deployment service account needs no runtime, and no API call can change one.
+      // A deployment service account needs no runtime, and a person manages its trust here like any
+      // other agent's — revoking it closes the admin API without revoking the deployment's token.
       const opsGuide = await api("GET", "/api/admin", undefined, opsToken);
       expect(opsGuide.body.principal).toMatchObject({ id: "ops", serviceAccount: true, trust: "deployment" });
       expect((await api("GET", "/api/admin/a2a/console", undefined, opsToken)).status).toBe(200);
@@ -805,6 +824,16 @@ describe("the Aviary communication hub through the bridge", () => {
       const opsDirectory = await api("GET", "/api/a2a/runtime/directory", undefined, opsToken);
       expect(opsDirectory.status).toBe(200);
       expect(opsDirectory.body.self).toMatchObject({ id: "ops", serviceAccount: true });
+      const opsRevoked = await api("PATCH", "/api/admin/agents/ops", { serviceAccount: false });
+      expect(opsRevoked.status).toBe(200);
+      expect(opsRevoked.body).toMatchObject({ agent: { id: "ops", serviceAccount: false }, changed: true });
+      expect((await api("GET", "/api/admin", undefined, opsToken)).status).toBe(403);
+      expect(
+        (await api("GET", "/api/admin/agents")).body.agents.find((row: any) => row.id === "ops").serviceAccount,
+      ).toBe(false);
+      const opsRestored = await api("PATCH", "/api/admin/agents/ops", { serviceAccount: true });
+      expect(opsRestored.body).toMatchObject({ agent: { id: "ops", serviceAccount: true }, changed: true });
+      expect((await api("GET", "/api/admin", undefined, opsToken)).status).toBe(200);
 
       // The audit names the agent, so a person's actions and a service account's never blur.
       const audit = readFileSync(join(root, "audit.jsonl"), "utf8")

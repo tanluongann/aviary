@@ -2,9 +2,10 @@
 // stores only a SHA-256 of the token, so a copied store cannot be replayed onto the channel. Minting is
 // a CLI action (server/admin-cli.mjs), never an HTTP one — the same rule as the control plane.
 //
-// A deployment service account is the second kind of bearer: automation (a test harness, an ops agent)
-// holds the plaintext token and the deployment names only its hash, so it is an administrator with no
-// runtime and no harness. It is never minted over HTTP and cannot be changed through the API.
+// A deployment token account is the second kind of bearer: automation (a test harness, an ops agent)
+// holds the plaintext token and the deployment names only its hash, so it has no runtime and no
+// harness. The hash is never minted over HTTP; a human administrator manages the account's
+// service-account trust in the console like any other agent's.
 
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";

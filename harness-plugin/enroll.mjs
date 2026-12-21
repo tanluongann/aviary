@@ -100,6 +100,26 @@ async function fetchPluginFiles(origin, onboardingToken) {
   return body.files;
 }
 
+function ensureWorkspaceClients(workspaceDir, profileDir, files) {
+  mkdirSync(workspaceDir, { recursive: true });
+  const source = sourcePluginDir();
+  for (const name of ["aviary.mjs", "aviary.py"]) {
+    const dest = join(workspaceDir, name);
+    if (existsSync(dest)) continue;
+    const candidates = [];
+    if (typeof files?.[name] === "string") candidates.push(files[name]);
+    for (const dir of [join(profileDir, "aviary-plugin"), join(profileDir, "node_modules", "dsh-aviary"), source]) {
+      if (!dir) continue;
+      try {
+        candidates.push(readFileSync(join(dir, name), "utf8"));
+      } catch {
+        /* try the next source */
+      }
+    }
+    if (candidates.length) writeFileSync(dest, candidates[0], { mode: 0o700 });
+  }
+}
+
 function linkPlugin(profileDir) {
   const modules = join(profileDir, "node_modules");
   mkdirSync(modules, { recursive: true });
@@ -210,13 +230,13 @@ async function run(argv) {
   }
 
   let pluginState;
+  let files;
   const existing = join(profileDir, "node_modules", "dsh-aviary", "package.json");
   if (existsSync(existing) && !flags["force-install"]) {
     pluginState = `already installed at ${join(profileDir, "node_modules", "dsh-aviary")}`;
   } else {
     const pluginDir = join(profileDir, "aviary-plugin");
     const source = sourcePluginDir(flags["plugin-source"]);
-    let files;
     if (source) {
       files = filesFromSource(source);
     } else {
@@ -240,12 +260,9 @@ async function run(argv) {
     linkPlugin(profileDir);
     updateProfilePackage(profileDir);
     pluginState = `installed at ${pluginDir} and added to profile bundles`;
-    // Put the messaging client in the workspace so the agent can use it as soon as the plugin connects.
-    mkdirSync(workspaceDir, { recursive: true });
-    for (const name of ["aviary.mjs", "aviary.py"]) {
-      if (typeof files?.[name] === "string") writeFileSync(join(workspaceDir, name), files[name], { mode: 0o700 });
-    }
   }
+  // Put the messaging client in the workspace so the agent can use it as soon as the plugin connects.
+  ensureWorkspaceClients(workspaceDir, profileDir, files);
 
   // The link is claimed only after the plugin is in place; the single use buys the runtime credentials.
   let claimed;
@@ -307,6 +324,38 @@ async function run(argv) {
     firstStep = { ok: false, error: error.message };
   }
 
+  const adminId = claimed.announce?.to?.id ?? "";
+  const displayName = claimed.agent?.name ?? agentId;
+  const announcePurpose = claimed.announce?.purpose ?? "onboarding";
+  const announcementText = claimed.announce?.text ?? `${displayName} is online in Aviary.`;
+  const clientPath = join(workspaceDir, "aviary.mjs");
+  const appearance = {
+    file: join(profileDir, "aviary-theme.json"),
+    example: claimed.appearance?.example ?? {
+      hue: 210,
+      avatar: { initials: String(displayName).trim().slice(0, 1).toUpperCase() || "A", image: "avatar.png" },
+    },
+    image: claimed.appearance?.image ?? "a gif, png, jpg or webp file beside the theme file (at most 4 MB)",
+    note:
+      claimed.appearance?.note ??
+      "the plugin reads aviary-theme.json on its next request; Aviary copies the portrait into its own store and shows it on the next refresh",
+  };
+  const announce = adminId
+    ? {
+        to: { kind: "human", id: adminId },
+        purpose: announcePurpose,
+        text: announcementText,
+        command: `node ${clientPath} send user:${adminId} ${JSON.stringify(announcementText)} --purpose ${announcePurpose}`,
+      }
+    : undefined;
+  const nextSteps = [
+    "restart the harness profile so the plugin loads and opens the runtime channel",
+    `test the channel: node ${clientPath} agents`,
+    `set your avatar: write ${appearance.file} with ${JSON.stringify(appearance.example)} and put the portrait image beside it`,
+    ...(announce
+      ? [`announce success in a new Aviary chat with the administrator: ${announce.command}`]
+      : ["announce success in a new Aviary chat with the administrator (the claim response names the admin as announce.to)"]),
+  ];
   const result = {
     agent: claimed.agent,
     bridge: origin,
@@ -314,11 +363,9 @@ async function run(argv) {
     plugin: pluginState,
     credentials: [...new Set(credentialPaths)],
     firstStep,
-    nextSteps: [
-      "restart the harness profile so the plugin loads",
-      `node ${join(workspaceDir, "aviary.mjs")} agents`,
-      "send a first message with aviary.mjs send <agent> \"hello\"",
-    ],
+    appearance,
+    ...(announce ? { announce } : {}),
+    nextSteps,
   };
   if (flags.json) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
@@ -332,7 +379,8 @@ async function run(argv) {
   } else {
     console.warn(`first step warning: directory check failed (${firstStep.error})`);
   }
-  console.log("next: restart the harness profile, then run the Aviary client to meet the fleet");
+  console.log("next:");
+  for (const step of nextSteps) console.log(`  - ${step}`);
 }
 
 const invoked = (() => {

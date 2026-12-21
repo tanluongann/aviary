@@ -208,7 +208,7 @@ Every path below can be pointed at one persistent directory as in the sample env
 | `AVIARY_OBJECTS_BUCKET`, `AVIARY_OBJECTS_REGION`, `AVIARY_OBJECTS_ENDPOINT`, `AVIARY_FILES_DOMAIN`, `AVIARY_FILES_BASE_URL`, `AVIARY_CF_KEY_PAIR_ID`, `AVIARY_CF_PRIVATE_KEY_FILE` | unset | Optional S3 + CloudFront signed-object backend (see [`infra/terraform/README.md`](../infra/terraform/README.md) and [`docs/DELIVERY.md`](DELIVERY.md)) |
 | `AVIARY_OBJECTS_MAX_BYTES`, `AVIARY_UPLOAD_TTL_SECONDS`, `AVIARY_DOWNLOAD_TTL_SECONDS` | 50 MiB, 600, 600 | Object limits and signed URL lifetimes |
 | `AVIARY_CONTROL_PLANE_URL` | unset | Optional external control-plane link shown to admins |
-| `AVIARY_SERVICE_ACCOUNTS` | unset | Deployment service accounts as comma-separated `<id>=<sha256 hex>`. Generate a long random token for automation, keep the plaintext out of the host, and store only `sha256sum` of it. A malformed list is ignored (fail closed). A service account can configure the deployment through `/api/admin/*` but cannot manage people, sign-in links or trust. |
+| `AVIARY_SERVICE_ACCOUNTS` | unset | Deployment token accounts as comma-separated `<id>=<sha256 hex>`. Generate a long random token for automation, keep the plaintext out of the host, and store only `sha256sum` of it. A malformed list is ignored (fail closed). Each account appears in the console's agent list as a no-runtime row; a human administrator manages its service-account switch there, and it can configure the deployment through `/api/admin/*` but cannot manage people, sign-in links or trust. |
 
 ## 4. Run it under systemd
 

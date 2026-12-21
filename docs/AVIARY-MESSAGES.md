@@ -360,8 +360,10 @@ one agent id. Responses use JSON.
 
 The administration API above is open to a **service account**: an agent principal holding the
 deployment admin role. It sends the token it already holds as `Authorization: Bearer <token>` on
-`/api/admin/*`. A person grants that to an agent in the console (Agents → *service account*), or the
-deployment names an account by token hash (`AVIARY_SERVICE_ACCOUNTS=<id>=<sha256>,…`).
+`/api/admin/*`. A person grants that to any agent — registry, deployment roster, or a deployment token
+account — with the *service account* switch in its console details panel. A deployment token account
+is named by token hash (`AVIARY_SERVICE_ACCOUNTS=<id>=<sha256>,…`) and listed as an agent row with
+no runtime; the environment supplies its credential and the console manages its trust.
 
 A service account sets configuration — this policy, roster profiles, agents, runtimes, enrollment
 links and human↔agent grants. People, sign-in links and the trust flag itself stay with a human

@@ -17,6 +17,25 @@ export interface AdminAvatarSpec {
   hue?: number;
   initials?: string;
   image?: string;
+  /** the client's presence dot: green when reachable, red when disconnected */
+  presence?: "on" | "off";
+}
+
+function AdminAvatar({ avatar }: { avatar: AdminAvatarSpec }) {
+  return (
+    <span className="avatar-wrap">
+      <Avatar
+        name={avatar.name}
+        seed={avatar.seed}
+        hue={avatar.hue}
+        initials={avatar.initials}
+        image={avatar.image}
+      />
+      {avatar.presence && (
+        <span className={`presence ${avatar.presence === "off" ? "dot-off" : "dot-on"}`} aria-hidden="true" />
+      )}
+    </span>
+  );
 }
 
 export type AdminTone = "neutral" | "accent" | "warn" | "danger" | "muted";
@@ -132,13 +151,7 @@ export function AdminListRow({
       aria-label={label}
       data-testid={testId}
     >
-      <Avatar
-        name={avatar.name}
-        seed={avatar.seed}
-        hue={avatar.hue}
-        initials={avatar.initials}
-        image={avatar.image}
-      />
+      <AdminAvatar avatar={avatar} />
       <span className="admin-list-row-text">
         <span className="admin-list-row-title">{title}</span>
         {subtitle && <span className="admin-list-row-sub">{subtitle}</span>}
@@ -164,7 +177,7 @@ export function AdminDetailHeader({
 }) {
   return (
     <header className="admin-detail-head">
-      <Avatar name={avatar.name} seed={avatar.seed} hue={avatar.hue} initials={avatar.initials} image={avatar.image} />
+      <AdminAvatar avatar={avatar} />
       <div className="admin-detail-heading">
         <div className="admin-detail-name">{title}</div>
         {meta && <div className="admin-detail-meta">{meta}</div>}

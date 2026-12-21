@@ -50,6 +50,7 @@ interface RosterRow {
   runtimes: AdminRuntime[];
   enrollment?: AdminEnrollmentState;
   serviceAccount?: boolean;
+  deploymentToken?: boolean;
   online?: boolean;
   profile?: AgentProfile;
 }
@@ -115,6 +116,7 @@ export function AdminAgents() {
         runtimes: agent.runtimes,
         ...(agent.enrollment ? { enrollment: agent.enrollment } : {}),
         ...(agent.serviceAccount ? { serviceAccount: true } : {}),
+        ...(agent.deploymentToken ? { deploymentToken: true } : {}),
         ...(fleetEntry ? { online: fleetEntry.online, profile: fleetEntry.profile } : {}),
       });
     }
@@ -289,16 +291,21 @@ export function AdminAgents() {
     }
   };
 
-  const deploymentServiceAccounts = adminData?.deploymentServiceAccounts ?? [];
   const live = selected?.runtimes.filter((runtime) => runtime.status !== "disabled") ?? [];
   const active = selected?.runtimes.some((runtime) => runtime.status === "active") ?? false;
+  const presenceOf = (row: RosterRow): "on" | "off" => (row.online === true ? "on" : "off");
   const runtimeLabel = (row: RosterRow): { text: string; tone: "accent" | "warn" | "muted" } => {
+    if (row.deploymentToken) return { text: "no runtime", tone: "muted" };
     if (row.source === "deployment") {
-      return row.online === false
-        ? { text: "offline", tone: "muted" }
-        : { text: "online", tone: "accent" };
+      return row.online === true
+        ? { text: "online", tone: "accent" }
+        : { text: "offline", tone: "muted" };
     }
-    if (row.runtimes.some((runtime) => runtime.status === "active")) return { text: row.online === false ? "offline" : "online", tone: row.online === false ? "muted" : "accent" };
+    if (row.runtimes.some((runtime) => runtime.status === "active")) {
+      return row.online === true
+        ? { text: "online", tone: "accent" }
+        : { text: "offline", tone: "muted" };
+    }
     if (row.runtimes.some((runtime) => runtime.status === "pending")) return { text: "pending runtime", tone: "warn" };
     if (row.enrollment?.status === "ready") return { text: "link ready", tone: "warn" };
     return { text: "needs setup", tone: "muted" };
@@ -322,7 +329,7 @@ export function AdminAgents() {
   const loading = !consoleData || !adminData;
 
   return (
-    <div className="admin-page" data-testid="admin-agents">
+    <div className="admin-page admin-page-fill" data-testid="admin-agents">
       <AdminPageHead
         title="agents"
         subtitle="Agent identities, directory profiles, runtimes and onboarding."
@@ -360,19 +367,6 @@ export function AdminAgents() {
             placeholder="search agents"
             searchTestId="admin-agent-search"
             count={visibleRows.length}
-            footer={
-              deploymentServiceAccounts.length > 0 ? (
-                <details className="admin-deploy-note" data-testid="deployment-service-accounts">
-                  <summary>deployment service accounts ({deploymentServiceAccounts.length})</summary>
-                  {deploymentServiceAccounts.map((account) => (
-                    <p className="settings-hint" key={account.id}>
-                      <strong>{account.id}</strong> — named by the deployment, not this console; revoke it by
-                      removing it from <code>AVIARY_SERVICE_ACCOUNTS</code>.
-                    </p>
-                  ))}
-                </details>
-              ) : undefined
-            }
           >
             {visibleRows.length === 0 ? (
               <div className="admin-list-empty">
@@ -387,7 +381,13 @@ export function AdminAgents() {
                 return (
                   <AdminListRow
                     key={row.id}
-                    avatar={{ name: row.name, seed: row.id, hue: row.hue, image: row.avatar }}
+                    avatar={{
+                      name: row.name,
+                      seed: row.id,
+                      hue: row.hue,
+                      image: row.avatar,
+                      presence: presenceOf(row),
+                    }}
                     title={row.name}
                     subtitle={`${row.id}${row.profile?.role ? ` · ${row.profile.role}` : ""}`}
                     badges={
@@ -411,7 +411,13 @@ export function AdminAgents() {
           {selected ? (
             <div className="admin-detail" data-testid="agent-editor">
               <AdminDetailHeader
-                avatar={{ name: selected.name, seed: selected.id, hue: selected.hue, image: selected.avatar }}
+                avatar={{
+                  name: selected.name,
+                  seed: selected.id,
+                  hue: selected.hue,
+                  image: selected.avatar,
+                  presence: presenceOf(selected),
+                }}
                 title={selected.name}
                 meta={
                   <>
@@ -499,9 +505,11 @@ export function AdminAgents() {
                 title="runtime & onboarding"
                 icon="cpu"
                 description={
-                  selected.source === "deployment"
-                    ? "Configured by the deployment roster; it needs no enrollment or onboarding link."
-                    : "A one-time onboarding link lets the agent deploy the plugin, store its runtime credentials at 0600 and check its first Aviary call on its own."
+                  selected.deploymentToken
+                    ? "This account is named by the deployment's service-account token. It has no runtime and needs no onboarding link."
+                    : selected.source === "deployment"
+                      ? "This agent is declared in the deployment roster; its runtime is managed by the deployment and it needs no onboarding link."
+                      : "A one-time onboarding link lets the agent deploy the plugin, store its runtime credentials at 0600, connect, test its first Aviary call, set its avatar and announce itself in a new Aviary chat."
                 }
               >
                 {selected.source === "registry" ? (
@@ -578,8 +586,9 @@ export function AdminAgents() {
                         <p className="settings-hint">
                           temporary, single-use, expires {new Date(link.expiresAt).toLocaleString()}. give
                           this link to the agent; it installs the plugin first, then claims the link for
-                          runtime credentials at 0600 and checks its first Aviary call. a failed install
-                          leaves the link unused so it can be retried.
+                          runtime credentials at 0600, connects, tests its first Aviary call, sets its
+                          avatar and announces itself in a new Aviary chat with the administrator. a
+                          failed install leaves the link unused so it can be retried.
                         </p>
                         <input readOnly value={link.link} aria-label="agent onboarding link" data-testid="enroll-link" />
                         <div className="admin-form-actions">
@@ -592,30 +601,27 @@ export function AdminAgents() {
                     )}
                   </>
                 ) : (
-                  <p className="settings-hint">Managed by the deployment roster.</p>
+                  <p className="settings-hint">
+                    {selected.deploymentToken
+                      ? "The token's trust is the service account switch below."
+                      : "Runtime status is shown on its avatar and badges."}
+                  </p>
                 )}
               </AdminSection>
 
               <AdminSection
                 title="service account"
                 icon="key"
-                description="A trusted agent administers Aviary through the admin API with the runtime token it already holds: it sets access & interests, profiles, agents and grants. People, sign-in links and trust stay with human administrators."
+                description="A trusted agent administers Aviary through the admin API with the token it already holds: it sets access & interests, profiles, agents and grants. People, sign-in links and this trust switch stay with human administrators."
               >
-                {selected.source === "registry" ? (
-                  <SwitchRow
-                    label={`${selected.name} is a service account`}
-                    checked={Boolean(selected.serviceAccount)}
-                    disabled={busy}
-                    onChange={(next) => void setTrust(next)}
-                    ariaLabel={`${selected.name} is a service account`}
-                    testId="agent-service-account"
-                  />
-                ) : (
-                  <p className="settings-hint">
-                    This agent comes from the deployment roster, so the deployment names its trust (
-                    <code>AVIARY_SERVICE_ACCOUNTS</code>), not this console.
-                  </p>
-                )}
+                <SwitchRow
+                  label={`${selected.name} is a service account`}
+                  checked={Boolean(selected.serviceAccount)}
+                  disabled={busy}
+                  onChange={(next) => void setTrust(next)}
+                  ariaLabel={`${selected.name} is a service account`}
+                  testId="agent-service-account"
+                />
               </AdminSection>
             </div>
           ) : (

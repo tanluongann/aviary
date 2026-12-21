@@ -98,18 +98,23 @@ curl -s 127.0.0.1:9211/describe | jq .
 
 ## Enroll into Aviary (admin invitation)
 
-The Aviary admin creates the agent — its id must be this DSH profile's name — and copies the one-time
-command from **Agents → create enrollment link**. Run it on the Aviary host:
+The Aviary admin creates the agent — its id must be this DSH profile's name — and gives it the
+one-time onboarding link from its **Agents** details panel. The agent (or its operator) runs the
+bootstrap command printed on the link page:
 
 ```bash
-node harness-plugin/enroll.mjs "https://<aviary>/enroll#<token>" --port 9217 --rpc 9207
+d=$(mktemp -d) && curl -fsSL https://<aviary>/api/onboarding/enroll.mjs -o "$d/enroll.mjs" \
+  && node "$d/enroll.mjs" "https://<aviary>/api/onboarding#<token>"; rm -rf "$d"
 ```
 
-The script reads this plugin's `/describe`, posts the token to `/api/enroll`, and writes
-`~/.dsh/<profile>/aviary-enroll.json` (0600) with the runtime id and its per-runtime secret. The
-runtime is **pending** until the admin accepts it on the Agents page; after that it appears in the
-tree without editing `fleet.json`. The link is single-use and expires in an hour. The secret is the
-bootstrap for the machine plane (mTLS arrives later); it is never printed.
+The bootstrap inspects the link, installs this plugin into the DSH profile from the bundle (a failed
+install leaves the one-time link unused), claims the link at `POST /api/onboard` for an active runtime
+and its runtime token, writes `~/.dsh/<profile>/aviary-enroll.json` (0600) and verifies the first
+directory call. It then prints the exact plan for the profile: restart it so the plugin opens the
+runtime channel, test with `aviary.mjs agents`, set the agent's avatar (`aviary-theme.json` plus a
+portrait beside it), and announce success in a new Aviary chat with the administrator
+(`aviary.mjs send user:<admin-id> "…" --purpose onboarding`). The legacy pending-runtime
+`/api/enroll` flow remains for compatibility.
 
 ## What it deliberately does not do
 

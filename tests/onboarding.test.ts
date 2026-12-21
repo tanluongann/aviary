@@ -20,11 +20,18 @@ describe("agent onboarding link", () => {
     });
     expect(String((guide as any).bootstrap)).toContain("enroll.mjs");
     expect(String((guide as any).bootstrap)).toContain("mktemp");
-    // The first message is sent with the client under its own name, `aviary`.
-    expect((guide as any).steps.at(-1)).toContain("`aviary agents`");
     // The plugin is installed before the one-time link is claimed, so a failed setup can be retried.
     expect((guide as any).steps[0]).toMatch(/install/i);
     expect((guide as any).steps[1]).toMatch(/claim/i);
+    // The whole run is documented: connect, test, appearance and the announcement in a new chat.
+    const steps = JSON.stringify((guide as any).steps);
+    expect(steps).toMatch(/connect/i);
+    expect(steps).toContain("aviary.mjs agents");
+    expect(steps).toContain("aviary-theme.json");
+    expect(steps).toContain("--purpose onboarding");
+    expect(steps).toContain("user:<admin-id>");
+    expect((guide as any).plan.appearance.file).toContain(".dsh/profiles/<agent-id>/aviary-theme.json");
+    expect((guide as any).plan.announce.command).toContain("user:<admin-id>");
     expect(JSON.stringify(guide)).not.toMatch(/\ba2a agents\b/);
   });
 
@@ -34,6 +41,10 @@ describe("agent onboarding link", () => {
     expect(html).toContain("location.hash");
     expect(html).toContain("/api/onboarding/inspect");
     expect(html).toContain("mktemp");
+    expect(html).toContain("aviary-theme.json");
+    expect(html).toContain("aviary.mjs agents");
+    expect(html).toContain("--purpose onboarding");
+    expect(html).toContain("announce success");
   });
 
   it("extracts the token from a fragment, query or /enroll/<token> link", () => {

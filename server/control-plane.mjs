@@ -376,29 +376,64 @@ export function createControlPlane({
 
   /**
    * A service account is an agent principal that holds the deployment administrator role: its runtime
-   * token may call the administration API. Only a registry agent can carry it here — an agent of the
-   * deployment roster is trusted by the deployment (`AVIARY_SERVICE_ACCOUNTS`), not by this store.
+   * token may call the administration API. Every agent can carry the flag — a registry agent created
+   * in the console or an agent declared by the deployment roster. A deployment agent has no registry
+   * record here, so a principal is created the first time a human decides its trust; the deployment
+   * roster stays untouched.
    */
   const isServiceAccount = (state, agentId) => {
     const principal = state.principals.find((entry) => entry.id === agentId && entry.kind === "agent");
     return principal?.status === "active" && principal.role === "admin";
   };
 
+  /** The console's trust bit, or undefined when this id has never had a principal recorded here. */
+  const agentServiceAccount = (agentId) => {
+    const state = read();
+    const principal = state.principals.find((entry) => entry.id === agentId && entry.kind === "agent");
+    return principal ? principal.status === "active" && principal.role === "admin" : undefined;
+  };
+
   /** Grant or revoke an agent's service account; the audit line names who decided. */
-  const setServiceAccount = ({ agentId, serviceAccount, actor = "admin" }) => {
+  const setServiceAccount = ({ agentId, serviceAccount, actor = "admin", allowExternal = false, name }) => {
     const state = read();
     const agent = state.agents.find((entry) => entry.id === agentId);
-    if (!agent) throw Object.assign(new Error("no such agent"), { status: 404 });
-    const principal = state.principals.find((entry) => entry.id === agentId && entry.kind === "agent");
-    if (!principal) throw Object.assign(new Error("this agent has no principal"), { status: 409 });
+    if (!agent && !allowExternal) throw Object.assign(new Error("no such agent"), { status: 404 });
+    let principal = state.principals.find((entry) => entry.id === agentId && entry.kind === "agent");
     const next = serviceAccount === true;
-    const changed = (principal.role === "admin") !== next;
+    if (!principal) {
+      principal = {
+        id: agentId,
+        kind: "agent",
+        displayName: String(name || agent?.name || agentId).slice(0, 200),
+        role: next ? "admin" : "member",
+        status: "active",
+        createdAt: iso(now()),
+      };
+      state.principals.push(principal);
+      write(state);
+      audit(next ? "agent.service_account.grant" : "agent.service_account.revoke", String(actor), agentId, {});
+      const summary = agent ? { ...agent, serviceAccount: next } : { id: agentId, ...(name ? { name } : {}), serviceAccount: next };
+      return { agent: summary, changed: true };
+    }
+    const changed = (principal.role === "admin") !== next || principal.status !== "active";
     if (changed) {
       principal.role = next ? "admin" : "member";
+      principal.status = "active";
       write(state);
       audit(next ? "agent.service_account.grant" : "agent.service_account.revoke", String(actor), agentId, {});
     }
-    return { agent: { ...agent, serviceAccount: next }, changed };
+    const summary = agent ? { ...agent, serviceAccount: next } : { id: agentId, ...(name ? { name } : {}), serviceAccount: next };
+    return { agent: summary, changed };
+  };
+
+  /** The human administrator an onboarding agent should announce itself to, if one exists. */
+  const announceTarget = (state, enrollment) => {
+    const findHuman = (id) => state.principals.find((entry) => entry.id === id && entry.kind === "user" && entry.status === "active");
+    const creator = findHuman(enrollment?.createdBy);
+    if (creator) return creator.id;
+    const bootstrap = state.bootstrap?.adminId ? findHuman(state.bootstrap.adminId) : undefined;
+    if (bootstrap) return bootstrap.id;
+    return state.principals.find((entry) => entry.kind === "user" && entry.role === "admin" && entry.status === "active")?.id;
   };
 
   /** The latest onboarding link's public state (never its token): waiting, used, expired or revoked. */
@@ -479,10 +514,12 @@ export function createControlPlane({
     else if (enrollment.usedAt) status = "used";
     else if (Number(enrollment.expiresAt) <= now()) status = "expired";
     else if (!agent || agent.status !== "active") status = "unavailable";
+    const announce = announceTarget(state, enrollment);
     return {
       valid: status === "ready",
       status,
       ...(agent ? { agent: { id: agent.id, name: agent.name } } : {}),
+      ...(announce ? { announce: { kind: "human", id: announce } } : {}),
       expiresAt: enrollment.expiresAt,
     };
   };
@@ -558,7 +595,13 @@ export function createControlPlane({
     enrollment.usedAt = iso(now());
     write(state);
     audit("runtime.enroll", agent.id, agent.id, { runtimeId: id, host: row.host, port, rpc, activated: activate });
-    return { agent: { id: agent.id, name: agent.name }, runtime: publicRuntime(row), secret };
+    const announce = announceTarget(state, enrollment);
+    return {
+      agent: { id: agent.id, name: agent.name },
+      runtime: publicRuntime(row),
+      secret,
+      ...(announce ? { announce: { kind: "human", id: announce } } : {}),
+    };
   };
 
   const acceptRuntime = (runtimeId, actor = "admin") => {
@@ -713,6 +756,7 @@ export function createControlPlane({
     removeGrant,
     createAgent,
     setServiceAccount,
+    agentServiceAccount,
     adminAgents,
     createEnrollment,
     inspectEnrollment,

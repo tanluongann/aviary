@@ -44,7 +44,7 @@ import {
   revokeTokens,
   verifyToken as verifyRuntimeToken,
 } from "./runtime-tokens.mjs";
-import { onboardingGuide, onboardingPageHtml, readPluginBundle } from "./onboarding.mjs";
+import { onboardingGuide, onboardingPageHtml, onboardingPlan, readPluginBundle } from "./onboarding.mjs";
 import { createMailer, formatExpiry, minutesSetting } from "./mail.mjs";
 import { adminGuide } from "./admin-guide.mjs";
 import { createOidc, parseCookies, safeReturnTo, serializeCookie } from "./oidc.mjs";
@@ -104,14 +104,20 @@ if (String(process.env.AVIARY_EMAIL_BACKEND ?? "").trim() && !MAILER.enabled) {
 }
 const AGENT_ONBOARDING_TTL_MS =
   minutesSetting(process.env.AVIARY_AGENT_ONBOARDING_TTL_MINUTES, 60, 5, 24 * 60) * 60 * 1000;
-// Service accounts: the deployment names its own by token hash in the environment, so nothing in the
-// configuration can authenticate anyone and no API call can create or change one. A human
-// administrator grants the other kind — an agent's own principal — in the console.
+// Service accounts: the deployment names token accounts by hash in the environment, so nothing in
+// the configuration can authenticate anyone. Every agent's trust switch, including those accounts',
+// lives in the console and is decided by a human administrator.
 const SERVICE_ACCOUNTS = readServiceAccounts();
 
-/** Whether an id already names someone: a control-plane principal or an agent of the deployment roster. */
-function knownPrincipalId(id) {
-  if (controlPlane.findById(id)) return true;
+/**
+ * Whether an id already names a real agent or person: a human principal, a registry agent or an agent
+ * of the deployment roster. A deployment token account may have its own agent principal (created when
+ * a human toggles its trust in the console), which is not a shadowed identity.
+ */
+function realAgentOrPersonId(id) {
+  const state = controlPlane.snapshot();
+  if (state.principals.some((entry) => entry.id === id && entry.kind === "user")) return true;
+  if (state.agents.some((entry) => entry.id === id)) return true;
   try {
     return [...fleet().dsh, ...fleet().other].some((agent) => agent.id === id);
   } catch {
@@ -119,9 +125,14 @@ function knownPrincipalId(id) {
   }
 }
 
-/** The deployment service accounts in force; one that would shadow an agent or a person is not one. */
+/** The deployment token accounts in force; one that would shadow a real agent or person is not one. */
 function deploymentServiceAccounts() {
-  return SERVICE_ACCOUNTS.filter((account) => !knownPrincipalId(account.agent)).map(({ agent }) => ({ id: agent }));
+  return SERVICE_ACCOUNTS.filter((account) => !realAgentOrPersonId(account.agent)).map(({ agent }) => ({ id: agent }));
+}
+
+/** Whether a deployment token account is a service account in force (console override wins). */
+function deploymentTokenServiceAccount(id) {
+  return controlPlane.agentServiceAccount(id) ?? true;
 }
 
 /**
@@ -132,7 +143,7 @@ function deploymentServiceAccounts() {
 function runtimeRecordFor(token) {
   const record = authenticateToken(token, { serviceAccounts: SERVICE_ACCOUNTS });
   if (!record?.serviceAccount) return record;
-  if (knownPrincipalId(record.agent)) {
+  if (realAgentOrPersonId(record.agent)) {
     console.warn(`aviary: service account "${record.agent}" names an existing agent or person — its token is refused`);
     return undefined;
   }
@@ -140,7 +151,7 @@ function runtimeRecordFor(token) {
 }
 
 /**
- * The administrator behind a bearer, when it is a service account: a deployment account, or the
+ * The administrator behind a bearer, when it is a service account: a deployment token account, or the
  * runtime token of an agent whose principal holds the admin role. Any other bearer names none, so an
  * ordinary agent's token never opens the administration API.
  */
@@ -148,6 +159,7 @@ function serviceAccountFor(token) {
   const record = runtimeRecordFor(token);
   if (!record) return undefined;
   if (record.serviceAccount) {
+    if (!deploymentTokenServiceAccount(record.agent)) return undefined;
     return {
       id: record.agent,
       kind: "agent",
@@ -287,6 +299,12 @@ function a2aAgentRows() {
       ...(agent.hue !== undefined ? { hue: agent.hue } : {}),
       online: a2aAgentOnline(agent.id),
     });
+  }
+  // Deployment token accounts are agent principals too: list them in the directory and matrix with
+  // no runtime, so their trust and edges are managed in the same console as every other agent.
+  for (const account of deploymentServiceAccounts()) {
+    if (byId.has(account.id)) continue;
+    byId.set(account.id, { id: account.id, name: account.id, online: a2aAgentOnline(account.id) });
   }
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
@@ -1643,7 +1661,20 @@ const server = createServer(async (req, res) => {
     if (url.pathname === "/api/onboarding/inspect") {
       if (req.method !== "POST") return json(res, 405, { error: "use POST" });
       const body = (await readJson(req, 16 * 1024)) ?? {};
-      return json(res, 200, controlPlane.inspectEnrollment({ token: String(body.token ?? "") }));
+      const inspected = controlPlane.inspectEnrollment({ token: String(body.token ?? "") });
+      if (!inspected.valid || !inspected.agent) return json(res, 200, inspected);
+      const plan = onboardingPlan({
+        publicUrl: PUBLIC_URL,
+        agentId: inspected.agent.id,
+        agentName: inspected.agent.name,
+        adminId: inspected.announce?.id,
+      });
+      return json(res, 200, {
+        ...inspected,
+        connect: plan.connect,
+        appearance: plan.appearance,
+        announce: { ...plan.announce, ...(inspected.announce ? { to: inspected.announce } : {}) },
+      });
     }
     // The bootstrap fetches the plugin bundle with the onboarding token before claiming the link, so a
     // failed install never consumes the one-time link. Inspecting does not consume it either.
@@ -1674,6 +1705,28 @@ const server = createServer(async (req, res) => {
         // one live runtime per agent: retire old channel tokens before minting the new one
         revokeTokens(result.agent.id);
         const { token: runtimeToken } = issueToken({ agent: result.agent.id, runtime: result.runtime.id });
+        const plan = onboardingPlan({
+          publicUrl: PUBLIC_URL,
+          agentId: result.agent.id,
+          agentName: result.agent.name,
+          adminId: result.announce?.id,
+        });
+        // The onboarding announcement opens a new Aviary chat with the administrator who minted the
+        // link; give that agent→admin edge the one access cell it needs (unless the admin removed it).
+        if (result.announce?.id) {
+          try {
+            const from = { kind: "agent", id: result.agent.id };
+            const to = { kind: "human", id: result.announce.id };
+            if (!A2A_POLICY.cellFor(from, to)) {
+              A2A_POLICY.patch({
+                cell: { from: result.agent.id, to: { kind: "human", id: result.announce.id }, access: true, basis: "agent onboarding announcement" },
+              });
+              controlPlane.audit("a2a.policy.patch", "onboarding", "a2a-policy", { cells: 1, accessOn: 1 });
+            }
+          } catch (error) {
+            console.warn(`aviary: onboarding announcement access was not added — ${error?.message ?? error}`);
+          }
+        }
         controlPlane.audit("agent.onboard", "onboarding", result.agent.id, { runtimeId: result.runtime.id });
         return json(res, 200, {
           contract: 1,
@@ -1690,11 +1743,14 @@ const server = createServer(async (req, res) => {
             package: "dsh-aviary",
             files: `${PUBLIC_URL}/api/onboard/plugin`,
           },
+          connect: plan.connect,
+          appearance: plan.appearance,
+          announce: { ...plan.announce, ...(result.announce ? { to: result.announce } : {}) },
           firstSteps: [
-            "install the harness plugin and write the enrollment file (0600)",
-            "start/restart the plugin so it opens the runtime channel",
-            `GET ${PUBLIC_URL}/api/a2a/runtime/directory with the runtime token`,
-            "run `aviary agents` and send a first message",
+            "restart the harness profile so the plugin loads and opens the runtime channel",
+            `test the channel: ${plan.connect.test}`,
+            `set your avatar: write ${plan.appearance.file} with ${JSON.stringify(plan.appearance.example)} and a portrait image beside it`,
+            `announce success in a new Aviary chat with the administrator: ${plan.announce.command}`,
           ],
         });
       } catch (error) {
@@ -1774,15 +1830,9 @@ const server = createServer(async (req, res) => {
       const agentId = parts[1];
       const findAgent = (id) => {
         if (!id) return undefined;
-        try {
-          const roster = fleet();
-          return (
-            [...roster.dsh, ...roster.other].find((agent) => agent.id === id) ??
-            controlPlane.snapshot().agents.find((agent) => agent.id === id)
-          );
-        } catch {
-          return undefined;
-        }
+        const row = a2aAgentRows().find((agent) => agent.id === id);
+        if (row) return row;
+        return controlPlane.snapshot().agents.find((agent) => agent.id === id);
       };
       const agent = findAgent(agentId);
       if (!agent) return json(res, 404, { error: "no such agent" });
@@ -2089,9 +2139,10 @@ const server = createServer(async (req, res) => {
     /** Who the audit names: a person by id, a service account as `agent:<id>` so the two never blur. */
     const adminActor = principal?.serviceAccount ? `agent:${principal.id}` : principal?.id;
 
-    /** An agent a grant can point at: a deployment roster agent or one created in the console. */
+    /** An agent a grant can point at: a deployment roster agent, a deployment token or one created here. */
     const agentExists = (agentId) => {
       if (controlPlane.adminAgents().agents.some((agent) => agent.id === agentId)) return true;
+      if (deploymentServiceAccounts().some((account) => account.id === agentId)) return true;
       try {
         return [...fleet().dsh, ...fleet().other].some((agent) => agent.id === agentId);
       } catch {
@@ -2620,19 +2671,22 @@ const server = createServer(async (req, res) => {
       const agents = await adminAgentRows();
       return {
         people,
-        agents: agents.map((agent) => ({
-          id: agent.id,
-          name: agent.name,
-          ...(agent.hue !== undefined ? { hue: agent.hue } : {}),
-          ...(agent.avatar ? { avatar: agent.avatar } : {}),
-        })),
+        agents: agents
+          .filter((agent) => !agent.deploymentToken)
+          .map((agent) => ({
+            id: agent.id,
+            name: agent.name,
+            ...(agent.hue !== undefined ? { hue: agent.hue } : {}),
+            ...(agent.avatar ? { avatar: agent.avatar } : {}),
+          })),
       };
     };
 
-    /** Fleet rows (deployment config) and registry rows (created here), without double-listing. */
+    /** Fleet rows (deployment config), registry rows (created here) and deployment token accounts. */
     const adminAgentRows = async () => {
+      const rosterAgents = [...fleet().dsh, ...fleet().other];
       const fleetAgents = await Promise.all(
-        [...fleet().dsh, ...fleet().other]
+        rosterAgents
           .filter((agent) => !agent.enrolled)
           .map(async (agent) => {
             const avatar = await adminAgentAvatar(agent);
@@ -2643,7 +2697,7 @@ const server = createServer(async (req, res) => {
               ...(avatar ? { avatar } : {}),
               source: "deployment",
               status: "active",
-              serviceAccount: false,
+              serviceAccount: controlPlane.agentServiceAccount(agent.id) === true,
               runtimes: [],
             };
           }),
@@ -2654,7 +2708,18 @@ const server = createServer(async (req, res) => {
           return { ...agent, ...(avatar ? { avatar } : {}) };
         }),
       );
-      return [...fleetAgents, ...registry];
+      const tokenAccounts = deploymentServiceAccounts()
+        .filter((account) => !rosterAgents.some((agent) => agent.id === account.id))
+        .map((account) => ({
+          id: account.id,
+          name: account.id,
+          source: "deployment",
+          status: "active",
+          serviceAccount: deploymentTokenServiceAccount(account.id),
+          deploymentToken: true,
+          runtimes: [],
+        }));
+      return [...fleetAgents, ...registry, ...tokenAccounts];
     };
 
     if (url.pathname === "/api/admin/people") {
@@ -2800,11 +2865,7 @@ const server = createServer(async (req, res) => {
     if (url.pathname === "/api/admin/agents") {
       requireAdmin();
       if (req.method === "GET") {
-        return json(res, 200, {
-          agents: await adminAgentRows(),
-          // named by the deployment, never changed here: the console shows them so trust is visible
-          deploymentServiceAccounts: deploymentServiceAccounts(),
-        });
+        return json(res, 200, { agents: await adminAgentRows() });
       }
       if (req.method === "POST") {
         const body = (await readJson(req)) ?? {};
@@ -2844,11 +2905,21 @@ const server = createServer(async (req, res) => {
       if (typeof body.serviceAccount !== "boolean") {
         return json(res, 400, { error: "serviceAccount must be true or false" });
       }
+      const agentId = decodeURIComponent(agentTrustRoute[1]);
+      if (!agentExists(agentId)) return json(res, 404, { error: "no such agent" });
+      let agentName = agentId;
+      try {
+        agentName = [...fleet().dsh, ...fleet().other].find((agent) => agent.id === agentId)?.name ?? agentId;
+      } catch {
+        /* a missing roster still leaves the registry and deployment accounts manageable */
+      }
       try {
         const result = controlPlane.setServiceAccount({
-          agentId: decodeURIComponent(agentTrustRoute[1]),
+          agentId,
           serviceAccount: body.serviceAccount,
           actor: adminActor,
+          allowExternal: true,
+          name: agentName,
         });
         return json(res, 200, result);
       } catch (error) {

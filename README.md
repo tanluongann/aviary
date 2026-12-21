@@ -299,8 +299,7 @@ must never make the window go dark.
   mechanism, an agent-readable directory (`GET /api/a2a/runtime/directory`, client `aviary agents`) and a
   separated administration console at `/admin` (a standalone browser page) with a merged roster
   (profiles, runtimes and autonomous agent onboarding links), one combined access & interests matrix
-  (categories + hover summary) and people & grants, with shared list/detail management and avatars. The same administration API is open to a **service account** — an agent principal a person
-  marked trusted, or one the deployment names by token hash — so a trusted agent (or a test harness)
+  (categories + hover summary) and people & grants, with shared list/detail management and avatars. The same administration API is open to a **service account** — any agent a person marked trusted in its details panel (including a deployment token account listed as a no-runtime row) — so a trusted agent (or a test harness)
   sets that configuration with `PATCH /api/admin/a2a/policy` and reads its own contract at
   `GET /api/admin`; people, sign-in links and trust itself stay with a human administrator
   (`docs/MULTI-USER.md` §2.1). There is no peer-to-peer path; A2A, H2A and H2H share the same

@@ -179,11 +179,13 @@ client never receives a row it may not read. A harness's own owner field (aerie'
 harness fact; Aviary maps it where useful and never treats it as the grant.
 
 **The administration API is open to service accounts.** A *service account* is an agent principal that
-holds the deployment `admin` role: it calls `/api/admin/*` with the token it already holds. A person
-grants it in the console (Agents → *service account*), or the deployment names one by token hash
-(`AVIARY_SERVICE_ACCOUNTS=<id>=<sha256>,…`) for an ops agent or a test harness. It sets configuration —
-the access & interests matrix, roster profiles, agents, runtimes, enrollment and human↔agent grants —
-and never identity or trust: people, their sign-in links and the service-account flag (its own
+holds the deployment `admin` role: it calls `/api/admin/*` with the token it already holds. Every agent
+— registry, deployment roster or deployment token account — carries the same *service account* switch
+in its console details panel; a deployment token account is named by token hash
+(`AVIARY_SERVICE_ACCOUNTS=<id>=<sha256>,…`) for an ops agent or a test harness, appears as an agent
+row with no runtime, and its trust is toggled in the console too. A service account sets configuration
+— the access & interests matrix, roster profiles, agents, runtimes, enrollment and human↔agent grants
+— and never identity or trust: people, their sign-in links and the service-account flag (its own
 included) stay with a human administrator, so no agent can become a person's session or regain trust
 after being demoted. Its writes are audited as `agent:<id>`. `docs/MULTI-USER.md` §2.1.
 
@@ -412,11 +414,15 @@ roster: **the control plane creates the agent, and a runtime attaches to it**, n
    guide at `/api/onboarding`) explains the protocol: the agent claims the link at `POST /api/onboard`,
    downloads the bootstrap script / plugin bundle, installs the harness plugin, writes the runtime token,
    secret and bridge into a 0600 enrollment file (`aviary-enroll.json`), and starts the plugin. The
-   plugin reads that file when explicit bridge/token config is absent.
+   plugin reads that file when explicit bridge/token config is absent. The plan also names the
+   appearance file (`aviary-theme.json`, plus a portrait beside it) and the announcement in a new Aviary
+   chat with the administrator who minted the link (`aviary send user:<admin> … --purpose onboarding`).
 3. Claiming the link **activates** the runtime under the existing agent and mints its channel runtime
    token (older tokens for that agent are revoked); the link is then marked used. The bootstrap confirms
    the first Aviary step by calling the directory with the runtime token, then prints the `aviary` client's next
-   steps. The legacy `POST /api/enroll` with a `/describe` payload remains for compatibility and lands
+   steps (connect/test the channel, set its avatar, announce success). Claiming ensures the
+   agent→administrator access cell exists for that announcement. The legacy `POST /api/enroll` with a
+   `/describe` payload remains for compatibility and lands
    **pending** until an admin accepts it; disabling a runtime stops accepting its token.
 4. Appearance follows the existing rule (§5.7): bytes are copied once per version into the deployment's
    store, so the harness going away leaves the last copy.
@@ -1191,9 +1197,10 @@ palette can toggle the open session's mark.
   **communication hub log** (`data/a2a.db`, `AVIARY_A2A_DB`, with the sharing-matrix policy in
   `data/a2a-policy.json`, `AVIARY_A2A_POLICY`, and the public roster in `data/roster.json`,
   `AVIARY_ROSTER`, 0600) — channel/request state, threads and directory profiles, linked to the
-  harness transcript by ids, and backed up with the data volume. Deployment service accounts are named
-  by token hash in the environment (`AVIARY_SERVICE_ACCOUNTS=<id>=<sha256>,…`), never in a file the
-  API can write. The human's own **notes to self** — self-addressed sessions (§2.8) — are stored
+  harness transcript by ids, and backed up with the data volume. Deployment token accounts have their
+  token hashes named in the environment (`AVIARY_SERVICE_ACCOUNTS=<id>=<sha256>,…`), never in a file
+  the API can write; their trust toggles live in the control plane like every other agent's. The
+  human's own **notes to self** — self-addressed sessions (§2.8) — are stored
   beside it (`data/notes.json`, `AVIARY_NOTES`, 0600) together with their attachment blobs
   (`notes-blobs/`, `AVIARY_NOTE_BLOBS`, 0600). The control plane owns identity,
   configuration, appearance copies and the append-only audit (§2.7); those are backed up. Any other
@@ -1246,6 +1253,7 @@ A2A/communication hub log is channel state, not a harness transcript).
 
 | date | decision | why |
 |---|---|---|
+| 2026-12-22 | **Agents console rework: one service-account switch on every agent, presence on the avatar, independent list/detail scrolling, and a complete self-deploy onboarding link.** Every agent row — registry, deployment roster, and deployment token accounts from `AVIARY_SERVICE_ACCOUNTS` (now listed as no-runtime rows) — carries the same service-account toggle in its detail panel, stored in the control plane; the deployment-roster exception and list-footer note are gone. The agents list and detail pane are separate scroll containers under a fixed header. Avatars show the client's reachability dot. The onboarding link/guide/inspect/claim plan covers install, claim, connect, test (`aviary.mjs agents`), appearance (`aviary-theme.json` + portrait), and announcing success to the administrator in a new Aviary chat (`--purpose onboarding`), with the agent→admin access cell ensured at claim. | Feedback: *"The service account management is not clear at all. Shouldn't it be in the agent details panel? Or as a separate page?"*; *"The deployment roster message is confusing, and I don't like the logic, shouldn't all agent service account be managed in the console?"*; *"Can we see the agent connection status same as in the client on the avatar?"*; *"Can we fix the scrolling of agents list and agents details? Now they scroll eachother"*; *"An onboarding link, should give the agent all needed info to deploy itself by installing the plugin, connect, test, set its avatar, announce the success in a new aviary channel..."* |
 | 2026-12-21 | **The UI treats a note as a regular session too.** Notes render through the same components as a chat's sessions: `SessionRow` in the rail (the newest excerpt as its meta line), `SessionDetail` with the signed-in person — avatar and name over `notes to self` — as the header identity and the ordinary header, toolbar and meta layout, and the standard `ContentHome` in the content panel (person hero, title rename, tags, files, colour, delete); the separate `NoteRow` and `NoteHome` components are gone. The command palette lists notes in the **sessions** group (`you · time`) beside chats, and **Your page** sits with the actions. Notes keep their privacy and fleet exclusions (no status, model, context, approvals, close, pin, unread, probes or read marks). | Feedback: *"Even in the UI, the notes should be like regular sessions"* — once the data model and pipeline were unified, the remaining bespoke note chrome was the only place notes still behaved like a separate feature |
 | 2026-12-21 | **A note to self is a self-addressed session (sender = recipient = the signed-in human) on the standard session pipeline.** The bridge exposes notes through a principal-scoped self source (`GET/POST /api/self/sessions`, `GET /api/self/sessions/:id`, `POST …/messages`, `GET …/artifacts`) with canonical `Session` shape, `sender`/`recipient` parties and item `sender`; storage stays the per-principal 0600 `notes.json`/`notes-blobs` with `/api/notes/:id` PATCH/DELETE for rename/tags/delete. The client drops its separate notes loader/state and runs notes under `note:notes` through the shared list poll/wake/online/cache, detail retries/transcript cache, and outbox/resend paths; probes, read marks, unread, pins and close stay fleet-only, and notes remain invisible to other people, admins and the agents roster. | Feedback: *"I don't think it should have it's own logic, a note is a session with both the same user a sender and recipient, shouldn't be totally separated"* — the mobile "could not read notes" failures came from the parallel notes loader having no retry/poll/cache while chats recovered through the session pipeline |
 | 2026-12-21 | **The signed-out door also offers an emailed six-digit sign-in code.** `POST /api/auth/email-otp/send-verification-otp` (Better Auth email-OTP) mails a 6-digit single-use code valid 10 minutes (5 attempts, hashed at rest) through SES only when the address belongs to an active Aviary person; anyone else gets the same generic answer and no email. `POST /api/auth/sign-in/email-otp` verifies the code, creates the Better Auth user on first sign-in, sets the session cookie and binds the Aviary principal by verified email exactly as a passkey or magic link does. `/api/auth-config` advertises `email` when SES is configured; the sign-in page shows the email form beside the passkey/social doors. Admin-minted one-time links remain unchanged. | Feedback: *"For login, can we add more than passkey? I'm not able to login to the MacOS app (1password won't pop up)"* — an unsigned desktop shell has no platform-passkey sheet, and the emailed code works in the app's own window with no OS prompt |

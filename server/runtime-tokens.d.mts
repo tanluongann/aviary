@@ -9,7 +9,7 @@ export interface RuntimeTokenRecord {
   revokedAt: string | null;
 }
 
-/** A deployment service account: an administrator with no runtime, named by its token hash. */
+/** A deployment token account: no runtime, named by its token hash; its trust is console-managed. */
 export interface ServiceAccountRecord {
   agent: string;
   runtime: "service";

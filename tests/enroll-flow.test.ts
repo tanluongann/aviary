@@ -44,6 +44,7 @@ function startServer({ pluginFails = false } = {}) {
         valid: true,
         status: "ready",
         agent: { id: "scout", name: "Scout" },
+        announce: { kind: "human", id: "avery" },
         expiresAt: Date.now() + 3600_000,
       });
     }
@@ -62,6 +63,14 @@ function startServer({ pluginFails = false } = {}) {
         agent: { id: "scout", name: "Scout" },
         bridge: origin,
         runtime: { id: "dsh-scout", token: "avr_test", secret: "shh", status: "active" },
+        appearance: {
+          example: { hue: 210, avatar: { initials: "S", image: "avatar.png" } },
+        },
+        announce: {
+          to: { kind: "human", id: "avery" },
+          purpose: "onboarding",
+          text: "Scout is online in Aviary.",
+        },
       });
     }
     if (url.pathname === "/api/a2a/runtime/directory") {
@@ -128,6 +137,22 @@ describe("agent bootstrap ordering", () => {
       const parsed = JSON.parse(result.stdout);
       expect(parsed.plugin).toContain("installed at");
       expect(parsed.firstStep.ok).toBe(true);
+      // the self-deploy plan names the appearance file and the announcement in a new admin chat
+      expect(parsed.appearance.file).toBe(join(profileDir, "aviary-theme.json"));
+      expect(parsed.appearance.example).toMatchObject({ avatar: { initials: "S", image: "avatar.png" } });
+      expect(parsed.announce).toMatchObject({
+        to: { kind: "human", id: "avery" },
+        purpose: "onboarding",
+        text: "Scout is online in Aviary.",
+      });
+      expect(parsed.announce.command).toContain("send user:avery");
+      expect(parsed.announce.command).toContain("--purpose onboarding");
+      expect(parsed.announce.command).toContain(join(dshHome, "scout", "aviary.mjs"));
+      const steps = parsed.nextSteps.join("\n");
+      expect(steps).toContain("restart the harness profile");
+      expect(steps).toContain("test the channel");
+      expect(steps).toContain("set your avatar");
+      expect(steps).toContain("announce success");
 
       const enrolled = JSON.parse(readFileSync(join(profileDir, "aviary-enroll.json"), "utf8"));
       expect(enrolled).toMatchObject({

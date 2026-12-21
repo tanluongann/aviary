@@ -64,6 +64,17 @@ claiming it at `POST /api/onboard`: a missing DSH profile or failed plugin insta
 link unused and retryable. The console shows the latest link's state (`ready|used|expired|revoked`)
 without exposing its token; `AVIARY_AGENT_ONBOARDING_TTL_MINUTES` sets the lifetime (60 by default).
 
+**2026-12-22: the onboarding link is the whole self-deploy run.** The lead, guide, inspect and claim
+responses now carry the full plan: connect the plugin, test the channel (`aviary.mjs agents`), set the
+agent's appearance (`aviary-theme.json` plus a portrait beside it), and announce success in a new
+Aviary chat with the administrator (`aviary.mjs send user:<admin-id> … --purpose onboarding`). The
+claim response names the administrator who minted the link as `announce.to`; claiming ensures the
+agent→administrator access cell exists so the announcement is admitted, while the existing admin role
+already gives the administrator the read grant on the new agent. `enroll.mjs` prints the exact paths
+and command for the profile it installed into. The agent's console row now carries the client's
+presence dot (green reachable / red disconnected), and the agents page scrolls its list and detail
+pane independently.
+
 **2026-12-10: identity moved into Aviary (Better Auth).** The primary human provider is now
 **Better Auth over SQLite** (`AVIARY_AUTH=better`): passkeys are created and asserted on Aviary's own
 origin (1Password saves them for the site), the admin People page mints one-time 10-minute **magic
@@ -231,17 +242,21 @@ person's console any more. A **service account** is an agent principal that hold
 `Authorization: Bearer <token>`. There is no second auth system — it is the same principal, the same
 role and the same `requireAdmin()` the console uses.
 
-Two ways to become one:
+**One trust switch, in the agent's details panel, for every agent.** A human administrator ticks
+*service account* on any agent row — a registry agent created in the console, an agent declared by the
+deployment roster, or a deployment token account. The switch sets that agent principal's `admin` role
+(creating the principal on first toggle for an agent that has no registry record). The audit line
+names the person (`agent.service_account.grant` / `.revoke`).
 
-| kind | how | revoked by |
-|---|---|---|
-| **granted** | a human administrator ticks *service account* on the agent (Agents → the agent). Registry agents only: an agent of the deployment roster has no principal to carry the role. | the same tick. The audit line names the person (`agent.service_account.grant` / `.revoke`). |
-| **deployment** | the deployment names it by **token hash**: `AVIARY_SERVICE_ACCOUNTS=<id>=<sha256>,…`. It has no runtime and no harness — the shape for an ops agent or a test harness. | removing the entry. No API call can create, change or list-and-edit one. |
-
-The token of a deployment account never appears in configuration, a repository or an audit line: only
-its SHA-256 does, exactly like runtime tokens and external peers. An id that already names an agent
-or a person is refused outright, so a deployment account can never shadow a real agent. A malformed
-list names no account and is reported at startup — it fails closed.
+A **deployment token account** is still named by **token hash** in the environment
+(`AVIARY_SERVICE_ACCOUNTS=<id>=<sha256>,…`) — it has no runtime and no harness, the shape for an ops
+agent or a test harness — but it appears in the console as an agent row like any other and its trust
+is toggled there too. The environment supplies the credential hash; revoking through the console
+records that decision in the control plane so the token stops opening `/api/admin/*` without editing
+the deployment. The token of a deployment account never appears in configuration, a repository or an
+audit line: only its SHA-256 does, exactly like runtime tokens and external peers. An id that already
+names a real agent or a person is refused outright, so a deployment account can never shadow one. A
+malformed list names no account and is reported at startup — it fails closed.
 
 **What a service account may set** is configuration: the access & interests matrix (the channel, the
 never-share topics, cells addressed by their participants), roster profiles, agents, enrollment links,

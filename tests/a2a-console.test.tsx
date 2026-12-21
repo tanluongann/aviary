@@ -252,10 +252,14 @@ describe("AdminAgents", () => {
       "src",
       "/api/agents/dusk/avatar?v=7",
     );
+    // the console carries the client's presence dot: dusk is online, willow is offline
+    expect(row.querySelector(".presence")).toHaveClass("dot-on");
+    const offline = await screen.findByTestId("agent-row-willow");
+    expect(offline.querySelector(".presence")).toHaveClass("dot-off");
   });
 
-  it("turns an agent into a service account and back, and shows the deployment's own read-only", async () => {
-    let trusted = false;
+  it("manages the service account switch on every agent in the details panel", async () => {
+    const trusted: Record<string, boolean> = { dusk: false, willow: false, ops: true };
     const calls: Array<{ url: string; method: string; body: any }> = [];
     vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
       const url = String(input);
@@ -264,15 +268,28 @@ describe("AdminAgents", () => {
       if (url === "/api/admin/a2a/console") return jsonResponse(consoleData());
       if (url === "/api/admin/agents" && init?.method === undefined) {
         return jsonResponse({
-          agents: adminAgents().agents.map((agent) =>
-            agent.id === "dusk" ? { ...agent, serviceAccount: trusted } : { ...agent, serviceAccount: false },
-          ),
-          deploymentServiceAccounts: [{ id: "ops" }],
+          agents: [
+            ...adminAgents().agents.map((agent) => ({
+              ...agent,
+              serviceAccount: trusted[agent.id] ?? false,
+            })),
+            {
+              id: "ops",
+              name: "ops",
+              source: "deployment",
+              status: "active",
+              serviceAccount: trusted.ops,
+              deploymentToken: true,
+              runtimes: [],
+            },
+          ],
         });
       }
-      if (url === "/api/admin/agents/dusk" && init?.method === "PATCH") {
-        trusted = Boolean(body.serviceAccount);
-        return jsonResponse({ agent: { id: "dusk", serviceAccount: trusted }, changed: true });
+      const patch = url.match(/^\/api\/admin\/agents\/([^/]+)$/);
+      if (patch && init?.method === "PATCH") {
+        const id = decodeURIComponent(patch[1]);
+        trusted[id] = Boolean(body.serviceAccount);
+        return jsonResponse({ agent: { id, serviceAccount: trusted[id] }, changed: true });
       }
       return jsonResponse({});
     });
@@ -280,15 +297,10 @@ describe("AdminAgents", () => {
     render(<AdminAgents />);
     const toggle = await screen.findByTestId("agent-service-account");
     expect(toggle).not.toBeChecked();
-    expect(screen.getByTestId("deployment-service-accounts")).toHaveTextContent("ops");
-    expect(screen.getByTestId("deployment-service-accounts")).toHaveTextContent("AVIARY_SERVICE_ACCOUNTS");
-    // deployment-roster rows carry no toggle: their trust is the deployment's
-    fireEvent.click(screen.getByTestId("agent-row-willow"));
-    await waitFor(() => expect(screen.queryByTestId("agent-service-account")).toBeNull());
-    expect(screen.getByText(/names its trust/)).toBeInTheDocument();
+    expect(screen.queryByTestId("deployment-service-accounts")).toBeNull();
 
-    fireEvent.click(screen.getByTestId("agent-row-dusk"));
-    fireEvent.click(await screen.findByTestId("agent-service-account"));
+    // a registry agent can be made a service account and back
+    fireEvent.click(toggle);
     await waitFor(() =>
       expect(calls.find((call) => call.url === "/api/admin/agents/dusk" && call.method === "PATCH")?.body).toEqual({
         serviceAccount: true,
@@ -306,6 +318,27 @@ describe("AdminAgents", () => {
     );
     expect(await screen.findByText("service account revoked")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId("agent-service-account")).not.toBeChecked());
+
+    // a deployment-roster agent has the same switch — no deployment-only message any more
+    fireEvent.click(screen.getByTestId("agent-row-willow"));
+    const willowToggle = await screen.findByTestId("agent-service-account");
+    expect(willowToggle).not.toBeChecked();
+    expect(screen.queryByText(/names its trust/)).toBeNull();
+    fireEvent.click(willowToggle);
+    await waitFor(() =>
+      expect(calls.find((call) => call.url === "/api/admin/agents/willow" && call.method === "PATCH")?.body).toEqual({
+        serviceAccount: true,
+      }),
+    );
+    expect(await screen.findByText("service account granted")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("agent-service-account")).toBeChecked());
+    expect(screen.getByTestId("agent-row-willow")).toHaveTextContent("service account");
+
+    // a deployment token account is a row like any other, not a read-only note in the list footer
+    fireEvent.click(screen.getByTestId("agent-row-ops"));
+    expect(await screen.findByTestId("agent-service-account")).toBeChecked();
+    expect(screen.getByTestId("agent-row-ops")).toHaveTextContent("service account");
+    expect(screen.queryByTestId("deployment-service-accounts")).toBeNull();
   });
 });
 

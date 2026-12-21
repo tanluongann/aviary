@@ -228,7 +228,7 @@ export function PeoplePage({ onClose, embedded = false }: { onClose: () => void;
   };
 
   const page = (
-    <div className="admin-page" data-testid="people">
+    <div className={`admin-page${embedded ? " admin-page-fill" : ""}`} data-testid="people">
       <AdminPageHead
         title="users"
         subtitle="Who can sign in, their role, and which agents each person can access."

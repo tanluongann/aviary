@@ -570,8 +570,10 @@ export interface AdminAgentRow {
   avatar?: string;
   status: "active" | "disabled";
   source: "deployment" | "registry";
-  /** True when the agent is a service account: its runtime token may call the administration API. */
+  /** True when the agent is a service account: the token it already holds may call the administration API. */
   serviceAccount?: boolean;
+  /** A deployment token account named by `AVIARY_SERVICE_ACCOUNTS`; it has no runtime. */
+  deploymentToken?: boolean;
   runtimes: AdminRuntime[];
   /** the latest onboarding link for this agent, when one was minted */
   enrollment?: AdminEnrollmentState;
@@ -579,8 +581,6 @@ export interface AdminAgentRow {
 
 export interface AdminAgents {
   agents: AdminAgentRow[];
-  /** Service accounts the deployment named itself (`AVIARY_SERVICE_ACCOUNTS`); read-only here. */
-  deploymentServiceAccounts?: Array<{ id: string }>;
 }
 
 /** A one-time agent onboarding link, shown once to the admin. */

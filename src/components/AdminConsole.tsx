@@ -95,7 +95,10 @@ export function AdminConsole({
       </aside>
 
       <main className="admin-main">
-        <div className="admin-content" data-testid={`admin-section-${section}`}>
+        <div
+          className={`admin-content${section === "agents" || section === "users" ? " is-fill" : ""}`}
+          data-testid={`admin-section-${section}`}
+        >
           {section === "overview" ? (
             <AdminOverview onSection={onSection} />
           ) : section === "agents" ? (
