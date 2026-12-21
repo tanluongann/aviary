@@ -340,6 +340,106 @@ describe("AdminAgents", () => {
     expect(screen.getByTestId("agent-row-ops")).toHaveTextContent("service account");
     expect(screen.queryByTestId("deployment-service-accounts")).toBeNull();
   });
+
+  it("disables, re-enables and removes an agent, while deployment agents stay disable-only", async () => {
+    const status: Record<string, "active" | "disabled"> = { dusk: "active", willow: "active", echo: "active" };
+    const removed = new Set<string>();
+    const calls: Array<{ url: string; method: string; body: any }> = [];
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ url, method, body });
+      if (url === "/api/admin/a2a/console") return jsonResponse(consoleData());
+      if (url === "/api/admin/agents" && method === "GET") {
+        return jsonResponse({
+          agents: adminAgents().agents
+            .filter((agent) => !removed.has(agent.id))
+            .map((agent) => ({ ...agent, status: status[agent.id] ?? agent.status })),
+        });
+      }
+      const agentRoute = url.match(/^\/api\/admin\/agents\/([^/]+)$/);
+      if (agentRoute && method === "PATCH") {
+        const id = decodeURIComponent(agentRoute[1]);
+        if (body.status) status[id] = body.status;
+        return jsonResponse({ agent: { id, status: status[id] }, changed: true });
+      }
+      if (agentRoute && method === "DELETE") {
+        const id = decodeURIComponent(agentRoute[1]);
+        removed.add(id);
+        return jsonResponse({ removed: true, id });
+      }
+      return jsonResponse({});
+    });
+
+    render(<AdminAgents />);
+    fireEvent.click(await screen.findByTestId("agent-row-echo"));
+    expect(await screen.findByTestId("onboarding-steps")).toBeInTheDocument();
+
+    // disable and re-enable
+    fireEvent.click(screen.getByTestId("agent-active-toggle"));
+    await waitFor(() =>
+      expect(calls.find((call) => call.url === "/api/admin/agents/echo" && call.method === "PATCH")?.body).toEqual({
+        status: "disabled",
+      }),
+    );
+    expect(await screen.findByText("agent disabled")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("agent-row-echo")).toHaveTextContent("disabled"));
+    expect(screen.getByTestId("agent-active-toggle")).not.toBeChecked();
+
+    fireEvent.click(screen.getByTestId("agent-active-toggle"));
+    await waitFor(() =>
+      expect(calls.filter((call) => call.url === "/api/admin/agents/echo" && call.method === "PATCH").at(-1)?.body).toEqual({
+        status: "active",
+      }),
+    );
+    expect(await screen.findByText("agent enabled")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("agent-active-toggle")).toBeChecked());
+
+    // remove asks for confirmation inline before deleting a registry agent
+    fireEvent.click(screen.getByTestId("agent-remove"));
+    expect(screen.getByRole("group", { name: "remove agent" })).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("agent-remove-cancel"));
+    expect(screen.queryByTestId("agent-remove-confirm")).toBeNull();
+    fireEvent.click(screen.getByTestId("agent-remove"));
+    fireEvent.click(screen.getByTestId("agent-remove-confirm"));
+    await waitFor(() => expect(calls.some((call) => call.url === "/api/admin/agents/echo" && call.method === "DELETE")).toBe(true));
+    expect(await screen.findByText("agent removed")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId("agent-row-echo")).toBeNull());
+
+    // a deployment-roster agent offers disable but no remove button
+    fireEvent.click(screen.getByTestId("agent-row-willow"));
+    expect(await screen.findByTestId("agent-active-toggle")).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-remove")).toBeNull();
+    expect(screen.getByText(/remove it from the deployment roster/)).toBeInTheDocument();
+  });
+
+  it("shows the onboarding link with copy-command and step progress", async () => {
+    const calls: Array<{ url: string; method: string; body: any }> = [];
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ url, method, body });
+      if (url === "/api/admin/a2a/console") return jsonResponse(consoleData());
+      if (url === "/api/admin/agents") return jsonResponse(adminAgents());
+      if (url.endsWith("/agents/echo/enrollments") && method === "POST") {
+        return jsonResponse({ link: "https://aviary.example/api/onboarding#token", expiresAt: Date.now() + 3600_000 }, 201);
+      }
+      return jsonResponse({});
+    });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    render(<AdminAgents />);
+    fireEvent.click(await screen.findByTestId("agent-row-echo"));
+    expect(screen.getByTestId("onboarding-steps")).toHaveTextContent("onboarding link");
+    expect(screen.getByTestId("onboarding-steps")).toHaveTextContent("plugin installed & claimed");
+    fireEvent.click(screen.getByTestId("enroll-echo"));
+    expect(await screen.findByTestId("enroll-link")).toHaveValue("https://aviary.example/api/onboarding#token");
+    fireEvent.click(screen.getByTestId("enroll-copy-command"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining('"https://aviary.example/api/onboarding#token"')));
+    expect(screen.getByText(/give this link to the agent/)).toBeInTheDocument();
+  });
 });
 
 /** A policy endpoint that behaves like the bridge's: GET reads, PATCH applies a targeted edit. */

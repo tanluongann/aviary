@@ -574,6 +574,8 @@ export interface AdminAgentRow {
   serviceAccount?: boolean;
   /** A deployment token account named by `AVIARY_SERVICE_ACCOUNTS`; it has no runtime. */
   deploymentToken?: boolean;
+  /** the directory profile, included here so disabled agents keep it too */
+  profile?: AgentProfile;
   runtimes: AdminRuntime[];
   /** the latest onboarding link for this agent, when one was minted */
   enrollment?: AdminEnrollmentState;

@@ -113,6 +113,15 @@ export function createRosterStore({ storePath = DEFAULT_ROSTER_PATH, now = () =>
     write(state);
     return next;
   };
+  const remove = (id) => {
+    const key = String(id ?? "").trim();
+    if (!key) bad("an agent id is required");
+    const state = read();
+    if (!Object.hasOwn(state.agents, key)) return false;
+    delete state.agents[key];
+    write(state);
+    return true;
+  };
   const replaceAll = (profiles) => {
     if (!isObject(profiles)) bad("profiles must be an object keyed by agent id");
     const state = empty();
@@ -123,5 +132,5 @@ export function createRosterStore({ storePath = DEFAULT_ROSTER_PATH, now = () =>
     write(state);
     return state;
   };
-  return { storePath, snapshot, get, update, replaceAll };
+  return { storePath, snapshot, get, update, remove, replaceAll };
 }

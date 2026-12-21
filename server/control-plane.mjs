@@ -32,6 +32,7 @@ const emptyState = () => ({
   grants: [],
   sessions: {},
   agents: [],
+  agentStates: {},
   enrollments: [],
   runtimes: [],
 });
@@ -61,6 +62,10 @@ export function createControlPlane({
         grants: Array.isArray(value.grants) ? value.grants : [],
         sessions: value.sessions && typeof value.sessions === "object" ? value.sessions : {},
         agents: Array.isArray(value.agents) ? value.agents : [],
+        agentStates:
+          value.agentStates && typeof value.agentStates === "object" && !Array.isArray(value.agentStates)
+            ? value.agentStates
+            : {},
         enrollments: Array.isArray(value.enrollments) ? value.enrollments : [],
         runtimes: Array.isArray(value.runtimes) ? value.runtimes : [],
         ...(value.bootstrap ? { bootstrap: value.bootstrap } : {}),
@@ -415,15 +420,83 @@ export function createControlPlane({
       const summary = agent ? { ...agent, serviceAccount: next } : { id: agentId, ...(name ? { name } : {}), serviceAccount: next };
       return { agent: summary, changed: true };
     }
-    const changed = (principal.role === "admin") !== next || principal.status !== "active";
+    const changed = (principal.role === "admin") !== next;
     if (changed) {
       principal.role = next ? "admin" : "member";
-      principal.status = "active";
       write(state);
       audit(next ? "agent.service_account.grant" : "agent.service_account.revoke", String(actor), agentId, {});
     }
     const summary = agent ? { ...agent, serviceAccount: next } : { id: agentId, ...(name ? { name } : {}), serviceAccount: next };
     return { agent: summary, changed };
+  };
+
+  /** Lifecycle status: registry rows carry it on the agent; deployment/roster ids keep an override here. */
+  const agentStatusIn = (state, agentId) => {
+    const agent = state.agents.find((entry) => entry.id === agentId);
+    if (agent) return agent.status === "disabled" ? "disabled" : "active";
+    return state.agentStates?.[agentId]?.status === "disabled" ? "disabled" : "active";
+  };
+
+  const agentStatus = (agentId) => agentStatusIn(read(), agentId);
+
+  const disabledAgentIds = () => {
+    const state = read();
+    const ids = state.agents.filter((agent) => agent.status === "disabled").map((agent) => agent.id);
+    for (const [id, entry] of Object.entries(state.agentStates ?? {})) {
+      if (entry?.status === "disabled") ids.push(id);
+    }
+    return [...new Set(ids)];
+  };
+
+  /** Disable or re-enable an agent; disabling suspends it without deleting its identity. */
+  const setAgentStatus = ({ agentId, status, actor = "admin", allowExternal = false, name }) => {
+    const state = read();
+    const next = status === "disabled" ? "disabled" : "active";
+    const agent = state.agents.find((entry) => entry.id === agentId);
+    if (!agent && !allowExternal) throw Object.assign(new Error("no such agent"), { status: 404 });
+    if (agent) {
+      const changed = agent.status !== next;
+      if (changed) {
+        agent.status = next;
+        for (const principal of state.principals) {
+          if (principal.id === agentId && principal.kind === "agent") principal.status = next;
+        }
+        write(state);
+        audit(next === "disabled" ? "agent.disable" : "agent.enable", String(actor), agentId, {});
+      }
+      return { agent: { ...agent }, status: next, changed };
+    }
+    const previous = agentStatusIn(state, agentId);
+    const changed = previous !== next;
+    if (changed) {
+      const states = { ...(state.agentStates ?? {}) };
+      if (next === "disabled") states[agentId] = { status: "disabled", updatedAt: iso(now()), updatedBy: String(actor) };
+      else delete states[agentId];
+      state.agentStates = states;
+      write(state);
+      audit(next === "disabled" ? "agent.disable" : "agent.enable", String(actor), agentId, {});
+    }
+    return {
+      agent: { id: agentId, ...(name ? { name } : {}), status: next },
+      status: next,
+      changed,
+    };
+  };
+
+  /** Delete a registry agent and everything the control plane holds for it (never a deployment id). */
+  const removeAgent = ({ agentId, actor = "admin" }) => {
+    const state = read();
+    const index = state.agents.findIndex((entry) => entry.id === agentId);
+    if (index < 0) throw Object.assign(new Error("no such registry agent"), { status: 404 });
+    const [agent] = state.agents.splice(index, 1);
+    state.principals = state.principals.filter((entry) => !(entry.id === agentId && entry.kind === "agent"));
+    state.grants = state.grants.filter((grant) => grant.agentId !== agentId);
+    state.runtimes = state.runtimes.filter((runtime) => runtime.agentId !== agentId);
+    state.enrollments = state.enrollments.filter((enrollment) => enrollment.agentId !== agentId);
+    if (state.agentStates) delete state.agentStates[agentId];
+    write(state);
+    audit("agent.remove", String(actor), agentId, { name: agent.name });
+    return { removed: true, id: agentId, agent };
   };
 
   /** The human administrator an onboarding agent should announce itself to, if one exists. */
@@ -640,7 +713,7 @@ export function createControlPlane({
   /** Active registry rows, in the shape the fleet overlay needs. */
   const activeRegistry = () => {
     const state = read();
-    const byId = new Map(state.agents.map((agent) => [agent.id, agent]));
+    const byId = new Map(state.agents.filter((agent) => agent.status === "active").map((agent) => [agent.id, agent]));
     return state.runtimes
       .filter((runtime) => runtime.status === "active")
       .map((runtime) => {
@@ -757,6 +830,10 @@ export function createControlPlane({
     createAgent,
     setServiceAccount,
     agentServiceAccount,
+    agentStatus,
+    disabledAgentIds,
+    setAgentStatus,
+    removeAgent,
     adminAgents,
     createEnrollment,
     inspectEnrollment,

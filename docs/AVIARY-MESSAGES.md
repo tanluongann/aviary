@@ -377,6 +377,11 @@ A service account's token also speaks on `/api/a2a/runtime/*` as its own agent p
 harness can send, read threads and report state without a fleet agent's token. Its directory reports
 `self.serviceAccount: true`.
 
+Disabling an agent (console, human administrator only) suspends its runtime tokens and service-account
+authority and drops it from the directory, matrix and hub routing until re-enabled. Removing a registry
+agent deletes its principal and revokes its tokens; deployment roster and deployment-token agents can
+only be disabled here.
+
 ## 4. Plugin adapter contract
 
 The Harness API gains one optional capability: `a2a`. A plugin that advertises it serves the

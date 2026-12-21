@@ -7,7 +7,9 @@ export const ADMIN_CONTRACT = 1;
 const ROUTES = {
   guide: "GET /api/admin",
   agents: "GET|POST /api/admin/agents",
-  serviceAccount: "PATCH /api/admin/agents/:id {serviceAccount: true|false}",
+  serviceAccount: "PATCH /api/admin/agents/:id {serviceAccount: true|false} (human only)",
+  agentStatus: "PATCH /api/admin/agents/:id {status: active|disabled} (human only)",
+  agentRemove: "DELETE /api/admin/agents/:id (human only; registry agents only)",
   enrollment: "POST /api/admin/agents/:id/enrollments",
   runtimes: "POST /api/admin/runtimes/:id/accept|dismiss|disable",
   roster: "GET /api/admin/a2a/roster · PATCH /api/admin/a2a/roster/:id {role,introduction,skills,expertise}",
@@ -32,6 +34,7 @@ const HUMAN_ONLY = [
   "create people or change a person's role or status",
   "mint a sign-in link for a person",
   "grant or revoke a service account, including its own",
+  "disable, re-enable or remove an agent",
 ];
 
 /**

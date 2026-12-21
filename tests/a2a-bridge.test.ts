@@ -853,6 +853,38 @@ describe("the Aviary communication hub through the bridge", () => {
       expect(revoked.body).toMatchObject({ agent: { serviceAccount: false }, changed: true });
       expect((await api("GET", "/api/admin/a2a/policy", undefined, scout.token)).status).toBe(403);
       expect((await api("GET", "/api/admin/a2a/policy", undefined, scout.token)).body).not.toHaveProperty("policy");
+
+      // Disabling suspends an agent without deleting it: its runtime token stops being accepted and
+      // the admin console still lists the row as disabled; enabling restores it.
+      expect((await api("GET", "/api/a2a/runtime/directory", undefined, willow.token)).status).toBe(200);
+      const disabled = await api("PATCH", "/api/admin/agents/willow", { status: "disabled" });
+      expect(disabled.status, logs).toBe(200);
+      expect(disabled.body).toMatchObject({ agent: { id: "willow", status: "disabled" }, changed: true });
+      expect((await api("GET", "/api/a2a/runtime/directory", undefined, willow.token)).status).toBe(401);
+      expect(
+        (await api("GET", "/api/admin/agents")).body.agents.find((row: any) => row.id === "willow").status,
+      ).toBe("disabled");
+      expect(
+        (await api("GET", "/api/a2a/runtime/directory", undefined, dusk.token)).body.agents.some(
+          (agent: any) => agent.id === "willow",
+        ),
+      ).toBe(false);
+      const enabled = await api("PATCH", "/api/admin/agents/willow", { status: "active" });
+      expect(enabled.status, logs).toBe(200);
+      expect((await api("GET", "/api/a2a/runtime/directory", undefined, willow.token)).status).toBe(200);
+
+      // Removing is for registry identities; deployment roster agents stay disable-only.
+      expect((await api("DELETE", "/api/admin/agents/willow")).status).toBe(409);
+      expect((await api("POST", "/api/admin/agents", { id: "temp", name: "Temp" })).status).toBe(201);
+      const temp = issueToken({ agent: "temp", runtime: "dsh-temp", path: tokensPath });
+      expect((await api("PATCH", "/api/admin/agents/temp", { serviceAccount: true })).status).toBe(200);
+      expect((await api("GET", "/api/admin", undefined, temp.token)).status).toBe(200);
+      const removed = await api("DELETE", "/api/admin/agents/temp");
+      expect(removed.status, logs).toBe(200);
+      expect(removed.body).toMatchObject({ removed: true, id: "temp" });
+      expect((await api("GET", "/api/admin/agents")).body.agents.some((row: any) => row.id === "temp")).toBe(false);
+      expect((await api("GET", "/api/admin", undefined, temp.token)).status).toBe(403);
+      expect((await api("DELETE", "/api/admin/agents/temp")).status).toBe(404);
     } finally {
       child.kill("SIGTERM");
       plugin.close();

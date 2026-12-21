@@ -1870,6 +1870,19 @@ html.is-desktop .admin-head { -webkit-app-region: drag; }
 .empty-state-action { margin-top: var(--space-1); }
 
 .admin-runtime-list { display: grid; gap: var(--space-2); }
+.admin-onboarding-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.admin-onboarding-step { display: flex; align-items: flex-start; gap: var(--space-3); }
+.admin-onboarding-mark { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 18px; height: 18px; margin-top: 1px; border-radius: var(--radius-pill); background: var(--surface-0); color: var(--text-faint); }
+.admin-onboarding-step.is-done .admin-onboarding-mark { background: var(--tint-accent); color: var(--text-accent); }
+.admin-onboarding-step-text { display: grid; gap: 1px; min-width: 0; }
+.admin-onboarding-step-title { color: var(--text-muted); font-size: var(--text-sm); font-weight: 500; }
+.admin-onboarding-step.is-done .admin-onboarding-step-title { color: var(--text); }
+.admin-onboarding-step-detail { color: var(--text-faint); font-size: var(--text-xs); line-height: 1.45; }
+.admin-onboarding-link { display: grid; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-0); }
+.admin-onboarding-link-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
+.admin-onboarding-link-label { color: var(--text-muted); font-size: var(--text-xs); font-weight: 500; }
+.admin-onboarding-link input { width: 100%; min-height: 32px; padding: 0 var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-1); color: var(--text-muted); font-family: var(--font-mono); font-size: var(--text-xs); }
+.admin-danger-row { display: grid; gap: var(--space-2); justify-items: start; }
 .admin-access-list { display: grid; gap: 1px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--border); }
 .admin-access-list .grant-row { background: var(--surface-2); }
 .admin-access-list .grant-row .avatar { width: 26px; height: 26px; font-size: calc(10px * var(--scale)); }

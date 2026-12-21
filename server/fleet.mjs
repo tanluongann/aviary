@@ -114,8 +114,35 @@ const withOverlay = (base) => {
   return dsh.length === base.dsh.length ? base : { ...base, dsh };
 };
 
+let hiddenProvider = () => [];
+
+/**
+ * Agents disabled in the console (deployment roster or registry) are hidden from the live roster:
+ * the client tree, readiness, plugin calls and the runtime channel all agree they are not there.
+ * `fleetAll()` still sees them so the admin console and the lifecycle routes can manage them.
+ */
+export function setHiddenAgents(provider) {
+  hiddenProvider = typeof provider === "function" ? provider : () => [];
+}
+
+const withoutHidden = (roster) => {
+  let ids;
+  try {
+    ids = hiddenProvider();
+  } catch {
+    return roster;
+  }
+  const hidden = ids instanceof Set ? ids : new Set(Array.isArray(ids) ? ids : []);
+  if (hidden.size === 0) return roster;
+  const dsh = roster.dsh.filter((agent) => !hidden.has(agent.id));
+  const other = roster.other.filter((agent) => !hidden.has(agent.id));
+  return dsh.length === roster.dsh.length && other.length === roster.other.length
+    ? roster
+    : { ...roster, dsh, other };
+};
+
 /** The roster, re-read when the file changes — retiring an agent is an edit, not a deploy. */
-export function fleet(path = DEFAULT_FLEET) {
+function fullFleet(path = DEFAULT_FLEET) {
   let key;
   try {
     const stat = statSync(path);
@@ -139,4 +166,14 @@ export function fleet(path = DEFAULT_FLEET) {
     cache = { key, value: cache.value };
     return withOverlay(cache.value);
   }
+}
+
+/** The live roster: the file plus enrolled runtimes, minus agents disabled in the console. */
+export function fleet(path = DEFAULT_FLEET) {
+  return withoutHidden(fullFleet(path));
+}
+
+/** The complete roster including disabled agents, for administration and lifecycle decisions. */
+export function fleetAll(path = DEFAULT_FLEET) {
+  return fullFleet(path);
 }

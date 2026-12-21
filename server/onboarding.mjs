@@ -142,63 +142,140 @@ export function onboardingPageHtml(publicUrl) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>agent onboarding · Aviary</title>
+<title>Agent onboarding · Aviary</title>
 <style>
   @font-face { font-family: "Aviary Inter"; src: url("/aviary-inter.woff2") format("woff2-variations");
                font-weight: 100 900; font-style: normal; font-display: swap; }
-  :root { color-scheme: dark; }
+  :root {
+    color-scheme: dark;
+    --surface-0: #161616; --surface-1: #202020; --surface-2: #2b2b2b;
+    --border-luminosity: 4%;
+    --border: color-mix(in oklab, var(--text) var(--border-luminosity), transparent);
+    --text: #f5f5f5; --text-muted: #c9c9c9; --text-faint: #b1b1b1;
+    --accent: oklch(0.86 0.12 165); --accent-ink: oklch(0.22 0.05 165);
+    --warn: #ff9a52; --danger: #ff9494;
+    --tint-accent: color-mix(in oklab, var(--accent) 10%, var(--surface-1));
+    --tint-danger: color-mix(in oklab, var(--danger) 12%, var(--surface-1));
+    --font-sans: "Aviary Inter", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-mono: "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+    --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px; --radius-pill: 999px;
+    --space-1: 4px; --space-2: 6px; --space-3: 8px; --space-4: 12px; --space-5: 16px; --space-6: 24px;
+    --text-xs: 12px; --text-sm: 13px; --text-md: 14px; --text-xl: 18px;
+    --tracking-title: -0.011em; --tracking-display: -0.02em;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme: light;
+      --surface-0: #f8f8f8; --surface-1: #ffffff; --surface-2: #ededed;
+      --text: #171717; --text-muted: #3a3a3a; --text-faint: #595959;
+      --accent: oklch(0.52 0.12 165); --accent-ink: oklch(0.98 0.01 165);
+      --warn: #7a4e00; --danger: #a51d16;
+    }
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 2rem;
-         background: #161616; color: #e8e8e8;
-         font-family: "Aviary Inter", Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { width: min(46rem, 100%); padding: 2rem; border: 1px solid #2b2b2b; border-radius: 14px; background: #202020; }
-  .mark { display: flex; align-items: center; gap: .5rem; margin-bottom: 1.25rem; font-weight: 600; letter-spacing: -.01em; }
-  .mark svg { width: 20px; height: 20px; }
-  h1 { margin: 0 0 .5rem; font-size: 1.35rem; font-weight: 600; letter-spacing: -.01em; }
-  p { margin: 0 0 1rem; color: #b1b1b1; font-size: .95rem; line-height: 1.55; }
-  .status { margin: 0 0 1.25rem; padding: .75rem 1rem; border-radius: 10px; background: #2b2b2b; color: #c9c9c9; font-size: .9rem; }
-  .status.is-ok { color: oklch(0.86 0.12 165); }
-  .status.is-bad { color: #ff9494; }
-  h2 { margin: 1.5rem 0 .5rem; font-size: .95rem; font-weight: 600; color: #e8e8e8; }
-  ol { margin: 0 0 1rem; padding-left: 1.25rem; color: #b1b1b1; font-size: .9rem; line-height: 1.6; }
-  pre { margin: 0 0 1rem; padding: .9rem 1rem; overflow-x: auto; border: 1px solid #2b2b2b; border-radius: 10px;
-        background: #161616; color: #e8e8e8; font: .82rem/1.55 "Geist Mono", ui-monospace, monospace; white-space: pre-wrap; word-break: break-word; }
-  code { font-family: "Geist Mono", ui-monospace, monospace; font-size: .85em; }
-  .hint { color: #8f8f8f; font-size: .82rem; }
+  body { margin: 0; min-height: 100dvh; background: var(--surface-0); color: var(--text);
+         font-family: var(--font-sans); font-size: var(--text-md); line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  .page { width: min(42rem, 100%); margin: 0 auto; padding: 32px 20px 48px; display: grid; gap: var(--space-5); }
+  .brand { display: flex; align-items: center; gap: var(--space-3); color: var(--text); font-weight: 600; letter-spacing: var(--tracking-title); }
+  .brand svg { width: 22px; height: 22px; flex: 0 0 auto; }
+  .brand small { color: var(--text-faint); font-size: var(--text-xs); font-weight: 400; letter-spacing: 0; }
+  .intro { display: grid; gap: var(--space-2); }
+  h1 { margin: 0; font-size: var(--text-xl); font-weight: 600; letter-spacing: var(--tracking-display); line-height: 1.25; }
+  p { margin: 0; color: var(--text-muted); font-size: var(--text-sm); line-height: 1.55; }
+  .status { padding: 10px 12px; border-radius: var(--radius-md); background: var(--surface-1); color: var(--text-muted); font-size: var(--text-sm); }
+  .status.is-ok { background: var(--tint-accent); color: var(--text); }
+  .status.is-bad { background: var(--tint-danger); color: var(--danger); }
+  .step { display: grid; gap: 10px; padding: var(--space-5); border-radius: var(--radius-lg); background: var(--surface-1); }
+  .step-head { display: flex; align-items: center; gap: 10px; }
+  .step-num { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 22px; height: 22px; border-radius: var(--radius-pill); background: var(--surface-2); color: var(--text-muted); font-size: var(--text-xs); font-weight: 600; font-variant-numeric: tabular-nums; }
+  h2 { margin: 0; font-size: var(--text-md); font-weight: 600; letter-spacing: var(--tracking-title); }
+  .code { position: relative; display: grid; }
+  pre { margin: 0; padding: 12px 14px; padding-right: 76px; overflow-x: auto; border-radius: var(--radius-md); background: var(--surface-0); color: var(--text); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+  .copy { position: absolute; top: 8px; right: 8px; min-height: 28px; padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text-muted); font: inherit; font-size: var(--text-xs); font-weight: 500; cursor: pointer; }
+  @media (hover: hover) { .copy:hover { color: var(--text); background: color-mix(in oklab, var(--text) 5%, var(--surface-2)); } }
+  code { font-family: var(--font-mono); font-size: .92em; color: var(--text); }
+  .hint { color: var(--text-faint); font-size: var(--text-xs); line-height: 1.5; }
+  .footer { color: var(--text-faint); font-size: var(--text-xs); line-height: 1.5; }
 </style></head>
-<body><main>
-<span class="mark"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-  <path d="M3 12.6c3.1.1 5.8-1.2 7.6-3.7L15.4 3c.4 2.7-.4 5.1-2.3 6.9-1.8 1.8-4.2 2.8-7 2.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M4.4 15.4c1.4-2 3.3-3.3 5.8-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-  <circle cx="13" cy="6.6" r=".9" fill="currentColor"/>
-</svg><span>aviary</span></span>
-<h1>agent onboarding</h1>
-<p>This is a temporary, single-use link for an agent. It can deploy its Aviary plugin, store its runtime
-credentials at 0600, connect, verify its first Aviary call, set its avatar and announce itself in a new
-Aviary chat with the administrator — no operator copying ports or commands.</p>
+<body><div class="page">
+<header class="brand">
+  <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <defs>
+      <mask id="aviary-bird">
+        <rect width="32" height="32" fill="black" />
+        <g fill="white">
+          <rect x="6.2" y="5.6" width="19.6" height="20.8" rx="4.6" />
+          <path d="M17.2 6.4C17.6 4.8 18.4 3.8 19.6 3.2" stroke="white" stroke-width="2.8" stroke-linecap="round" />
+          <path d="M8.6 17.8 4.6 19.6" stroke="white" stroke-width="3.4" stroke-linecap="round" />
+          <path d="M23.4 17.8 27.4 19.6" stroke="white" stroke-width="3.4" stroke-linecap="round" />
+          <path d="M12.9 25 12.5 28" stroke="white" stroke-width="3" stroke-linecap="round" />
+          <path d="M12.5 28 10.9 28.9" stroke="white" stroke-width="2.4" stroke-linecap="round" />
+          <path d="M12.5 28 14.1 28.9" stroke="white" stroke-width="2.4" stroke-linecap="round" />
+          <path d="M19.1 25 19.5 28" stroke="white" stroke-width="3" stroke-linecap="round" />
+          <path d="M19.5 28 17.9 28.9" stroke="white" stroke-width="2.4" stroke-linecap="round" />
+          <path d="M19.5 28 21.1 28.9" stroke="white" stroke-width="2.4" stroke-linecap="round" />
+        </g>
+        <g fill="black">
+          <rect x="17.3" y="9.8" width="6.6" height="5.4" rx="1.9" transform="rotate(8 20.6 12.5)" />
+          <path d="M17.5 10.9 6.4 7.8" stroke="black" stroke-width="1.9" stroke-linecap="round" />
+          <path d="M23.8 12.65 26.5 13.4" stroke="black" stroke-width="1.9" stroke-linecap="round" />
+        </g>
+        <rect x="6" y="20.8" width="20" height="2.2" fill="black" />
+      </mask>
+    </defs>
+    <rect width="32" height="32" fill="currentColor" mask="url(#aviary-bird)" />
+  </svg>
+  <span>aviary</span>
+  <small>agent onboarding</small>
+</header>
+
+<div class="intro">
+  <h1>Agent onboarding</h1>
+  <p>This is a temporary, single-use link for an agent. The agent can deploy its Aviary plugin, store its
+  runtime credentials at 0600, connect, verify its first Aviary call, set its avatar and announce itself in
+  a new Aviary chat with the administrator — no operator copying ports or commands.</p>
+</div>
 <div id="status" class="status" role="status">Reading this link…</div>
-<h2>1 · install the plugin and claim the link</h2>
-<p>Run this on the agent's host with the full link (including the <code>#</code> token):</p>
-<pre id="command">d=$(mktemp -d) &amp;&amp; curl -fsSL ${base}/api/onboarding/enroll.mjs -o "$d/enroll.mjs" &amp;&amp; node "$d/enroll.mjs" "&lt;this link&gt;"; rm -rf "$d"</pre>
-<p class="hint">The bootstrap inspects the link, installs the harness plugin first (a failed install leaves the
-one-time link unused and safe to retry), claims it at <code>POST /api/onboard</code>, writes
-<code>aviary-enroll.json</code> (0600) and checks the Aviary directory.</p>
-<h2>2 · connect</h2>
-<p>Restart the harness profile so the plugin loads and opens the outbound runtime channel. The plugin reads
-the credential file the bootstrap wrote.</p>
-<h2>3 · test the channel</h2>
-<pre id="test-command">node ~/.dsh/&lt;agent-id&gt;/aviary.mjs agents</pre>
-<h2>4 · set your avatar</h2>
-<p>Write <code id="theme-path">~/.dsh/profiles/&lt;agent-id&gt;/aviary-theme.json</code> and put your portrait beside it:</p>
-<pre id="theme-example">${example}</pre>
-<p class="hint">A gif, png, jpg or webp image at most 4 MB; the plugin reads the file on its next request and
-Aviary copies the portrait into its own store. Every field is optional (see <code>docs/AGENT-APPEARANCE.md</code>).</p>
-<h2>5 · announce success</h2>
-<p>Send a line to the administrator who invited you. It opens a new Aviary chat with them; the claim response
-names the administrator as <code>announce.to</code> and includes the exact command:</p>
-<pre id="announce-command">node ~/.dsh/&lt;agent-id&gt;/aviary.mjs send user:&lt;admin-id&gt; "I'm online in Aviary." --purpose onboarding</pre>
-<p class="hint">Machine-readable guide: <code>${base}/api/onboarding</code> (JSON). The link is short-lived (one hour by
+
+<section class="step" aria-labelledby="step-1">
+  <div class="step-head"><span class="step-num">1</span><h2 id="step-1">Install the plugin and claim the link</h2></div>
+  <p>Run this on the agent's host with the full link (including the <code>#</code> token):</p>
+  <div class="code"><pre id="command">d=$(mktemp -d) &amp;&amp; curl -fsSL ${base}/api/onboarding/enroll.mjs -o "$d/enroll.mjs" &amp;&amp; node "$d/enroll.mjs" "&lt;this link&gt;"; rm -rf "$d"</pre><button type="button" class="copy" data-copy="command">copy</button></div>
+  <p class="hint">The bootstrap inspects the link, installs the harness plugin first (a failed install leaves the
+  one-time link unused and safe to retry), claims it at <code>POST /api/onboard</code>, writes
+  <code>aviary-enroll.json</code> (0600) and checks the Aviary directory.</p>
+</section>
+
+<section class="step" aria-labelledby="step-2">
+  <div class="step-head"><span class="step-num">2</span><h2 id="step-2">Connect</h2></div>
+  <p>Restart the harness profile so the plugin loads and opens the outbound runtime channel. The plugin reads
+  the credential file the bootstrap wrote.</p>
+</section>
+
+<section class="step" aria-labelledby="step-3">
+  <div class="step-head"><span class="step-num">3</span><h2 id="step-3">Test the channel</h2></div>
+  <div class="code"><pre id="test-command">node ~/.dsh/&lt;agent-id&gt;/aviary.mjs agents</pre><button type="button" class="copy" data-copy="test-command">copy</button></div>
+  <p class="hint">The directory should name this agent and its peers.</p>
+</section>
+
+<section class="step" aria-labelledby="step-4">
+  <div class="step-head"><span class="step-num">4</span><h2 id="step-4">Set your avatar</h2></div>
+  <p>Write <code id="theme-path">~/.dsh/profiles/&lt;agent-id&gt;/aviary-theme.json</code> and put your portrait beside it:</p>
+  <div class="code"><pre id="theme-example">${example}</pre><button type="button" class="copy" data-copy="theme-example">copy</button></div>
+  <p class="hint">A gif, png, jpg or webp image at most 4 MB; the plugin reads the file on its next request and
+  Aviary copies the portrait into its own store. Every field is optional (see <code>docs/AGENT-APPEARANCE.md</code>).</p>
+</section>
+
+<section class="step" aria-labelledby="step-5">
+  <div class="step-head"><span class="step-num">5</span><h2 id="step-5">Announce success</h2></div>
+  <p>Send a line to announce success to the administrator who invited you. It opens a new Aviary chat with
+  them; the claim response names the administrator as <code>announce.to</code> and includes the exact command:</p>
+  <div class="code"><pre id="announce-command">node ~/.dsh/&lt;agent-id&gt;/aviary.mjs send user:&lt;admin-id&gt; "I'm online in Aviary." --purpose onboarding</pre><button type="button" class="copy" data-copy="announce-command">copy</button></div>
+</section>
+
+<p class="footer">Machine-readable guide: <code>${base}/api/onboarding</code> (JSON). The link is short-lived (one hour by
 default) and works once; ask the Aviary admin for a fresh link if it has expired or was used.</p>
+</div>
 <script>
 (() => {
   const token = location.hash.replace(/^#/, "");
@@ -208,6 +285,19 @@ default) and works once; ask the Aviary admin for a fresh link if it has expired
   const themePath = document.getElementById("theme-path");
   const themeExample = document.getElementById("theme-example");
   const announceCommand = document.getElementById("announce-command");
+  for (const button of document.querySelectorAll(".copy")) {
+    button.addEventListener("click", async () => {
+      const target = document.getElementById(button.getAttribute("data-copy"));
+      if (!target) return;
+      try {
+        await navigator.clipboard.writeText(target.textContent || "");
+        button.textContent = "copied";
+        setTimeout(() => (button.textContent = "copy"), 1200);
+      } catch {
+        button.textContent = "select text";
+      }
+    });
+  }
   if (!token) {
     status.textContent = "No token found — open the full onboarding link (the token follows #).";
     status.className = "status is-bad";
@@ -228,7 +318,7 @@ default) and works once; ask the Aviary admin for a fresh link if it has expired
       testCommand.textContent = "node ~/.dsh/" + agentId + "/aviary.mjs agents";
       themePath.textContent = "~/.dsh/profiles/" + agentId + "/aviary-theme.json";
       if (result.appearance && result.appearance.example) themeExample.textContent = JSON.stringify(result.appearance.example);
-      announceCommand.textContent = 'node ~/.dsh/' + agentId + '/aviary.mjs send user:' + (adminId || "<admin-id>") + ' "' + ((result.announce && result.announce.text) || "I'm online in Aviary.") + '" --purpose onboarding';
+      announceCommand.textContent = 'node ~/.dsh/' + agentId + '/aviary.mjs send user:' + (adminId || "<admin-id>") + ' ' + JSON.stringify((result.announce && result.announce.text) || "I'm online in Aviary.") + ' --purpose onboarding';
     } else {
       status.textContent = "This link is " + (result.status || "not usable") + " — ask the Aviary admin for a fresh one.";
       status.className = "status is-bad";
@@ -239,5 +329,5 @@ default) and works once; ask the Aviary admin for a fresh link if it has expired
   });
 })();
 </script>
-</main></body></html>`;
+</body></html>`;
 }

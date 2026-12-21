@@ -11,7 +11,9 @@ import {
   dismissRuntime,
   getA2AConsole,
   listAgents,
+  removeAgent,
   setAgentServiceAccount,
+  setAgentStatus,
   updateAgentProfile,
 } from "../lib/admin";
 import { Icon } from "../ui/Icon";
@@ -63,6 +65,76 @@ const emptyProfile = (id: string): AgentProfile => ({
   expertise: [],
 });
 
+const enrollmentNote = (row: RosterRow): string | undefined => {
+  const enrollment = row.enrollment;
+  if (!enrollment) return undefined;
+  if (enrollment.status === "ready") {
+    return `onboarding link waiting for the agent — expires ${new Date(enrollment.expiresAt).toLocaleString()}`;
+  }
+  if (enrollment.status === "expired") {
+    return `last onboarding link expired ${new Date(enrollment.expiresAt).toLocaleString()}`;
+  }
+  if (enrollment.status === "used") {
+    return `last onboarding link was used${enrollment.usedAt ? ` ${new Date(enrollment.usedAt).toLocaleString()}` : ""}`;
+  }
+  return "last onboarding link was replaced";
+};
+
+const onboardingCommand = (link: string) =>
+  `d=$(mktemp -d) && curl -fsSL ${window.location.origin}/api/onboarding/enroll.mjs -o "$d/enroll.mjs" && node "$d/enroll.mjs" ${JSON.stringify(link)}; rm -rf "$d"`;
+
+/** The onboarding phases an admin can see: link, claim, connection, then the agent's follow-through. */
+function OnboardingSteps({ row, note }: { row: RosterRow; note?: string }) {
+  const linked = Boolean(row.enrollment) || row.runtimes.length > 0;
+  const claimed = row.enrollment?.status === "used" || row.runtimes.length > 0;
+  const active = row.runtimes.some((runtime) => runtime.status === "active");
+  const connected = row.status === "active" && active && row.online === true;
+  const steps = [
+    {
+      done: linked,
+      title: "onboarding link",
+      detail: linked ? (note ?? "one-time link ready") : "create a one-time link for the agent",
+    },
+    {
+      done: claimed,
+      title: "plugin installed & claimed",
+      detail: claimed
+        ? "plugin installed; runtime credentials stored at 0600"
+        : "the agent installs the plugin first, then claims the link",
+    },
+    {
+      done: connected,
+      title: "connected",
+      detail: connected
+        ? "the plugin is connected over the runtime channel"
+        : active
+          ? "runtime is active — waiting for the plugin channel"
+          : "restart the harness profile so the plugin opens the runtime channel",
+    },
+    {
+      done: connected && Boolean(row.avatar),
+      title: "test, avatar & announce",
+      detail:
+        "the onboarding page walks the agent through the directory test, setting aviary-theme.json and announcing itself in a new Aviary chat",
+    },
+  ];
+  return (
+    <ol className="admin-onboarding-steps" data-testid="onboarding-steps">
+      {steps.map((step) => (
+        <li key={step.title} className={`admin-onboarding-step${step.done ? " is-done" : ""}`}>
+          <span className="admin-onboarding-mark" aria-hidden="true">
+            <Icon name={step.done ? "check" : "dot"} size={11} />
+          </span>
+          <span className="admin-onboarding-step-text">
+            <span className="admin-onboarding-step-title">{step.title}</span>
+            <span className="admin-onboarding-step-detail">{step.detail}</span>
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function AdminAgents() {
   const [consoleData, setConsoleData] = useState<A2AConsole>();
   const [adminData, setAdminData] = useState<AdminAgentsResponse>();
@@ -77,6 +149,7 @@ export function AdminAgents() {
   const [createError, setCreateError] = useState<string>();
   const [newId, setNewId] = useState("");
   const [newName, setNewName] = useState("");
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const draftFor = useRef<string>();
 
   const load = useCallback(async () => {
@@ -117,7 +190,8 @@ export function AdminAgents() {
         ...(agent.enrollment ? { enrollment: agent.enrollment } : {}),
         ...(agent.serviceAccount ? { serviceAccount: true } : {}),
         ...(agent.deploymentToken ? { deploymentToken: true } : {}),
-        ...(fleetEntry ? { online: fleetEntry.online, profile: fleetEntry.profile } : {}),
+        ...(agent.profile ? { profile: agent.profile } : {}),
+        ...(fleetEntry ? { online: fleetEntry.online, ...(fleetEntry.profile ? { profile: fleetEntry.profile } : {}) } : {}),
       });
     }
     for (const agent of consoleData?.agents ?? []) {
@@ -268,6 +342,32 @@ export function AdminAgents() {
       if (selected) await setAgentServiceAccount(selected.id, serviceAccount);
     }, serviceAccount ? "service account granted" : "service account revoked");
 
+  const setActive = (active: boolean) =>
+    run(async () => {
+      if (!selected) return;
+      await setAgentStatus(selected.id, active ? "active" : "disabled");
+      if (!active) setLink(undefined);
+    }, active ? "agent enabled" : "agent disabled");
+
+  const removeSelected = async () => {
+    if (!selected || busy) return;
+    setBusy(true);
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      await removeAgent(selected.id);
+      setConfirmRemove(false);
+      setLink(undefined);
+      draftFor.current = undefined;
+      await load();
+      setNotice("agent removed");
+    } catch (cause) {
+      setError(String((cause as Error)?.message ?? cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const makeLink = (agentId: string) =>
     run(async () => {
       const created = await createEnrollment(agentId);
@@ -293,8 +393,10 @@ export function AdminAgents() {
 
   const live = selected?.runtimes.filter((runtime) => runtime.status !== "disabled") ?? [];
   const active = selected?.runtimes.some((runtime) => runtime.status === "active") ?? false;
-  const presenceOf = (row: RosterRow): "on" | "off" => (row.online === true ? "on" : "off");
+  const presenceOf = (row: RosterRow): "on" | "off" =>
+    row.status === "active" && row.online === true ? "on" : "off";
   const runtimeLabel = (row: RosterRow): { text: string; tone: "accent" | "warn" | "muted" } => {
+    if (row.status === "disabled") return { text: "disabled", tone: "muted" };
     if (row.deploymentToken) return { text: "no runtime", tone: "muted" };
     if (row.source === "deployment") {
       return row.online === true
@@ -309,21 +411,6 @@ export function AdminAgents() {
     if (row.runtimes.some((runtime) => runtime.status === "pending")) return { text: "pending runtime", tone: "warn" };
     if (row.enrollment?.status === "ready") return { text: "link ready", tone: "warn" };
     return { text: "needs setup", tone: "muted" };
-  };
-
-  const enrollmentNote = (row: RosterRow): string | undefined => {
-    const enrollment = row.enrollment;
-    if (!enrollment) return undefined;
-    if (enrollment.status === "ready") {
-      return `onboarding link waiting for the agent — expires ${new Date(enrollment.expiresAt).toLocaleString()}`;
-    }
-    if (enrollment.status === "expired") {
-      return `last onboarding link expired ${new Date(enrollment.expiresAt).toLocaleString()}`;
-    }
-    if (enrollment.status === "used") {
-      return `last onboarding link was used${enrollment.usedAt ? ` ${new Date(enrollment.usedAt).toLocaleString()}` : ""}`;
-    }
-    return "last onboarding link was replaced";
   };
 
   const loading = !consoleData || !adminData;
@@ -400,6 +487,7 @@ export function AdminAgents() {
                     onClick={() => {
                       setSelectedId(row.id);
                       setLink(undefined);
+                      setConfirmRemove(false);
                     }}
                     testId={`agent-row-${row.id}`}
                   />
@@ -502,112 +590,136 @@ export function AdminAgents() {
               </AdminSection>
 
               <AdminSection
-                title="runtime & onboarding"
+                title="runtime"
                 icon="cpu"
                 description={
                   selected.deploymentToken
-                    ? "This account is named by the deployment's service-account token. It has no runtime and needs no onboarding link."
+                    ? "This account is named by the deployment's service-account token. It has no runtime."
                     : selected.source === "deployment"
-                      ? "This agent is declared in the deployment roster; its runtime is managed by the deployment and it needs no onboarding link."
-                      : "A one-time onboarding link lets the agent deploy the plugin, store its runtime credentials at 0600, connect, test its first Aviary call, set its avatar and announce itself in a new Aviary chat."
+                      ? "This agent is declared in the deployment roster; its runtime is managed by the deployment."
+                      : "The harness plugin dials out and keeps one runtime channel to Aviary."
                 }
               >
                 {selected.source === "registry" ? (
-                  <>
-                    {selected.runtimes.length > 0 && (
-                      <div className="admin-runtime-list">
-                        {selected.runtimes.map((runtime) => (
-                          <div className="agent-admin-runtime" key={runtime.id}>
-                            <AdminBadge tone={runtime.status === "active" ? "accent" : runtime.status === "pending" ? "warn" : "muted"}>
-                              {runtime.status}
-                            </AdminBadge>
-                            <span className="agent-admin-meta">
-                              {runtime.id} ·{" "}
-                              {runtime.port > 0
-                                ? `${runtime.host}:${runtime.port}${runtime.rpc ? ` · rpc ${runtime.rpc}` : ""}`
-                                : runtime.host || "runtime channel"}
-                            </span>
-                            {runtime.status === "pending" && (
-                              <div className="agent-admin-actions">
-                                <Button
-                                  variant="primary"
-                                  disabled={busy}
-                                  onClick={() => void act(runtime.id, "accept")}
-                                  testId={`accept-${runtime.id}`}
-                                >
-                                  accept
-                                </Button>
-                                <Button
-                                  disabled={busy}
-                                  onClick={() => void act(runtime.id, "dismiss")}
-                                  testId={`dismiss-${runtime.id}`}
-                                >
-                                  dismiss
-                                </Button>
-                              </div>
-                            )}
-                            {runtime.status === "active" && (
-                              <div className="agent-admin-actions">
-                                <Button
-                                  disabled={busy}
-                                  onClick={() => void act(runtime.id, "disable")}
-                                  testId={`disable-${runtime.id}`}
-                                >
-                                  disable
-                                </Button>
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {selected.enrollment && link?.agentId !== selected.id && (
-                      <p className="settings-hint" data-testid={`enroll-state-${selected.id}`}>
-                        {enrollmentNote(selected)}
-                      </p>
-                    )}
-
-                    {!active && live.length === 0 && (
-                      <div className="admin-form-actions">
-                        <Button
-                          variant="primary"
-                          disabled={busy}
-                          onClick={() => void makeLink(selected.id)}
-                          testId={`enroll-${selected.id}`}
-                        >
-                          {selected.enrollment ? "new onboarding link" : "create onboarding link"}
-                        </Button>
-                      </div>
-                    )}
-
-                    {link?.agentId === selected.id && (
-                      <div className="agent-admin-link" aria-label="agent onboarding link">
-                        <p className="settings-hint">
-                          temporary, single-use, expires {new Date(link.expiresAt).toLocaleString()}. give
-                          this link to the agent; it installs the plugin first, then claims the link for
-                          runtime credentials at 0600, connects, tests its first Aviary call, sets its
-                          avatar and announces itself in a new Aviary chat with the administrator. a
-                          failed install leaves the link unused so it can be retried.
-                        </p>
-                        <input readOnly value={link.link} aria-label="agent onboarding link" data-testid="enroll-link" />
-                        <div className="admin-form-actions">
-                          <Button onClick={() => void copy(link.link)} testId="enroll-copy">
-                            <Icon name="check" size={13} />
-                            copy link
-                          </Button>
+                  selected.runtimes.length > 0 ? (
+                    <div className="admin-runtime-list">
+                      {selected.runtimes.map((runtime) => (
+                        <div className="agent-admin-runtime" key={runtime.id}>
+                          <AdminBadge tone={runtime.status === "active" ? "accent" : runtime.status === "pending" ? "warn" : "muted"}>
+                            {runtime.status}
+                          </AdminBadge>
+                          <span className="agent-admin-meta">
+                            {runtime.id} ·{" "}
+                            {runtime.port > 0
+                              ? `${runtime.host}:${runtime.port}${runtime.rpc ? ` · rpc ${runtime.rpc}` : ""}`
+                              : runtime.host || "runtime channel"}
+                          </span>
+                          {runtime.status === "pending" && (
+                            <div className="agent-admin-actions">
+                              <Button
+                                variant="primary"
+                                disabled={busy}
+                                onClick={() => void act(runtime.id, "accept")}
+                                testId={`accept-${runtime.id}`}
+                              >
+                                accept
+                              </Button>
+                              <Button
+                                disabled={busy}
+                                onClick={() => void act(runtime.id, "dismiss")}
+                                testId={`dismiss-${runtime.id}`}
+                              >
+                                dismiss
+                              </Button>
+                            </div>
+                          )}
+                          {runtime.status === "active" && (
+                            <div className="agent-admin-actions">
+                              <Button
+                                disabled={busy}
+                                onClick={() => void act(runtime.id, "disable")}
+                                testId={`disable-${runtime.id}`}
+                              >
+                                disable
+                              </Button>
+                            </div>
+                          )}
                         </div>
-                      </div>
-                    )}
-                  </>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="settings-hint">
+                      {selected.status === "disabled"
+                        ? "This agent is disabled; its runtime and tokens are suspended."
+                        : "No runtime has connected yet. An onboarding link below installs the plugin and activates it."}
+                    </p>
+                  )
                 ) : (
                   <p className="settings-hint">
                     {selected.deploymentToken
-                      ? "The token's trust is the service account switch below."
+                      ? "Trust for this account is the service account switch below."
                       : "Runtime status is shown on its avatar and badges."}
                   </p>
                 )}
               </AdminSection>
+
+              {selected.source === "registry" && (
+                <AdminSection
+                  title="onboarding"
+                  icon="arrowUp"
+                  description="A one-time onboarding link lets the agent deploy its plugin, connect, test its first Aviary call, set its avatar and announce itself in a new Aviary chat with the administrator."
+                >
+                  <OnboardingSteps row={selected} note={enrollmentNote(selected)} />
+
+                  {selected.enrollment && link?.agentId !== selected.id && (
+                    <p className="settings-hint" data-testid={`enroll-state-${selected.id}`}>
+                      {enrollmentNote(selected)}
+                    </p>
+                  )}
+
+                  {!active && live.length === 0 && (
+                    <div className="admin-form-actions">
+                      <Button
+                        variant="primary"
+                        disabled={busy || selected.status === "disabled"}
+                        onClick={() => void makeLink(selected.id)}
+                        testId={`enroll-${selected.id}`}
+                      >
+                        {selected.enrollment ? "new onboarding link" : "create onboarding link"}
+                      </Button>
+                      {selected.status === "disabled" && (
+                        <span className="settings-hint">enable the agent to create an onboarding link</span>
+                      )}
+                    </div>
+                  )}
+
+                  {link?.agentId === selected.id && (
+                    <div className="admin-onboarding-link" aria-label="agent onboarding link">
+                      <div className="admin-onboarding-link-head">
+                        <span className="admin-onboarding-link-label">onboarding link</span>
+                        <AdminBadge tone="warn">one time · expires {new Date(link.expiresAt).toLocaleString()}</AdminBadge>
+                      </div>
+                      <input readOnly value={link.link} aria-label="agent onboarding link" data-testid="enroll-link" />
+                      <div className="admin-form-actions">
+                        <Button onClick={() => void copy(link.link)} testId="enroll-copy">
+                          <Icon name="check" size={13} />
+                          copy link
+                        </Button>
+                        <Button onClick={() => void copy(onboardingCommand(link.link))} testId="enroll-copy-command">
+                          <Icon name="file" size={13} />
+                          copy command
+                        </Button>
+                      </div>
+                      <p className="settings-hint">
+                        temporary and single-use. give this link to the agent; it installs the plugin first,
+                        then claims the link for runtime credentials at 0600, connects, tests its first Aviary
+                        call, sets its avatar and announces itself in a new Aviary chat with the administrator.
+                        a failed install leaves the link unused so it can be retried.
+                      </p>
+                    </div>
+                  )}
+                </AdminSection>
+              )}
 
               <AdminSection
                 title="service account"
@@ -617,11 +729,72 @@ export function AdminAgents() {
                 <SwitchRow
                   label={`${selected.name} is a service account`}
                   checked={Boolean(selected.serviceAccount)}
-                  disabled={busy}
+                  disabled={busy || selected.status === "disabled"}
                   onChange={(next) => void setTrust(next)}
                   ariaLabel={`${selected.name} is a service account`}
                   testId="agent-service-account"
                 />
+              </AdminSection>
+
+              <AdminSection
+                title="status & removal"
+                icon="alert"
+                description="Disabling suspends the agent in Aviary and disconnects its runtime without deleting its identity. Removing deletes a registry agent and its runtime, onboarding links and grants."
+              >
+                <SwitchRow
+                  label={`${selected.name} is active`}
+                  checked={selected.status === "active"}
+                  disabled={busy}
+                  onChange={(next) => void setActive(next)}
+                  ariaLabel={`${selected.name} is active`}
+                  testId="agent-active-toggle"
+                />
+                {selected.source === "registry" ? (
+                  <div className="admin-danger-row">
+                    {confirmRemove ? (
+                      <span className="note-delete-actions" role="group" aria-label="remove agent">
+                        <span className="note-delete-word">Remove this agent?</span>
+                        <Button
+                          variant="quiet"
+                          className="note-delete-cancel"
+                          onClick={() => setConfirmRemove(false)}
+                          disabled={busy}
+                          testId="agent-remove-cancel"
+                        >
+                          cancel
+                        </Button>
+                        <Button
+                          className="note-delete-confirm"
+                          onClick={() => void removeSelected()}
+                          disabled={busy}
+                          testId="agent-remove-confirm"
+                        >
+                          {busy ? "removing…" : "remove"}
+                        </Button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="content-home-close"
+                        onClick={() => setConfirmRemove(true)}
+                        disabled={busy}
+                        data-testid="agent-remove"
+                      >
+                        <Icon name="trash" size={11} />
+                        remove agent
+                      </button>
+                    )}
+                    <p className="settings-hint">
+                      Removes the agent identity, runtime, onboarding links and grants from Aviary. This cannot be undone.
+                    </p>
+                  </div>
+                ) : (
+                  <p className="settings-hint">
+                    {selected.deploymentToken
+                      ? "This account comes from the deployment's service-account token. Disable it here, or remove it from the deployment configuration."
+                      : "This agent comes from the deployment roster. Disable it here, or remove it from the deployment roster."}
+                  </p>
+                )}
               </AdminSection>
             </div>
           ) : (

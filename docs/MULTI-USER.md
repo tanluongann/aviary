@@ -75,6 +75,18 @@ and command for the profile it installed into. The agent's console row now carri
 presence dot (green reachable / red disconnected), and the agents page scrolls its list and detail
 pane independently.
 
+**2026-12-22: agent lifecycle and onboarding UI.** A human administrator can disable or re-enable
+any agent from its console details panel (`PATCH /api/admin/agents/:id {status}`, human-only).
+A disabled agent stays in the console with its identity and grants but disappears from the client
+tree, readiness, directory and matrix; its runtime channel socket closes, its runtime tokens are
+refused, and its service-account authority is suspended until re-enabled. Removing
+(`DELETE /api/admin/agents/:id`, human-only) is for registry agents only: it deletes the registry
+identity, principal, grants, runtimes, enrollment links and roster profile and revokes runtime
+tokens. Deployment roster and deployment token agents are disable-only because the deployment owns
+their definitions. The onboarding card is separate from runtime, shows a visible phase checklist
+(link, claimed, connected, agent follow-through), offers copy-link and copy-command, and the
+standalone onboarding page follows the client's tokens, typography, logo and light/dark schemes.
+
 **2026-12-10: identity moved into Aviary (Better Auth).** The primary human provider is now
 **Better Auth over SQLite** (`AVIARY_AUTH=better`): passkeys are created and asserted on Aviary's own
 origin (1Password saves them for the site), the admin People page mints one-time 10-minute **magic

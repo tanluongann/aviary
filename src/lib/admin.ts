@@ -87,6 +87,19 @@ export const setAgentServiceAccount = (agentId: string, serviceAccount: boolean)
     { method: "PATCH", body: JSON.stringify({ serviceAccount }) },
   );
 
+/** Disable or re-enable an agent without deleting its identity. */
+export const setAgentStatus = (agentId: string, status: "active" | "disabled") =>
+  request<{ agent: { id: string; status: "active" | "disabled" }; changed: boolean }>(
+    `/api/admin/agents/${encodeURIComponent(agentId)}`,
+    { method: "PATCH", body: JSON.stringify({ status }) },
+  );
+
+/** Remove a registry agent, its runtimes, enrollment links and grants. */
+export const removeAgent = (agentId: string) =>
+  request<{ removed: boolean; id: string }>(`/api/admin/agents/${encodeURIComponent(agentId)}`, {
+    method: "DELETE",
+  });
+
 export const createEnrollment = (agentId: string) =>
   request<EnrollmentLink>(`/api/admin/agents/${encodeURIComponent(agentId)}/enrollments`, {
     method: "POST",

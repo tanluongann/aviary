@@ -305,6 +305,16 @@ export function createRuntimeChannel({ knownAgent = () => true, log = console, t
 
   const heartbeat = setInterval(() => {
     for (const entry of runtimes.values()) {
+      // Disabled or removed agents leave the channel like a revoked token: the live socket closes
+      // within one beat instead of lingering until the plugin restarts.
+      if (!knownAgent(entry.agentId)) {
+        try {
+          entry.socket.close(4004, "agent disabled");
+        } catch {
+          /* already gone */
+        }
+        continue;
+      }
       // Revocation is checked on the lease, not only at the handshake: a revoked token closes its
       // socket within one beat instead of living until the plugin restarts.
       if (!verifyToken(entry.token, tokenPath)) {
@@ -337,6 +347,17 @@ export function createRuntimeChannel({ knownAgent = () => true, log = console, t
     handleUpgrade,
     portFor: (agentId) => runtimes.get(agentId)?.port,
     connected: (agentId) => runtimes.has(agentId),
+    disconnect: (agentId, reason = "agent disabled") => {
+      const entry = runtimes.get(agentId);
+      if (!entry) return false;
+      try {
+        entry.socket.close(4004, reason);
+      } catch {
+        /* already gone */
+      }
+      dropEntry(entry, reason);
+      return true;
+    },
     subscribe,
     subscribeAll,
     entry: (agentId) => {

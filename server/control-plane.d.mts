@@ -95,6 +95,7 @@ export interface AdminAgent {
   hue?: number;
   status: "active" | "disabled";
   source: "registry";
+  serviceAccount?: boolean;
   runtimes: PublicRuntime[];
   enrollment?: AdminEnrollmentState;
 }
@@ -112,6 +113,7 @@ export interface ControlPlaneState {
   grants: Grant[];
   sessions: Record<string, SessionRecord>;
   agents: AgentRecord[];
+  agentStates?: Record<string, { status: "disabled"; updatedAt: string; updatedBy: string }>;
   enrollments: EnrollmentRecord[];
   runtimes: RuntimeRecord[];
   bootstrap?: { at: string; adminId: string };
@@ -164,6 +166,24 @@ export interface ControlPlane {
   }): Grant | undefined;
   removeGrant(input: { agentId: string; principalId: string; grantedBy?: string }): boolean;
   createAgent(input: { id: string; name: string; hue?: number; createdBy?: string }): AgentRecord;
+  setServiceAccount(input: {
+    agentId: string;
+    serviceAccount: boolean;
+    actor?: string;
+    allowExternal?: boolean;
+    name?: string;
+  }): { agent: Partial<AgentRecord> & { id: string; serviceAccount: boolean }; changed: boolean };
+  agentServiceAccount(agentId: string): boolean | undefined;
+  agentStatus(agentId: string): "active" | "disabled";
+  disabledAgentIds(): string[];
+  setAgentStatus(input: {
+    agentId: string;
+    status: "active" | "disabled";
+    actor?: string;
+    allowExternal?: boolean;
+    name?: string;
+  }): { agent: Partial<AgentRecord> & { id: string; status: "active" | "disabled" }; status: "active" | "disabled"; changed: boolean };
+  removeAgent(input: { agentId: string; actor?: string }): { removed: true; id: string; agent: AgentRecord };
   adminAgents(): { agents: AdminAgent[] };
   createEnrollment(input: {
     agentId: string;
@@ -174,6 +194,7 @@ export interface ControlPlane {
     valid: boolean;
     status: "ready" | "invalid" | "revoked" | "used" | "expired" | "unavailable";
     agent?: { id: string; name: string };
+    announce?: { kind: "human"; id: string };
     expiresAt?: number;
   };
   consumeEnrollment(input: {
@@ -188,7 +209,12 @@ export interface ControlPlane {
     };
     actor?: string;
     activate?: boolean;
-  }): { agent: { id: string; name: string }; runtime: PublicRuntime; secret: string };
+  }): {
+    agent: { id: string; name: string };
+    runtime: PublicRuntime;
+    secret: string;
+    announce?: { kind: "human"; id: string };
+  };
   acceptRuntime(runtimeId: string, actor?: string): PublicRuntime;
   dismissRuntime(runtimeId: string, actor?: string): boolean;
   disableRuntime(runtimeId: string, actor?: string): PublicRuntime;

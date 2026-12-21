@@ -152,7 +152,7 @@ describe("AdminConsole", () => {
     vi.stubGlobal("fetch", adminFetch);
     draw("agents");
     expect(await screen.findByTestId("agent-editor")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "runtime & onboarding" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "runtime" })).toBeInTheDocument();
     // the list stays clean: the form is one dialog opened by the page's primary action
     expect(screen.queryByTestId("new-agent-add")).toBeNull();
     fireEvent.click(screen.getByTestId("new-agent-open"));

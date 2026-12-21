@@ -12,6 +12,7 @@ export interface RosterStore {
   snapshot(): { version: 1; agents: Record<string, AgentProfile> };
   get(id: string): AgentProfile | undefined;
   update(id: string, patch: Partial<Pick<AgentProfile, "role" | "introduction" | "skills" | "expertise">>): AgentProfile;
+  remove(id: string): boolean;
   replaceAll(profiles: Record<string, Partial<AgentProfile>>): { version: 1; agents: Record<string, AgentProfile> };
 }
 

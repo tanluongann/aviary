@@ -16,7 +16,7 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isSafeId, liveRows, mergeLiveRows, pluginFor, pluginPortOf as runtimePortOf } from "./dsh.mjs";
 import { pageByMessages } from "./page.mjs";
-import { fleet, setFleetOverlay } from "./fleet.mjs";
+import { fleet, fleetAll, setFleetOverlay, setHiddenAgents } from "./fleet.mjs";
 import { storedAvatar, storeAvatar } from "./avatar-store.mjs";
 import { healthSummary } from "./health.mjs";
 import { extOfType, publicTheme } from "./theme.mjs";
@@ -96,6 +96,7 @@ const SESSION_COOKIE = SECURE_COOKIES ? "__Host-aviary_session" : "aviary_sessio
 const OIDC_COOKIE = SECURE_COOKIES ? "__Host-aviary_oidc" : "aviary_oidc";
 const SESSION_MAX_AGE = 7 * 24 * 60 * 60;
 const controlPlane = createControlPlane();
+setHiddenAgents(() => controlPlane.disabledAgentIds());
 // Sign-in links are delivered by SES when configured; without it they are returned to the admin to copy.
 // The agent onboarding link lifetime is deployment configuration too (one hour by default).
 const MAILER = createMailer();
@@ -119,7 +120,8 @@ function realAgentOrPersonId(id) {
   if (state.principals.some((entry) => entry.id === id && entry.kind === "user")) return true;
   if (state.agents.some((entry) => entry.id === id)) return true;
   try {
-    return [...fleet().dsh, ...fleet().other].some((agent) => agent.id === id);
+    const roster = fleetAll();
+    return [...roster.dsh, ...roster.other].some((agent) => agent.id === id);
   } catch {
     return false;
   }
@@ -142,11 +144,12 @@ function deploymentTokenServiceAccount(id) {
  */
 function runtimeRecordFor(token) {
   const record = authenticateToken(token, { serviceAccounts: SERVICE_ACCOUNTS });
-  if (!record?.serviceAccount) return record;
-  if (realAgentOrPersonId(record.agent)) {
+  if (!record) return undefined;
+  if (record.serviceAccount && realAgentOrPersonId(record.agent)) {
     console.warn(`aviary: service account "${record.agent}" names an existing agent or person — its token is refused`);
     return undefined;
   }
+  if (controlPlane.agentStatus(record.agent) === "disabled") return undefined;
   return record;
 }
 
@@ -216,7 +219,7 @@ const A2A = createA2A({
       const roster = fleet();
       return (
         [...roster.dsh, ...roster.other].some((agent) => agent.id === id) ||
-        controlPlane.snapshot().agents.some((agent) => agent.id === id)
+        controlPlane.snapshot().agents.some((agent) => agent.id === id && agent.status === "active")
       );
     } catch {
       return false;
@@ -304,6 +307,7 @@ function a2aAgentRows() {
   // no runtime, so their trust and edges are managed in the same console as every other agent.
   for (const account of deploymentServiceAccounts()) {
     if (byId.has(account.id)) continue;
+    if (controlPlane.agentStatus(account.id) === "disabled") continue;
     byId.set(account.id, { id: account.id, name: account.id, online: a2aAgentOnline(account.id) });
   }
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
@@ -471,7 +475,7 @@ const BETTER_HANDLER = BETTER_AUTH ? toNodeHandler(BETTER_AUTH.auth) : undefined
 // file; this overlay is what makes an accepted agent appear in the tree (SPEC §3.7).
 setFleetOverlay(() => {
   const state = controlPlane.snapshot();
-  const byId = new Map(state.agents.map((agent) => [agent.id, agent]));
+  const byId = new Map(state.agents.filter((agent) => agent.status === "active").map((agent) => [agent.id, agent]));
   return state.runtimes
     .filter((runtime) => runtime.status === "active" && runtime.kind !== "aerie")
     .map((runtime) => {
@@ -812,6 +816,13 @@ const detailCache = new Map();
 const DETAIL_CACHE_TTL_MS = 3000;
 let agentsPayloadCache = { at: 0, value: null };
 const AGENTS_PAYLOAD_TTL_MS = 2500;
+/** Lifecycle writes change the roster immediately; drop every short-lived read cache at once. */
+function invalidateAgentCaches() {
+  snapshotCache.at = 0;
+  otherCache.at = 0;
+  detailCache.clear();
+  agentsPayloadCache.at = 0;
+}
 const detailInflight = new Map();
 async function cachedDetail(key, producer) {
   const hit = detailCache.get(key);
@@ -1760,7 +1771,8 @@ const server = createServer(async (req, res) => {
     if (url.pathname === "/api/onboard/plugin") {
       if (req.method !== "GET") return json(res, 405, { error: "use GET" });
       const bearer = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization ?? ""));
-      if (!bearer?.[1] || !verifyRuntimeToken(bearer[1])) {
+      const record = bearer?.[1] ? runtimeRecordFor(bearer[1]) : undefined;
+      if (!record || record.serviceAccount) {
         return json(res, 401, { error: "a valid runtime token is required" });
       }
       return json(res, 200, readPluginBundle(PLUGIN_DIR));
@@ -1832,7 +1844,8 @@ const server = createServer(async (req, res) => {
         if (!id) return undefined;
         const row = a2aAgentRows().find((agent) => agent.id === id);
         if (row) return row;
-        return controlPlane.snapshot().agents.find((agent) => agent.id === id);
+        const stored = controlPlane.snapshot().agents.find((agent) => agent.id === id && agent.status === "active");
+        return stored ? { id: stored.id, name: stored.name } : undefined;
       };
       const agent = findAgent(agentId);
       if (!agent) return json(res, 404, { error: "no such agent" });
@@ -2110,7 +2123,7 @@ const server = createServer(async (req, res) => {
 
     /** Invisible is 404; visible without the requested capability is 403. */
     const requireAgent = (agentId, cap = "read") => {
-      if (!agentId || !controlPlane.can(principal, agentId, "read")) {
+      if (!agentId || controlPlane.agentStatus(agentId) === "disabled" || !controlPlane.can(principal, agentId, "read")) {
         throw Object.assign(new Error("no such agent"), { status: 404 });
       }
       if (cap !== "read" && !controlPlane.can(principal, agentId, cap)) {
@@ -2144,7 +2157,8 @@ const server = createServer(async (req, res) => {
       if (controlPlane.adminAgents().agents.some((agent) => agent.id === agentId)) return true;
       if (deploymentServiceAccounts().some((account) => account.id === agentId)) return true;
       try {
-        return [...fleet().dsh, ...fleet().other].some((agent) => agent.id === agentId);
+        const roster = fleetAll();
+        return [...roster.dsh, ...roster.other].some((agent) => agent.id === agentId);
       } catch {
         return false;
       }
@@ -2672,7 +2686,7 @@ const server = createServer(async (req, res) => {
       return {
         people,
         agents: agents
-          .filter((agent) => !agent.deploymentToken)
+          .filter((agent) => !agent.deploymentToken && agent.status === "active")
           .map((agent) => ({
             id: agent.id,
             name: agent.name,
@@ -2684,7 +2698,9 @@ const server = createServer(async (req, res) => {
 
     /** Fleet rows (deployment config), registry rows (created here) and deployment token accounts. */
     const adminAgentRows = async () => {
-      const rosterAgents = [...fleet().dsh, ...fleet().other];
+      const rosterAgents = [...fleetAll().dsh, ...fleetAll().other];
+      const profileOf = (agent) =>
+        ROSTER.get(agent.id) ?? { id: agent.id, role: "", introduction: "", skills: [], expertise: [] };
       const fleetAgents = await Promise.all(
         rosterAgents
           .filter((agent) => !agent.enrolled)
@@ -2696,8 +2712,9 @@ const server = createServer(async (req, res) => {
               ...(agent.hue !== undefined ? { hue: agent.hue } : {}),
               ...(avatar ? { avatar } : {}),
               source: "deployment",
-              status: "active",
+              status: controlPlane.agentStatus(agent.id),
               serviceAccount: controlPlane.agentServiceAccount(agent.id) === true,
+              profile: profileOf(agent),
               runtimes: [],
             };
           }),
@@ -2705,7 +2722,7 @@ const server = createServer(async (req, res) => {
       const registry = await Promise.all(
         controlPlane.adminAgents().agents.map(async (agent) => {
           const avatar = await adminAgentAvatar(agent);
-          return { ...agent, ...(avatar ? { avatar } : {}) };
+          return { ...agent, profile: profileOf(agent), ...(avatar ? { avatar } : {}) };
         }),
       );
       const tokenAccounts = deploymentServiceAccounts()
@@ -2714,9 +2731,10 @@ const server = createServer(async (req, res) => {
           id: account.id,
           name: account.id,
           source: "deployment",
-          status: "active",
+          status: controlPlane.agentStatus(account.id),
           serviceAccount: deploymentTokenServiceAccount(account.id),
           deploymentToken: true,
+          profile: profileOf(account),
           runtimes: [],
         }));
       return [...fleetAgents, ...registry, ...tokenAccounts];
@@ -2876,7 +2894,7 @@ const server = createServer(async (req, res) => {
           return json(res, 400, { error: "id must be a short slug (a-z, 0-9, . _ -)" });
         }
         if (!name) return json(res, 400, { error: "a name is required" });
-        if ([...fleet().dsh, ...fleet().other].some((agent) => agent.id === id && !agent.enrolled)) {
+        if ([...fleetAll().dsh, ...fleetAll().other].some((agent) => agent.id === id && !agent.enrolled)) {
           return json(res, 409, { error: "that agent is managed by the deployment roster" });
         }
         try {
@@ -2894,34 +2912,87 @@ const server = createServer(async (req, res) => {
       return json(res, 405, { error: "use GET or POST" });
     }
 
-    // Trust is a person's decision: a human administrator turns an agent into a service account, or
-    // takes it back, and the audit line says who. The token the agent already holds then opens the
-    // administration API; nothing about the token itself changes.
+    // Agent lifecycle and trust are a person's decisions: a human administrator grants or revokes the
+    // service-account flag, disables or re-enables an agent, and removes a registry agent. The audit
+    // line names the person, and a disabled agent's token stops working everywhere at once.
     const agentTrustRoute = url.pathname.match(/^\/api\/admin\/agents\/([^/]+)$/);
     if (agentTrustRoute) {
       requireHumanAdmin();
-      if (req.method !== "PATCH") return json(res, 405, { error: "use PATCH" });
-      const body = (await readJson(req, 16 * 1024)) ?? {};
-      if (typeof body.serviceAccount !== "boolean") {
-        return json(res, 400, { error: "serviceAccount must be true or false" });
-      }
       const agentId = decodeURIComponent(agentTrustRoute[1]);
       if (!agentExists(agentId)) return json(res, 404, { error: "no such agent" });
       let agentName = agentId;
+      let rosterEntry;
       try {
-        agentName = [...fleet().dsh, ...fleet().other].find((agent) => agent.id === agentId)?.name ?? agentId;
+        const roster = fleetAll();
+        rosterEntry = [...roster.dsh, ...roster.other].find((agent) => agent.id === agentId);
+        if (rosterEntry?.name) agentName = rosterEntry.name;
       } catch {
         /* a missing roster still leaves the registry and deployment accounts manageable */
       }
+      if (req.method === "DELETE") {
+        const registryAgent = controlPlane.snapshot().agents.some((agent) => agent.id === agentId);
+        if (!registryAgent) {
+          return json(res, 409, {
+            error: rosterEntry || deploymentServiceAccounts().some((account) => account.id === agentId)
+              ? "this agent is managed by the deployment; disable it here or remove it from the deployment configuration"
+              : "no such registry agent",
+          });
+        }
+        try {
+          controlPlane.removeAgent({ agentId, actor: adminActor });
+          const revoked = revokeTokens(agentId);
+          ROSTER.remove(agentId);
+          runtimeChannel.disconnect(agentId, "agent removed");
+          invalidateAgentCaches();
+          controlPlane.audit("agent.remove.tokens", adminActor, agentId, { revoked });
+          return json(res, 200, { removed: true, id: agentId });
+        } catch (error) {
+          return json(res, Number(error?.status) || 400, { error: String(error?.message ?? error) });
+        }
+      }
+      if (req.method !== "PATCH") return json(res, 405, { error: "use PATCH or DELETE" });
+      const body = (await readJson(req, 16 * 1024)) ?? {};
+      const wantsTrust = body.serviceAccount !== undefined;
+      const wantsStatus = body.status !== undefined;
+      if (!wantsTrust && !wantsStatus) {
+        return json(res, 400, { error: "send serviceAccount (true|false) or status (active|disabled)" });
+      }
+      if (wantsTrust && typeof body.serviceAccount !== "boolean") {
+        return json(res, 400, { error: "serviceAccount must be true or false" });
+      }
+      if (wantsStatus && body.status !== "active" && body.status !== "disabled") {
+        return json(res, 400, { error: "status must be active or disabled" });
+      }
       try {
-        const result = controlPlane.setServiceAccount({
-          agentId,
-          serviceAccount: body.serviceAccount,
-          actor: adminActor,
-          allowExternal: true,
-          name: agentName,
-        });
-        return json(res, 200, result);
+        const summary = { id: agentId, ...(rosterEntry?.name ? { name: rosterEntry.name } : {}) };
+        let changed = false;
+        if (wantsTrust) {
+          const result = controlPlane.setServiceAccount({
+            agentId,
+            serviceAccount: body.serviceAccount,
+            actor: adminActor,
+            allowExternal: true,
+            name: agentName,
+          });
+          Object.assign(summary, result.agent, { serviceAccount: body.serviceAccount });
+          changed = changed || result.changed;
+        }
+        if (wantsStatus) {
+          const result = controlPlane.setAgentStatus({
+            agentId,
+            status: body.status,
+            actor: adminActor,
+            allowExternal: true,
+            name: agentName,
+          });
+          Object.assign(summary, result.agent, { status: body.status });
+          changed = changed || result.changed;
+          if (body.status === "disabled") runtimeChannel.disconnect(agentId, "agent disabled");
+          invalidateAgentCaches();
+        } else if (wantsTrust) {
+          invalidateAgentCaches();
+        }
+        return json(res, 200, { agent: summary, changed });
       } catch (error) {
         return json(res, Number(error?.status) || 400, { error: String(error?.message ?? error) });
       }

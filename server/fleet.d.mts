@@ -32,7 +32,11 @@ export interface Fleet {
 export const DEFAULT_FLEET: string;
 export function parseFleet(raw: unknown, source?: string): Fleet;
 export function loadFleet(path?: string): Fleet;
-/** the roster, re-read when the file changes */
+/** the live roster, re-read when the file changes, minus agents disabled in the console */
 export function fleet(path?: string): Fleet;
+/** the full roster including disabled agents, for administration */
+export function fleetAll(path?: string): Fleet;
+/** hide disabled agents from `fleet()`; `() => []` restores them */
+export function setHiddenAgents(provider: () => Iterable<string> | undefined | void): void;
 /** merge control-plane enrolled runtimes over the file roster; `[]` restores the file-only view */
 export function setFleetOverlay(provider: () => DshAgent[] | undefined | void): void;
