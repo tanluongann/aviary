@@ -1,8 +1,9 @@
 # Public hosting on DigitalOcean
 
 This provisions a single droplet that runs the Aviary bridge behind Caddy, with a persistent
-DigitalOcean volume for `data/`. It does not deploy the app: the `deploy` workflow does that manually.
-Terraform has no apply workflow on purpose.
+DigitalOcean volume for `data/`. It is the infrastructure layer only: deploying a running instance
+and mirroring releases to it is a separate private CD outside this repository. Terraform has no
+apply workflow here on purpose.
 
 ```
 Internet 443 ──▶ Caddy (TLS, WebSocket, SSE) ──▶ 127.0.0.1:4173 (bridge)
@@ -48,8 +49,8 @@ terraform apply
 ```
 
 State is local and gitignored. For a team, configure a remote backend (Terraform Cloud, or S3/Spaces)
-before the first apply; the `terraform-plan` workflow runs from an empty local state and is a
-configuration check, not a diff of production.
+before the first apply; run `terraform plan` locally against the real state, not from an empty CI
+state.
 
 DNS: either set `manage_dns = true` with `dns_zone`/`dns_name`, or create an A record for `domain`
 pointing at the output `ipv4_address`. Caddy needs DNS to resolve before it can obtain a certificate.
@@ -73,19 +74,20 @@ Repository **secrets**:
 
 | secret | value |
 |---|---|
-| `DIGITALOCEAN_TOKEN` | for the manual `terraform-plan` workflow |
+| `DIGITALOCEAN_TOKEN` | for a manual `terraform plan` with the DigitalOcean provider |
 | `DEPLOY_HOST` | droplet IP or hostname |
 | `DEPLOY_USER` | `deploy` (or omit; defaults to `deploy`) |
 | `DEPLOY_SSH_KEY` | private key matching `AVIARY_DEPLOY_SSH_PUBLIC_KEY` |
 | `DEPLOY_KNOWN_HOSTS` | `ssh-keyscan -H <ip>` output |
-| `AVIARY_FLEET_JSON` | optional deployment roster, installed by the deploy workflow |
+| `AVIARY_FLEET_JSON` | optional deployment roster, installed by the private deployment CD |
 | `AVIARY_SERVICE_ACCOUNTS` | repository **variable**, not a secret: deployment service accounts as `<id>=<sha256 of the token>,…`. A hash cannot authenticate anyone; the plaintext stays with the automation that uses it. The value deployed is the whole list — clearing it revokes every account. A service account administers configuration through `/api/admin/*`; people, sign-in links and trust stay with a human administrator (`docs/MULTI-USER.md` §2.1) |
 
-Create a `production` environment with required reviewers so `deploy` cannot run unapproved.
+Create a `production` environment with required reviewers so the private deployment CD cannot run
+unapproved.
 
 ## First deploy
 
-Run **Actions → deploy → Run workflow**. It:
+The private deployment CD (outside this repository) runs the equivalent of:
 
 1. runs the JS/Python gate and builds `dist/`;
 2. rsyncs `server/`, `dist/`, `package*.json` to `/opt/aviary/app`;

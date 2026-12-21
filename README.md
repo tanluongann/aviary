@@ -83,17 +83,19 @@ sandboxes it.
 
 ## Downloads, releases and updates
 
-Installers are published from version tags (`v0.3.3`, …) by `.github/workflows/release.yml`:
-the macOS arm64 DMG/zip and the signed Android APK. The repository is private, so the **public
-download door** is the origin's release mirror:
+Installers are published from version tags (`v0.3.4`, …) or a manual version by
+`.github/workflows/release.yml`: the macOS arm64 DMG/zip, the signed Android APK, `SHA256SUMS` and
+`latest.json` are attached to a **GitHub Release** on this repository.
 
-- [`https://aviary.example.com/downloads.html`](https://aviary.example.com/downloads.html) — current
-  version with macOS and Android links (also linked from Settings → *download apps*)
-- `https://aviary.example.com/downloads/latest.json` — the update manifest (version, relative links,
-  SHA-256 checksums); `SHA256SUMS` sits beside it.
+- [Releases](https://github.com/tanluongann/aviary/releases/latest) — current DMG, zip, APK and
+  checksums.
+- A hosted deployment may also mirror the same files under its origin:
+  `https://<origin>/downloads.html` (linked from Settings → *download apps*) and
+  `https://<origin>/downloads/latest.json` — the update manifest (version, relative links, SHA-256
+  checksums) the macOS shell polls; `SHA256SUMS` sits beside it.
 
-Each release also appears in GitHub Releases for people with repository access. The web UI and the
-Android Trusted Web Activity load live from the origin, so their content updates on deploy. The macOS
+The web UI and the Android Trusted Web Activity load live from the origin, so their content updates on
+deploy. Deploying a hosted instance is a separate private CD; it is not part of this repository. The macOS
 shell has a built-in self-hosted updater: it checks `<origin>/downloads/latest.json` on launch and every
 6 hours, downloads and SHA-256/codesign-verifies the new zip, stages it, and offers **Restart to
 Update**; a normal quit or the menu installs the swap. Until an Apple Developer ID is configured the

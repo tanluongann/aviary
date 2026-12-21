@@ -387,7 +387,7 @@ User audio track (Opus)
 - **Secrets/config:** LiveKit API key/secret, bridge signing keys, worker
   tokens in Secrets Manager/SSM; config in deployment config, not repo code.
 - **CI/CD:** add a separate CloudFormation/Terraform or cloud-init/service
-  recipe for the SFU; don't overload the existing app `deploy.yml` (though its
+  recipe for the SFU; don't overload the existing app deployment CD (though its
   GitHub Actions OIDC role can be extended to update the SFU host). Monitor
   cert expiry and LiveKit version.
 

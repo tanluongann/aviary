@@ -1,7 +1,8 @@
 name: android
 
-# A signed Trusted Web Activity APK for the Aviary PWA. Manual, like the deploy: the signing key is in
-# repository secrets and the artifact is attached to the run (no Play Store upload).
+# A manual smoke build of the signed Trusted Web Activity APK for the Aviary PWA: the signing key is
+# in repository secrets and the artifact is attached to the run (no Play Store upload). Versioned
+# releases are built and published by release.yml.
 on:
   workflow_dispatch:
 

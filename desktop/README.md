@@ -198,13 +198,13 @@ is staged under `~/Library/Application Support/Aviary/updates/<version>/extracte
 
 Releases are built by `.github/workflows/release.yml` when a `v<version>` tag is pushed (or manually
 with a version). It builds the macOS arm64 DMG/zip (`npm run dist`) and the signed Android APK, writes
-`SHA256SUMS` and `latest.json`, publishes a GitHub Release, and mirrors all of it to
-`s3://<AVIARY_APP_BUCKET>/downloads/` on the public origin. Because the repository is private, the
-public download door is `https://<domain>/downloads.html` (served by the app bucket/CloudFront), not
-the GitHub Release page. Bump `desktop/package.json` (and `package-lock.json`) and
-`android/app/build.gradle`'s default version when cutting a release, commit, tag, and push the tag.
-The deploy workflow's `upload-ui.sh` excludes `downloads/*` from its `--delete` sync, so UI deploys
-never prune the release mirror.
+`SHA256SUMS` and `latest.json`, and publishes them as a **GitHub Release** on this repository. A hosted
+deployment's private deployment CD may mirror the same release under
+`https://<domain>/downloads/` (served by its app bucket/CloudFront) so the self-hosted updater finds
+`latest.json`; that mirroring is outside this repository. Bump `desktop/package.json` (and
+`package-lock.json`) and `android/app/build.gradle`'s default version when cutting a release, commit,
+tag, and push the tag. The UI deploy script (`upload-ui.sh`) excludes `downloads/*` from its
+`--delete` sync, so instance UI deploys never prune the release mirror.
 
 The web app and the Android TWA already load live from the origin, so their UI updates on the next
 deploy with no installer. Only the macOS shell's native code (and the TWA's native wrapper version)

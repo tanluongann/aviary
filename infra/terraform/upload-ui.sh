@@ -8,7 +8,7 @@ bucket="${2:?usage: upload-ui.sh <dist-dir> <app-bucket> [cloudfront-distributio
 distribution="${3:-}"
 test -f "$dist/index.html" || { echo "no index.html in $dist" >&2; exit 1; }
 
-# `downloads/` is the release mirror written by release.yml, not part of the UI build; keep it
+# `downloads/` is the release mirror written by the release-publishing CD, not part of the UI build; keep it
 # out of the sync (the filters also protect destination-only keys from --delete).
 aws s3 sync "$dist" "s3://$bucket" --delete \
   --exclude index.html --exclude admin.html --exclude admin --exclude sw.js --exclude manifest.webmanifest --exclude "downloads/*" \

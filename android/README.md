@@ -15,9 +15,9 @@ Links entry and signing key.
 The APK is built in GitHub Actions:
 
 - `.github/workflows/release.yml` (a `v<version>` tag or manual version) builds the signed APK for
-  that version, attaches it to the GitHub Release and mirrors it to
-  `https://<domain>/downloads/aviary-android-<version>.apk` (listed on `/downloads.html` alongside the
-  macOS builds).
+  that version and attaches it to the GitHub Release alongside the macOS builds, checksums and
+  `latest.json`. A hosted deployment's separate private CD may mirror the release to
+  `https://<domain>/downloads/aviary-android-<version>.apk` (listed on `/downloads.html`).
 - `.github/workflows/android.yml` is the manual smoke build whose APK is uploaded as the
   **aviary-android-apk** workflow artifact.
 

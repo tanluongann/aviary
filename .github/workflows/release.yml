@@ -1,8 +1,9 @@
 name: release
 
-# A version tag (v0.3.3) builds the signed macOS DMG/zip and Android APK, publishes them as a GitHub
-# Release, and mirrors the packages plus `latest.json` to the Aviary origin under `/downloads/`.
-# The web app and the Android TWA already update from the origin; the macOS shell polls `latest.json`.
+# A version tag (v*) or a manual version builds the signed macOS DMG/zip and Android APK on
+# GitHub-hosted runners and publishes them with SHA256SUMS and latest.json as a GitHub Release on
+# this repository. Deploying a hosted instance — and mirroring a release to its /downloads/ door — is
+# a separate private deployment concern and lives outside this repository.
 on:
   push:
     tags:
@@ -147,14 +148,11 @@ jobs:
   publish:
     needs: [version, macos, android]
     runs-on: ubuntu-latest
-    environment: production
     permissions:
       contents: write
-      id-token: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
       TAG: ${{ needs.version.outputs.tag }}
-      AVIARY_APP_BUCKET: ${{ vars.AVIARY_APP_BUCKET }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -208,24 +206,6 @@ jobs:
           PY
           cat latest.json
           cat SHA256SUMS
-
-      - name: Configure AWS credentials
-        if: env.AVIARY_APP_BUCKET != ''
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-
-      - name: Mirror downloads to the public origin
-        if: env.AVIARY_APP_BUCKET != ''
-        run: |
-          aws s3 cp dist/ "s3://$AVIARY_APP_BUCKET/downloads/" --recursive \
-            --exclude "latest.json" --exclude "SHA256SUMS" \
-            --cache-control "public, max-age=31536000, immutable"
-          aws s3 cp dist/latest.json "s3://$AVIARY_APP_BUCKET/downloads/latest.json" \
-            --content-type "application/json" --cache-control "no-store"
-          aws s3 cp dist/SHA256SUMS "s3://$AVIARY_APP_BUCKET/downloads/SHA256SUMS" \
-            --content-type "text/plain; charset=utf-8" --cache-control "no-store"
 
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
