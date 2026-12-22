@@ -781,7 +781,6 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 .a2a-editor-people { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; min-width: 0; }
 .a2a-editor-arrow { color: var(--text-faint); font-size: var(--text-sm); }
 .a2a-editor-head h2 { margin: 0; color: var(--text); font-size: var(--text-md); font-weight: 600; letter-spacing: var(--tracking-title); }
-.a2a-popover-status { margin: 0; color: var(--text-accent); font-size: var(--text-xs); }
 .a2a-never-share { gap: var(--space-3); }
 
 .grant-list { display: grid; gap: 1px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--border); }

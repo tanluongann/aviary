@@ -143,7 +143,7 @@ function AccessDirectionEditor({
   to: AccessParticipant;
   policy: A2APolicy;
   matrix?: A2AConsole["matrix"];
-  queuePatch: (patch: A2APolicyPatch, done: string) => void;
+  queuePatch: (patch: A2APolicyPatch) => void;
   resetTick: number;
   primary?: boolean;
 }) {
@@ -172,18 +172,15 @@ function AccessDirectionEditor({
     if (next === access) return;
     accessIntentRef.current = next;
     repaint();
-    queuePatch(
-      {
-        cells: [
-          {
-            from: { kind: from.kind, id: from.id },
-            to: { kind: to.kind, id: to.id },
-            access: next,
-          },
-        ],
-      },
-      next ? "access saved" : "access removed",
-    );
+    queuePatch({
+      cells: [
+        {
+          from: { kind: from.kind, id: from.id },
+          to: { kind: to.kind, id: to.id },
+          access: next,
+        },
+      ],
+    });
   };
 
   const flushTopics = () => {
@@ -198,18 +195,15 @@ function AccessDirectionEditor({
     // This field is what `to` expects from `from`, stored under the expecter's id.
     const current = accessTopics(policyRef.current, to.id, from.id);
     if (sameList(list, current)) return;
-    queuePatch(
-      {
-        cells: [
-          {
-            from: { kind: to.kind, id: to.id },
-            to: { kind: from.kind, id: from.id },
-            interests: list,
-          },
-        ],
-      },
-      "interests saved",
-    );
+    queuePatch({
+      cells: [
+        {
+          from: { kind: to.kind, id: to.id },
+          to: { kind: from.kind, id: from.id },
+          interests: list,
+        },
+      ],
+    });
   };
   const flushRef = useRef(flushTopics);
   flushRef.current = flushTopics;
@@ -306,7 +300,6 @@ export function AccessPairPopover({
   const [serverPolicy, setServerPolicy] = useState(policy);
   const policyRef = useRef(policy);
   const [error, setError] = useState<string>();
-  const [notice, setNotice] = useState<string>();
   const [resetTick, setResetTick] = useState(0);
   const chainRef = useRef<Promise<void>>(Promise.resolve());
   const seqRef = useRef(0);
@@ -351,7 +344,7 @@ export function AccessPairPopover({
     return () => window.removeEventListener("resize", place);
   }, [anchor, pair.from.id, pair.to.id]);
 
-  const queuePatch = (patch: A2APolicyPatch, done: string) => {
+  const queuePatch = (patch: A2APolicyPatch) => {
     const seq = ++seqRef.current;
     chainRef.current = chainRef.current.then(async () => {
       try {
@@ -363,11 +356,9 @@ export function AccessPairPopover({
         }
         if (seq === seqRef.current && aliveRef.current) {
           setError(undefined);
-          setNotice(done);
         }
       } catch (cause) {
         if (seq === seqRef.current && aliveRef.current) {
-          setNotice(undefined);
           setError(String((cause as Error)?.message ?? cause));
           setResetTick((tick) => tick + 1);
         }
@@ -417,7 +408,6 @@ export function AccessPairPopover({
         />
       </header>
       {error && <InlineNotice tone="danger">{error}</InlineNotice>}
-      {notice && <p className="settings-hint a2a-popover-status">{notice}</p>}
       <div className="a2a-editor-panel">
         <AccessDirectionEditor
           from={pair.from}
