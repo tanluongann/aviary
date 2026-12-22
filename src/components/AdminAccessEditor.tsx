@@ -293,6 +293,7 @@ export function AccessPairPopover({
   }, [onClose]);
 
   const held = heldNoReadGrant(matrix, pair.from, pair.to);
+  const accessId = `a2a-cell-access-${pair.from.kind}-${pair.from.id}-${pair.to.kind}-${pair.to.id}`;
   const inputId = `a2a-interest-topics-${pair.from.kind}-${pair.from.id}-${pair.to.kind}-${pair.to.id}`;
 
   return (
@@ -311,7 +312,6 @@ export function AccessPairPopover({
             <span className="a2a-editor-arrow" aria-hidden="true">→</span>
             <AccessIdentity participant={pair.to} compact />
           </span>
-          <h2>{pair.from.id} → {pair.to.id}</h2>
         </div>
         <IconButton
           icon="close"
@@ -329,21 +329,24 @@ export function AccessPairPopover({
       {notice && <p className="settings-hint a2a-popover-status">{notice}</p>}
       <div className="a2a-editor-panel">
         <div className="a2a-editor-access">
-          <Switch
-            className="people-check"
-            checked={access}
-            onChange={toggleAccess}
-            testId="cell-enabled"
-          >
-            access — allow {pair.from.id} to message {pair.to.id}
-          </Switch>
+          <AdminField label="access" htmlFor={accessId}>
+            <Switch
+              id={accessId}
+              className="people-check"
+              checked={access}
+              onChange={toggleAccess}
+              testId="cell-enabled"
+            >
+              allow {pair.from.id} to message {pair.to.id}
+            </Switch>
+          </AdminField>
           {held && (
             <p className="settings-hint" data-testid="cell-held">
               {pair.to.id} cannot read {pair.from.id}; grant access under Users.
             </p>
           )}
         </div>
-        <AdminField label={`expected topics from ${pair.to.id}`} htmlFor={inputId}>
+        <AdminField label={`expected sharing from ${pair.to.id}`} htmlFor={inputId}>
           <input
             id={inputId}
             value={topicsDraft}

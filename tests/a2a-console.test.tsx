@@ -523,7 +523,9 @@ describe("AdminAgents", () => {
     const outboundRow = await screen.findByTestId("agent-access-from-dusk-willow");
     fireEvent.click(outboundRow);
     const editor = await screen.findByTestId("cell-editor");
-    expect(editor).toHaveTextContent("dusk → willow");
+    expect(editor).toHaveTextContent("allow dusk to message willow");
+    expect(editor).not.toHaveTextContent("dusk → willow");
+    expect(screen.getByText("expected sharing from willow")).toBeInTheDocument();
     expect(screen.getByTestId("cell-enabled")).toBeChecked();
     expect(screen.getByTestId("interest-topics")).toHaveValue("design");
     expect(editor.querySelector(".admin-badge.is-agent")).toHaveTextContent("agent");
@@ -541,7 +543,7 @@ describe("AdminAgents", () => {
 
     // the inbound row edits the reverse edge (willow → dusk)
     fireEvent.click(screen.getByTestId("agent-access-to-dusk-willow"));
-    await waitFor(() => expect(screen.getByTestId("cell-editor")).toHaveTextContent("willow → dusk"));
+    await waitFor(() => expect(screen.getByTestId("cell-editor")).toHaveTextContent("allow willow to message dusk"));
     expect(screen.getByTestId("cell-enabled")).not.toBeChecked();
     fireEvent.click(screen.getByTestId("cell-enabled"));
     await waitFor(() =>
@@ -864,7 +866,7 @@ describe("AdminMatrix", () => {
     expect(server.get().sharingMatrix.cells).toContainEqual({ from_user: "avery", to: { user: "blair" } });
 
     fireEvent.click(screen.getByTestId("matrix-avery-willow"));
-    await waitFor(() => expect(screen.getByTestId("cell-editor")).toHaveTextContent("avery → willow"));
+    await waitFor(() => expect(screen.getByTestId("cell-editor")).toHaveTextContent("allow avery to message willow"));
     if (!(screen.getByTestId("cell-enabled") as HTMLInputElement).checked) {
       fireEvent.click(screen.getByTestId("cell-enabled"));
     }
@@ -906,12 +908,12 @@ describe("AdminMatrix", () => {
     fireEvent.mouseEnter(cell);
     expect(await screen.findByTestId("cell-summary")).toHaveTextContent("access: yes — avery cannot read dusk yet (grant it under Users)");
     fireEvent.click(cell);
-    expect(await screen.findByTestId("cell-editor")).toHaveTextContent("dusk → avery");
+    expect(await screen.findByTestId("cell-editor")).toHaveTextContent("allow dusk to message avery");
     expect(screen.getByTestId("cell-held")).toHaveTextContent("grant access under Users");
 
     // A cell with nothing held has no such line.
     fireEvent.click(screen.getByTestId("matrix-dusk-willow"));
-    await waitFor(() => expect(screen.getByTestId("cell-editor")).toHaveTextContent("dusk → willow"));
+    await waitFor(() => expect(screen.getByTestId("cell-editor")).toHaveTextContent("allow dusk to message willow"));
     expect(screen.queryByTestId("cell-held")).toBeNull();
   });
 
