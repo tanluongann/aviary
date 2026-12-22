@@ -965,6 +965,15 @@ describe("the Aviary communication hub through the bridge", () => {
         status: "invalid",
       });
 
+      // A disabled deployment admin token account is not an admin while suspended; re-enabling restores it.
+      expect((await api("PATCH", "/api/admin/agents/ops", { status: "disabled" })).status).toBe(200);
+      expect((await api("GET", "/api/admin/agents")).body.agents.find((row: any) => row.id === "ops")).toMatchObject({
+        status: "disabled",
+        admin: false,
+      });
+      expect((await api("PATCH", "/api/admin/agents/ops", { status: "active" })).status).toBe(200);
+      expect((await api("GET", "/api/admin/agents")).body.agents.find((row: any) => row.id === "ops").admin).toBe(true);
+
       // A deployment admin token account can be removed from the console: its token stops working and
       // it leaves the agents list and console; a second delete is 404.
       const removedOps = await api("DELETE", "/api/admin/agents/ops");

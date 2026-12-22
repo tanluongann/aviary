@@ -136,6 +136,7 @@ function deploymentAdminAccounts() {
 
 /** Whether a deployment admin token account is an admin in force (console override wins). */
 function deploymentTokenAdmin(id) {
+  if (controlPlane.agentStatus(id) === "disabled") return false;
   return controlPlane.agentAdmin(id) ?? true;
 }
 
