@@ -428,7 +428,7 @@ describe("AdminAgents", () => {
     fireEvent.click(screen.getByTestId("agent-row-willow"));
     expect(await screen.findByTestId("agent-active-toggle")).toBeInTheDocument();
     expect(screen.queryByTestId("agent-remove")).toBeNull();
-    expect(screen.getByText(/remove it from the deployment roster/)).toBeInTheDocument();
+    expect(screen.getByText(/disable only/)).toBeInTheDocument();
 
     // a deployment admin token account can be removed from the console
     fireEvent.click(screen.getByTestId("agent-row-ops"));
@@ -588,7 +588,7 @@ describe("AdminAgents", () => {
     render(<AdminAgents />);
     const toAvery = await screen.findByTestId("agent-access-from-dusk-avery");
     expect(toAvery).toHaveTextContent("access yes");
-    expect(toAvery).toHaveTextContent("cannot open a chat yet — grant read under Users");
+    expect(toAvery).toHaveTextContent("needs read access under Users");
     const toBlair = screen.getByTestId("agent-access-from-dusk-blair");
     expect(toBlair).toHaveTextContent("access no");
     expect(screen.queryByText(/communication channel is off/)).toBeNull();
@@ -626,7 +626,7 @@ describe("AdminAgents", () => {
       return jsonResponse({});
     });
     render(<AdminAgents />);
-    expect(await screen.findByText(/communication channel is off/)).toBeInTheDocument();
+    expect(await screen.findByText(/channel is off; messages are blocked/)).toBeInTheDocument();
     const outbound = screen.getByTestId("agent-access-from-dusk-willow");
     expect(outbound).toHaveTextContent("access yes");
     expect(outbound).toHaveTextContent("channel off");
@@ -651,9 +651,9 @@ describe("AdminAgents", () => {
     expect(screen.getByTestId("agent-admin")).toBeDisabled();
 
     fireEvent.click(screen.getByTestId("agent-row-echo"));
-    expect(await screen.findByTestId("agent-access-empty")).toHaveTextContent(/disabled and not in the access matrix/);
+    expect(await screen.findByTestId("agent-access-empty")).toHaveTextContent(/disabled; re-enable to manage access/);
     expect(screen.getByTestId("enroll-echo")).toBeDisabled();
-    expect(screen.getByText(/enable the agent to create an onboarding link/)).toBeInTheDocument();
+    expect(screen.getByText(/enable agent to create link/)).toBeInTheDocument();
   });
 
   it("renders expired, used and replaced onboarding link states", async () => {
@@ -907,7 +907,7 @@ describe("AdminMatrix", () => {
     expect(await screen.findByTestId("cell-summary")).toHaveTextContent("access: yes — avery cannot read dusk yet (grant it under Users)");
     fireEvent.click(cell);
     expect(await screen.findByTestId("cell-editor")).toHaveTextContent("dusk → avery");
-    expect(screen.getByTestId("cell-held")).toHaveTextContent("grant access to the agent under Users");
+    expect(screen.getByTestId("cell-held")).toHaveTextContent("grant access under Users");
 
     // A cell with nothing held has no such line.
     fireEvent.click(screen.getByTestId("matrix-dusk-willow"));

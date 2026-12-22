@@ -185,7 +185,7 @@ export function AdminMatrix() {
     <div className="admin-page" data-testid="a2a-console">
       <AdminPageHead
         title="access & interests"
-        subtitle="Who may message whom, and which topics each side expects from the other."
+        subtitle="access and expected topics"
       />
       {error && <InlineNotice tone="danger">{error}</InlineNotice>}
       {notice && <InlineNotice tone="info">{notice}</InlineNotice>}
@@ -193,15 +193,11 @@ export function AdminMatrix() {
       {!data ? (
         <LoadingState>reading the roster and policy…</LoadingState>
       ) : participants.length === 0 ? (
-        <EmptyState title="no agents or users are configured on this deployment yet." />
+        <EmptyState title="no participants yet" />
       ) : (
         <div className="a2a-matrix-page" data-testid="admin-section-access">
           <div className="a2a-matrix-intro">
-            <p className="settings-hint">
-              Rows are the sender, columns are the peer. <strong>Access</strong> is a yes/no edge
-              (turning it on is the approval); <strong>interests</strong> are the topics the row expects
-              from the column for proactive sharing. Hover a cell for its summary; click it to edit.
-            </p>
+            <p className="settings-hint">click a cell to edit</p>
             <Switch
               className="a2a-channel-toggle"
               checked={data.policy.enabled}
@@ -319,7 +315,7 @@ export function AdminMatrix() {
             title="never share"
             icon="lock"
             className="a2a-never-share"
-            description="topics that never leave an owner's agents, regardless of any access cell; changes apply automatically."
+            description="never shared across agents"
           >
             <AdminField label="never share topics" htmlFor="a2a-never-share" hint="comma separated">
               <input

@@ -305,7 +305,7 @@ export function PeoplePage({
     <div className={`admin-page${embedded ? " admin-page-fill" : ""}`} data-testid="people">
       <AdminPageHead
         title="users"
-        subtitle="Who can sign in, their role, and which agents each person can access."
+        subtitle="people, roles and agent access"
         actions={
           <>
             {!embedded && (
@@ -329,7 +329,7 @@ export function PeoplePage({
       ) : people.length === 0 ? (
         <EmptyState
           title="No users yet"
-          description="Add a person so they can sign in and be granted access to agents."
+          description="add a person to sign in"
           action={
             <Button variant="primary" onClick={openCreate} testId="new-person-empty">
               <Icon name="plus" size={14} />
@@ -451,7 +451,7 @@ export function PeoplePage({
                   >
                     save changes
                   </Button>
-                  {!selected.bound && <span className="settings-hint">binds on the first sign-in with this email</span>}
+                  {!selected.bound && <span className="settings-hint">binds on first sign-in</span>}
                 </div>
               </AdminSection>
 
@@ -471,9 +471,7 @@ export function PeoplePage({
                 title="sign-in"
                 icon="key"
                 description={
-                  selected.email
-                    ? "A one-time sign-in link, emailed through SES when configured and always shown here for copying. The person opens it, signs in, then adds a passkey."
-                    : "Add an email to create a sign-in link."
+                  selected.email ? "one-time sign-in link" : "add an email first"
                 }
               >
                 {selected.email && (
@@ -490,7 +488,7 @@ export function PeoplePage({
                     </div>
                     {selected.invitedAt && !selected.bound && (
                       <p className="settings-hint">
-                        last link sent {new Date(selected.invitedAt).toLocaleString()} — not signed in yet
+                        link sent {new Date(selected.invitedAt).toLocaleString()} · not signed in
                       </p>
                     )}
                     {signInState?.personId === selected.id && (
@@ -506,9 +504,7 @@ export function PeoplePage({
                           </InlineNotice>
                         )}
                         {!signInState.emailed && !signInState.emailError && signInState.link && (
-                          <p className="settings-hint">
-                            copy this link to the person — it expires in {signInState.expiresIn}.
-                          </p>
+                          <p className="settings-hint">copy link; expires in {signInState.expiresIn}</p>
                         )}
                         {signInState.error && <InlineNotice tone="danger">{signInState.error}</InlineNotice>}
                         {signInState.link && (
@@ -545,7 +541,7 @@ export function PeoplePage({
               <AdminSection
                 title="agent access"
                 icon="lock"
-                description="Open reads, message sends, approve decides, manage edits this agent's people."
+                description="access capabilities per agent"
               >
                 <div className="admin-access-list">
                   {(data?.agents ?? []).map((agent) => {
@@ -578,7 +574,7 @@ export function PeoplePage({
               <AdminSection
                 title="status & removal"
                 icon="alert"
-                description="Disabling blocks sign-in and suspends this person's grants without deleting the account. Removing deletes the person, their grants, sign-in sessions and notes."
+                description="disable or remove user"
               >
                 <SwitchRow
                   label={`${selected.name} is active`}
@@ -589,9 +585,7 @@ export function PeoplePage({
                   testId="person-active-toggle"
                 />
                 {lastActiveAdmin && (
-                  <p className="settings-hint">
-                    The last active admin cannot be disabled or removed — promote another admin first.
-                  </p>
+                  <p className="settings-hint">last admin: promote another first</p>
                 )}
                 <div className="admin-danger-row">
                   {confirmRemove ? (
@@ -627,10 +621,7 @@ export function PeoplePage({
                       remove user
                     </button>
                   )}
-                  <p className="settings-hint">
-                    Removes this person, their agent grants, sign-in sessions and notes from Aviary. This
-                    cannot be undone.
-                  </p>
+                  <p className="settings-hint">removes user and all access</p>
                 </div>
               </AdminSection>
             </div>
@@ -638,7 +629,7 @@ export function PeoplePage({
             <div className="admin-detail">
               <EmptyState
                 title="Select a user"
-                description="Choose a person from the list to edit their details or agent access."
+                description="select a user to edit"
               />
             </div>
           )}
@@ -661,7 +652,7 @@ export function PeoplePage({
             <AdminField
               label="id"
               htmlFor="new-person-id"
-              hint={`Optional; defaults to ${newId.trim() || slugify(newName) || "auto from the name"}.`}
+              hint={`optional; defaults to ${newId.trim() || slugify(newName) || "name"}`}
             >
               <input
                 id="new-person-id"
@@ -672,7 +663,7 @@ export function PeoplePage({
               />
             </AdminField>
             <div className="admin-form-grid">
-              <AdminField label="email" htmlFor="new-person-email" hint="the one-time sign-in link is emailed here">
+              <AdminField label="email" htmlFor="new-person-email" hint="receives the sign-in link">
                 <input
                   id="new-person-email"
                   type="email"
@@ -698,11 +689,11 @@ export function PeoplePage({
             <AdminField
               label="agents"
               htmlFor="new-person-agents"
-              hint="open + message access; adjust later on the person's page"
+              hint="initial access; edit later"
               wide
             >
               {(data?.agents ?? []).length === 0 ? (
-                <p id="new-person-agents" className="settings-hint">No agents yet — you can assign them later.</p>
+                <p id="new-person-agents" className="settings-hint">no agents yet</p>
               ) : (
                 <div id="new-person-agents" className="admin-agent-picks" data-testid="new-person-agents">
                   {(data?.agents ?? []).map((agent) => (

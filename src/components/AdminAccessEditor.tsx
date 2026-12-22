@@ -337,14 +337,10 @@ export function AccessPairPopover({
           >
             access — allow {pair.from.id} to message {pair.to.id}
           </Switch>
-          <p className="settings-hint">
-            switching this on is the admin&apos;s approval; changes apply immediately and direct
-            messages, tasks and files are not content-filtered.
-          </p>
+          <p className="settings-hint">access changes apply immediately</p>
           {held && (
             <p className="settings-hint" data-testid="cell-held">
-              {pair.to.id} cannot read {pair.from.id} yet, so the agent&apos;s messages cannot reach them:
-              grant access to the agent under Users.
+              {pair.to.id} cannot read {pair.from.id}; grant access under Users.
             </p>
           )}
         </div>
@@ -372,11 +368,7 @@ export function AccessPairPopover({
             data-testid="interest-topics"
           />
         </AdminField>
-        <p className="settings-hint">
-          interests: what {pair.from.id} expects from {pair.to.id} for proactive/nightly sharing.
-          changes apply automatically; leaving this empty clears it. interests grant nothing and
-          the access edge is the gate.
-        </p>
+        <p className="settings-hint">what {pair.from.id} expects from {pair.to.id}</p>
       </div>
     </div>
   );

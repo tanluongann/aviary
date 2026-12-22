@@ -61,7 +61,7 @@ export function AdminOverview({ onSection }: { onSection: (section: AdminSection
 
   return (
     <div className="admin-page" data-testid="admin-overview">
-      <AdminPageHead title="overview" subtitle="The fleet, its people and the communication channel at a glance." />
+      <AdminPageHead title="overview" subtitle="fleet, people and channel" />
       {error ? (
         <InlineNotice tone="danger">{error}</InlineNotice>
       ) : !consoleData || !adminData || !people ? (
@@ -71,7 +71,7 @@ export function AdminOverview({ onSection }: { onSection: (section: AdminSection
         <AdminSectionCard
           title="agents"
           icon="people"
-          description="the fleet roster, runtimes and onboarding state."
+          description="roster, runtimes and onboarding"
           actions={
             <Button onClick={() => onSection("agents")} testId="overview-open-agents">
               open agents
@@ -89,7 +89,7 @@ export function AdminOverview({ onSection }: { onSection: (section: AdminSection
         <AdminSectionCard
           title="users"
           icon="lock"
-          description="who can sign in and what each person may open."
+          description="sign-in and agent access"
           actions={
             <Button onClick={() => onSection("users")} testId="overview-open-users">
               open users
@@ -106,7 +106,7 @@ export function AdminOverview({ onSection }: { onSection: (section: AdminSection
         <AdminSectionCard
           title="access & interests"
           icon="key"
-          description="the channel state and who may message whom."
+          description="channel and message access"
           className="admin-overview-comm"
           actions={
             <Button onClick={() => onSection("access")} testId="overview-open-access">

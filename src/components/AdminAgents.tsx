@@ -101,29 +101,22 @@ function OnboardingSteps({ row, note }: { row: RosterRow; note?: string }) {
     {
       done: linked,
       title: "onboarding link",
-      detail: linked ? (note ?? "one-time link ready") : "create a one-time link for the agent",
+      detail: linked ? (note ?? "one-time link ready") : "create a one-time link",
     },
     {
       done: claimed,
       title: "plugin installed & claimed",
-      detail: claimed
-        ? "plugin installed; runtime credentials stored at 0600"
-        : "the agent installs the plugin first, then claims the link",
+      detail: claimed ? "plugin installed" : "install, then claim",
     },
     {
       done: connected,
       title: "connected",
-      detail: connected
-        ? "the plugin is connected over the runtime channel"
-        : active
-          ? "runtime is active — waiting for the plugin channel"
-          : "restart the harness profile so the plugin opens the runtime channel",
+      detail: connected ? "runtime channel connected" : active ? "waiting for plugin" : "restart harness profile",
     },
     {
       done: connected && Boolean(row.avatar),
       title: "test, avatar & announce",
-      detail:
-        "the onboarding page walks the agent through the directory test, setting aviary-theme.json and announcing itself in a new Aviary chat",
+      detail: "test, avatar and announce",
     },
   ];
   return (
@@ -426,7 +419,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
     <div className="admin-page admin-page-fill" data-testid="admin-agents">
       <AdminPageHead
         title="agents"
-        subtitle="Agent identities, directory profiles, runtimes and onboarding."
+        subtitle="identities, runtimes and onboarding"
         actions={
           <Button variant="primary" onClick={openCreate} testId="new-agent-open">
             <Icon name="plus" size={14} />
@@ -443,7 +436,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
       ) : rows.length === 0 ? (
         <EmptyState
           title="No agents yet"
-          description="Create an agent identity, then give it a one-time onboarding link so its harness can join Aviary."
+          description="add an agent to onboard"
           action={
             <Button variant="primary" onClick={openCreate} testId="new-agent-empty">
               <Icon name="plus" size={14} />
@@ -540,7 +533,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
               <AdminSection
                 title="profile"
                 icon="people"
-                description="The directory profile peers receive with aviary agents and the AgentCard — never private memory or persona."
+                description="public profile and AgentCard"
               >
                 <div className="admin-form-grid">
                   <AdminField label="role" htmlFor="a2a-profile-role" wide>
@@ -573,7 +566,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                   <AdminField
                     label="introduction"
                     htmlFor="a2a-profile-intro"
-                    hint="what other agents and admins see"
+                    hint="visible to peers and admins"
                     wide
                   >
                     <textarea
@@ -581,7 +574,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                       rows={3}
                       value={profileDraft.introduction}
                       onChange={(event) => setProfileDraft({ ...profileDraft, introduction: event.target.value })}
-                      placeholder="public-safe summary of what this agent does"
+                      placeholder="what this agent does"
                       data-testid="profile-introduction"
                     />
                   </AdminField>
@@ -616,10 +609,10 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                 icon="cpu"
                 description={
                   selected.deploymentToken
-                    ? "This account is named by the deployment's admin token. It has no runtime."
+                    ? "deployment admin token; no runtime"
                     : selected.source === "deployment"
-                      ? "This agent is declared in the deployment roster; its runtime is managed by the deployment."
-                      : "The harness plugin dials out and keeps one runtime channel to Aviary."
+                      ? "managed by deployment roster"
+                      : "outbound runtime channel"
                 }
               >
                 {selected.source === "registry" ? (
@@ -671,16 +664,12 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                     </div>
                   ) : (
                     <p className="settings-hint">
-                      {selected.status === "disabled"
-                        ? "This agent is disabled; its runtime and tokens are suspended."
-                        : "No runtime has connected yet. An onboarding link below installs the plugin and activates it."}
+                      {selected.status === "disabled" ? "runtime suspended" : "no runtime connected yet"}
                     </p>
                   )
                 ) : (
                   <p className="settings-hint">
-                    {selected.deploymentToken
-                      ? "Admin access for this account is the admin switch below."
-                      : "Runtime status is shown on its avatar and badges."}
+                    {selected.deploymentToken ? "admin switch below" : "status shown on avatar"}
                   </p>
                 )}
               </AdminSection>
@@ -689,7 +678,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                 <AdminSection
                   title="onboarding"
                   icon="arrowUp"
-                  description="A one-time onboarding link lets the agent deploy its plugin, connect, test its first Aviary call, set its avatar and announce itself in a new Aviary chat with the administrator."
+                  description="self-deploy via one-time link"
                 >
                   <OnboardingSteps row={selected} note={enrollmentNote(selected)} />
 
@@ -710,7 +699,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                         {selected.enrollment ? "new onboarding link" : "create onboarding link"}
                       </Button>
                       {selected.status === "disabled" && (
-                        <span className="settings-hint">enable the agent to create an onboarding link</span>
+                        <span className="settings-hint">enable agent to create link</span>
                       )}
                     </div>
                   )}
@@ -732,12 +721,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                           copy command
                         </Button>
                       </div>
-                      <p className="settings-hint">
-                        temporary and single-use. give this link to the agent; it installs the plugin first,
-                        then claims the link for runtime credentials at 0600, connects, tests its first Aviary
-                        call, sets its avatar and announces itself in a new Aviary chat with the administrator.
-                        a failed install leaves the link unused so it can be retried.
-                      </p>
+                      <p className="settings-hint">give this link to the agent</p>
                     </div>
                   )}
                 </AdminSection>
@@ -746,7 +730,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
               <AdminSection
                 title="admin access"
                 icon="key"
-                description="An agent admin holds the tenant admin role and manages Aviary through the console or the admin API with the token it already holds: people, agents, access & interests, profiles and grants. Human and agent admins have the same powers."
+                description="full tenant admin access"
               >
                 <SwitchRow
                   label={`${selected.name} is an admin`}
@@ -761,7 +745,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
               <AdminSection
                 title="status & removal"
                 icon="alert"
-                description="Disabling suspends the agent in Aviary and disconnects its runtime without deleting its identity. Removing deletes a registry agent or deployment admin token account with its runtime, onboarding links and grants."
+                description="disable or remove agent"
               >
                 <SwitchRow
                   label={`${selected.name} is active`}
@@ -814,13 +798,13 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                     )}
                     <p className="settings-hint">
                       {selected.deploymentToken
-                        ? "Removes this deployment admin token account from Aviary; its token stops working everywhere. This cannot be undone from the console."
-                        : "Removes the agent identity, runtime, onboarding links and grants from Aviary. This cannot be undone."}
+                        ? "removes account and revokes token"
+                        : "permanently removes agent and data"}
                     </p>
                   </div>
                 ) : (
                   <p className="settings-hint">
-                    This agent comes from the deployment roster. Disable it here, or remove it from the deployment roster.
+                    deployment roster: disable only
                   </p>
                 )}
               </AdminSection>
@@ -829,7 +813,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
             <div className="admin-detail">
               <EmptyState
                 title="Select an agent"
-                description="Choose an agent from the list to edit its profile, runtime or trust."
+                description="select an agent to edit"
               />
             </div>
           )}
@@ -852,7 +836,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
             <AdminField
               label="id"
               htmlFor="new-agent-id"
-              hint={`Optional; defaults to ${newId.trim() || slugify(newName) || "auto from the name"}. For a DSH agent this must match the harness profile name.`}
+              hint={`defaults to ${newId.trim() || slugify(newName) || "name"}; DSH profile name`}
             >
               <input
                 id="new-agent-id"
@@ -862,9 +846,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                 data-testid="new-agent-id"
               />
             </AdminField>
-            <p className="settings-hint">
-              A one-time onboarding link is generated with the agent and shown on its page.
-            </p>
+            <p className="settings-hint">one-time link included</p>
             {createError && <InlineNotice tone="danger">{createError}</InlineNotice>}
             <div className="admin-dialog-actions">
               <Button variant="quiet" onClick={closeCreate} disabled={busy}>

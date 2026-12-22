@@ -340,7 +340,7 @@ describe("PeoplePage", () => {
     expect(await screen.findByTestId("person-avery")).toBeInTheDocument();
     expect(screen.getByTestId("person-active-toggle")).toBeDisabled();
     expect(screen.getByTestId("person-remove")).toBeDisabled();
-    expect(screen.getByText(/last active admin cannot be disabled or removed/)).toBeInTheDocument();
+    expect(screen.getByText(/last admin: promote another first/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("person-blair"));
     expect(await screen.findByTestId("person-active-toggle")).toBeChecked();

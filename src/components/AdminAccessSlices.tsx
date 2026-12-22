@@ -53,10 +53,7 @@ function AccessGroup({
   onEdit: (peer: SliceParticipant, event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const title = direction === "from" ? `from ${actor.id}` : `to ${actor.id}`;
-  const hint =
-    direction === "from"
-      ? `who ${actor.id} may message and what ${actor.kind === "human" ? "they expect" : "it expects"} from each peer`
-      : `who may message ${actor.id} and what each peer expects from ${actor.kind === "human" ? "them" : "it"}`;
+  const hint = direction === "from" ? `who ${actor.id} may message` : `who may message ${actor.id}`;
   return (
     <div
       className="agent-access-group"
@@ -67,7 +64,7 @@ function AccessGroup({
         <p className="settings-hint">{hint}</p>
       </div>
       {entries.length === 0 ? (
-        <p className="settings-hint">No other agents or people are configured yet.</p>
+        <p className="settings-hint">no peers yet</p>
       ) : (
         <ul className="agent-access-rows">
           {entries.map((entry) => {
@@ -98,7 +95,7 @@ function AccessGroup({
                           {entry.reason === "a2a_disabled"
                             ? "channel off"
                             : entry.reason === "no_read_grant"
-                              ? "cannot open a chat yet — grant read under Users"
+                              ? "needs read access under Users"
                               : "blocked"}
                         </span>
                       )}
@@ -215,7 +212,7 @@ export function AdminAccessSlices({
     <AdminSection
       title="access & interests"
       icon="key"
-      description={`From and to this ${kindLabel} in the access & interests matrix — who may message whom and which topics each expects.`}
+      description={`${kindLabel} access, both ways`}
       actions={
         onOpenMatrix ? (
           <Button onClick={onOpenMatrix} testId={`open-access-${actor.id}`}>
@@ -226,14 +223,12 @@ export function AdminAccessSlices({
     >
       {!slices || !policy ? (
         <p className="settings-hint" data-testid={`${testIdPrefix}-access-empty`}>
-          Access &amp; interests are unavailable right now.
+          access unavailable
         </p>
       ) : slices.inMatrix ? (
         <>
           {!slices.channelEnabled && (
-            <InlineNotice tone="warn">
-              The communication channel is off; access cells are stored, but messages are blocked.
-            </InlineNotice>
+            <InlineNotice tone="warn">channel is off; messages are blocked</InlineNotice>
           )}
           <div className="agent-access-groups">
             <AccessGroup
@@ -267,12 +262,8 @@ export function AdminAccessSlices({
       ) : (
         <p className="settings-hint" data-testid={`${testIdPrefix}-access-empty`}>
           {actor.status === "disabled"
-            ? actor.kind === "human"
-              ? "This user is disabled and not in the access matrix. Re-enable them to manage their access and interests."
-              : "This agent is disabled and not in the access matrix. Re-enable it to manage its access and interests."
-            : actor.kind === "human"
-              ? "This user is not in the access matrix yet."
-              : "This agent is not in the access matrix yet."}
+            ? "disabled; re-enable to manage access"
+            : "not in the access matrix yet"}
         </p>
       )}
     </AdminSection>
