@@ -4,7 +4,7 @@
 
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Settings } from "../src/components/Settings";
 import type { Me } from "../src/types";
 
@@ -19,6 +19,16 @@ const me: Me = {
   auth: "oidc",
   passkeys: true,
 };
+
+beforeEach(() => {
+  // DevicesSection reads the person's native devices on mount; keep the unit tests off the network
+  // (the devices test installs its own resolving fetch; a pending promise keeps the rest quiet).
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)) as unknown as typeof fetch);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const draw = (over: Partial<Parameters<typeof Settings>[0]> = {}) =>
   render(
@@ -147,6 +157,51 @@ describe("Settings — the account and preferences page", () => {
     await userEvent.click(screen.getByTestId("add-passkey"));
     expect(await screen.findByRole("alert")).toHaveTextContent("this browser cannot create a passkey");
     expect(screen.getByTestId("add-passkey")).toBeEnabled();
+  });
+
+  it("lists native devices and revokes one from settings", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method) calls.push(`${init.method} ${url}`);
+        if (url === "/api/me/devices") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              devices: [
+                {
+                  id: "dev_phone",
+                  name: "Pixel 9",
+                  platform: "android",
+                  createdAt: "2026-12-22T10:00:00.000Z",
+                  lastSeenAt: null,
+                  current: false,
+                },
+              ],
+            }),
+          } as Response;
+        }
+        if (url === "/api/me/devices/dev_phone" && init?.method === "DELETE") {
+          return { ok: true, status: 200, json: async () => ({ revoked: "dev_phone" }) } as Response;
+        }
+        throw new Error(`unexpected fetch ${url}`);
+      }) as unknown as typeof fetch,
+    );
+    try {
+      draw();
+      expect(await screen.findByText("Pixel 9")).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "devices" })).toBeInTheDocument();
+      expect(screen.getByText(/Android/)).toBeInTheDocument();
+      await userEvent.click(screen.getByTestId("device-revoke-dev_phone"));
+      expect(await screen.findByTestId("settings-devices-empty")).toHaveTextContent("no native devices are signed in");
+      expect(calls).toContain("DELETE /api/me/devices/dev_phone");
+      expect(screen.getByText("Pixel 9 was signed out.")).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("sends the macOS app to a browser for passkeys, where the ceremony can run", async () => {

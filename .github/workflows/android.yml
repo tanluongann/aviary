@@ -1,8 +1,8 @@
 name: android
 
-# A manual smoke build of the signed Trusted Web Activity APK for the Aviary PWA: the signing key is
-# in repository secrets and the artifact is attached to the run (no Play Store upload). Versioned
-# releases are built and published by release.yml.
+# A manual smoke build of the signed native Android APK: the signing key is in repository secrets
+# and the artifact is attached to the run (no Play Store upload). Versioned releases are built and
+# published by release.yml from the same mobile/ project.
 on:
   workflow_dispatch:
 
@@ -12,6 +12,9 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
     steps:
       - uses: actions/checkout@v4
 
@@ -23,6 +26,7 @@ jobs:
       # GitHub's Ubuntu image already carries the SDK; setup-android@v3 tries the removed "tools"
       # package and fails, so use the installed cmdline-tools directly.
       - name: Install the Android platform and build tools
+        working-directory: .
         run: |
           SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           SDKMANAGER="$(find "$SDK/cmdline-tools" -maxdepth 3 -name sdkmanager -type f | head -1)"
@@ -33,36 +37,33 @@ jobs:
           "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0"
 
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.11.1"
 
       - name: Decode the signing key
+        run: |
+          mkdir -p signing
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > signing/aviary.p12
+          chmod 600 signing/aviary.p12
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          mkdir -p android/signing
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/signing/aviary.p12
-          chmod 600 android/signing/aviary.p12
 
-      - name: Build the release APK
-        working-directory: android
+      - name: Run unit tests and build the release APK
         env:
           AVIARY_DOMAIN: ${{ vars.AVIARY_DOMAIN }}
           ANDROID_KEYSTORE_PATH: signing/aviary.p12
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle assembleRelease --no-daemon -PaviaryHost="${AVIARY_DOMAIN:-aviary.example.com}"
+        run: ./gradlew :composeApp:testDebugUnitTest :composeApp:assembleRelease --no-daemon -PaviaryHost="${AVIARY_DOMAIN:-aviary.example.com}"
 
       - name: Verify the signature
-        working-directory: android
         run: |
-          APK=app/build/outputs/apk/release/app-release.apk
+          APK="$(find composeApp/build/outputs/apk/release -name '*.apk' | head -1)"
+          test -n "$APK"
           ls -lh "$APK"
           "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" verify --print-certs "$APK" | head -8
 
       - uses: actions/upload-artifact@v4
         with:
           name: aviary-android-apk
-          path: android/app/build/outputs/apk/release/*.apk
+          path: mobile/composeApp/build/outputs/apk/release/*.apk
           if-no-files-found: error

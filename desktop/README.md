@@ -202,13 +202,14 @@ with a version). It builds the macOS arm64 DMG/zip (`npm run dist`) and the sign
 deployment's private deployment CD may mirror the same release under
 `https://<domain>/downloads/` (served by its app bucket/CloudFront) so the self-hosted updater finds
 `latest.json`; that mirroring is outside this repository. Bump `desktop/package.json` (and
-`package-lock.json`) and `android/app/build.gradle`'s default version when cutting a release, commit,
-tag, and push the tag. The UI deploy script (`upload-ui.sh`) excludes `downloads/*` from its
+`package-lock.json`) and `mobile/composeApp/build.gradle.kts`'s default version when cutting a release,
+commit, tag, and push the tag. The UI deploy script (`upload-ui.sh`) excludes `downloads/*` from its
 `--delete` sync, so instance UI deploys never prune the release mirror.
 
-The web app and the Android TWA already load live from the origin, so their UI updates on the next
-deploy with no installer. Only the macOS shell's native code (and the TWA's native wrapper version)
-needs a new package.
+The web app loads live from the origin, so its UI updates on the next deploy with no installer. The
+macOS shell and the native Android app (`mobile/`, Compose Multiplatform) ship their own packages and
+need a new installer/APK for native changes; Android still reads the bridge live over the device-token
+API.
 
 ## Not in this shell yet
 

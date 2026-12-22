@@ -1,0 +1,1286 @@
+// The native client's state holder. It owns the bridge connection, device sign-in, the fleet/transcript
+// cache, the SSE stream, read marks/acks, notes, and the settings that persist per person.
+
+package com.aviary.app.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.aviary.app.data.ApiException
+import com.aviary.app.data.AviaryApi
+import com.aviary.app.data.PlatformServices
+import com.aviary.app.data.normalizeBridgeUrl
+import com.aviary.app.data.SseFrame
+import com.aviary.app.model.AcksBody
+import com.aviary.app.model.Agent
+import com.aviary.app.model.Artifact
+import com.aviary.app.model.AviaryJson
+import com.aviary.app.model.ClosedEvent
+import com.aviary.app.model.CurrentUser
+import com.aviary.app.model.DeviceCodeResponse
+import com.aviary.app.model.ErrorAcks
+import com.aviary.app.model.EventPin
+import com.aviary.app.model.HostEvent
+import com.aviary.app.model.ItemEvent
+import com.aviary.app.model.Me
+import com.aviary.app.model.NativeDevice
+import com.aviary.app.model.NoteUpdate
+import com.aviary.app.model.ProgressEvent
+import com.aviary.app.model.ReadMark
+import com.aviary.app.model.ReadMarks
+import com.aviary.app.model.ReadsBody
+import com.aviary.app.model.RowEvent
+import com.aviary.app.model.SayEvent
+import com.aviary.app.model.Session
+import com.aviary.app.model.SessionItem
+import com.aviary.app.model.SessionSelection
+import com.aviary.app.model.UserPreferences
+import com.aviary.app.domain.IsoTime
+import com.aviary.app.domain.acknowledgeError
+import com.aviary.app.domain.advanceMark
+import com.aviary.app.domain.baselineMark
+import com.aviary.app.domain.currentModel
+import com.aviary.app.domain.displayTitle
+import com.aviary.app.domain.isClosedSession
+import com.aviary.app.domain.isLocalLine
+import com.aviary.app.domain.lastLine
+import com.aviary.app.domain.mergeMarks
+import com.aviary.app.domain.mergeTranscript
+import com.aviary.app.domain.newestStamp
+import com.aviary.app.domain.nowMillis
+import com.aviary.app.domain.pickSelection
+import com.aviary.app.domain.pruneMarks
+import com.aviary.app.domain.readKey
+import com.aviary.app.domain.sameMarks
+import com.aviary.app.domain.sessionStatusOf
+import com.aviary.app.domain.sortSessions
+import com.aviary.app.domain.stamp
+import com.aviary.app.domain.unreadTracked
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlin.math.max
+
+enum class EntryPhase { LOADING, CONNECT, AUTHORIZING, MAIN }
+enum class MainPage { CONVERSATION, SETTINGS }
+
+@Serializable
+private data class DraftStore(val drafts: Map<String, String> = emptyMap())
+
+class AppState(val services: PlatformServices) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    val api = AviaryApi(services.defaultBridgeUrl, null)
+
+    var phase by mutableStateOf(EntryPhase.LOADING)
+    var baseUrl by mutableStateOf(services.defaultBridgeUrl)
+    private var token: String? = null
+
+    var me by mutableStateOf<Me?>(null)
+    var preferences by mutableStateOf(UserPreferences())
+    var agents by mutableStateOf<List<Agent>>(emptyList())
+    var sessionsByRuntime by mutableStateOf<Map<String, List<Session>>>(emptyMap())
+    var details by mutableStateOf<Map<String, Session>>(emptyMap())
+    var notes by mutableStateOf<List<Session>>(emptyList())
+    var noteDetails by mutableStateOf<Map<String, Session>>(emptyMap())
+    var notesAvailable by mutableStateOf(true)
+    var reads by mutableStateOf<ReadMarks>(emptyMap())
+    private var acks by mutableStateOf<ErrorAcks>(emptyMap())
+    var drafts by mutableStateOf<Map<String, String>>(emptyMap())
+
+    var selectedAgentId by mutableStateOf<String?>(null)
+    var selectedRuntimeId by mutableStateOf<String?>(null)
+    var selectedSessionId by mutableStateOf<String?>(null)
+    var selectedNoteId by mutableStateOf<String?>(null)
+    var page by mutableStateOf(MainPage.CONVERSATION)
+    var phoneTree by mutableStateOf(true)
+    var wideLayout by mutableStateOf(false)
+    var refreshing by mutableStateOf(false)
+    var sending by mutableStateOf(false)
+    var errorBanner by mutableStateOf<String?>(null)
+    var devices by mutableStateOf<List<NativeDevice>>(emptyList())
+    var devicesLoading by mutableStateOf(false)
+
+    var connectBusy by mutableStateOf(false)
+    var connectError by mutableStateOf<String?>(null)
+    var authCode by mutableStateOf<DeviceCodeResponse?>(null)
+    var authStatus by mutableStateOf("idle")
+    var authError by mutableStateOf<String?>(null)
+
+    var activeArtifacts by mutableStateOf<List<Artifact>?>(null)
+    var artifactTitle by mutableStateOf<String?>(null)
+    var artifactHtml by mutableStateOf<String?>(null)
+    var artifactLoading by mutableStateOf(false)
+    var artifactUrl by mutableStateOf<String?>(null)
+
+    private var pollJob: Job? = null
+    private var streamJob: Job? = null
+    private var authJob: Job? = null
+    private var prefsSaveJob: Job? = null
+    private var readsSaveJob: Job? = null
+    private var acksSaveJob: Job? = null
+    private val listRefreshJobs = mutableMapOf<String, Job>()
+    private var streamCursor: Long? = null
+    private var localCounter = 0
+
+    val activeSession: Session?
+        get() = selectedNoteId?.let { noteDetails[it] } ?: activeScopeKey?.let { details[it] }
+
+    val activeScopeKey: String?
+        get() = if (selectedNoteId != null) {
+            "note:${selectedNoteId}"
+        } else {
+            val agent = selectedAgentId
+            val runtime = selectedRuntimeId
+            val session = selectedSessionId
+            if (agent != null && runtime != null && session != null) readKey(agent, runtime, session) else null
+        }
+
+    val activeAgent: Agent?
+        get() = selectedAgentId?.let { id -> agents.firstOrNull { it.id == id } }
+
+    val activeIsNote: Boolean get() = selectedNoteId != null
+
+    val activeKeyForServer: String
+        get() = selectedNoteId?.let { "note:$it" } ?: readKey(selectedAgentId ?: "", selectedRuntimeId ?: "", selectedSessionId ?: "")
+
+    val hiddenAgents: Set<String> get() = preferences.hiddenAgents.orEmpty().toSet()
+
+    val hasSavedSession: Boolean get() = !services.secure.getStringOrNull("device_token").isNullOrBlank()
+
+    fun currentDraft(key: String = activeKeyForServer): String = drafts[key] ?: ""
+
+    fun updateDraft(text: String, key: String = activeKeyForServer) {
+        drafts = drafts + (key to text)
+        persistDrafts()
+    }
+
+    private val userId: String get() = me?.user?.id ?: "anon"
+
+    private fun logError(cause: Throwable): String = when (cause) {
+        is ApiException -> cause.message ?: "request failed (HTTP ${cause.status})"
+        else -> cause.message ?: "network error"
+    }
+
+    init {
+        scope.launch { bootstrap() }
+    }
+
+    private suspend fun bootstrap() {
+        phase = EntryPhase.LOADING
+        val savedBase = services.secure.getStringOrNull("base_url")?.takeIf { it.isNotBlank() } ?: services.defaultBridgeUrl
+        val savedToken = services.secure.getStringOrNull("device_token")
+        baseUrl = savedBase
+        token = savedToken
+        api.update(savedBase, savedToken)
+        if (savedToken.isNullOrBlank()) {
+            phase = EntryPhase.CONNECT
+            return
+        }
+        try {
+            val loaded = api.getMe()
+            enterMain(loaded)
+        } catch (cause: CancellationException) {
+            throw cause
+        } catch (cause: ApiException) {
+            if (cause.status == 401) {
+                clearToken()
+                authError = "this device is no longer signed in — approve it again"
+                phase = EntryPhase.CONNECT
+            } else {
+                connectError = logError(cause)
+                phase = EntryPhase.CONNECT
+            }
+        } catch (cause: Throwable) {
+            connectError = "could not reach the bridge — ${logError(cause)}"
+            phase = EntryPhase.CONNECT
+        }
+    }
+
+    private fun clearToken() {
+        token = null
+        services.secure.remove("device_token")
+        services.secure.remove("device_id")
+        api.update(baseUrl, null)
+    }
+
+    private fun resetSessionState() {
+        pollJob?.cancel()
+        streamJob?.cancel()
+        authJob?.cancel()
+        listRefreshJobs.values.forEach { it.cancel() }
+        listRefreshJobs.clear()
+        me = null
+        agents = emptyList()
+        sessionsByRuntime = emptyMap()
+        details = emptyMap()
+        notes = emptyList()
+        noteDetails = emptyMap()
+        reads = emptyMap()
+        acks = emptyMap()
+        drafts = emptyMap()
+        selectedAgentId = null
+        selectedRuntimeId = null
+        selectedSessionId = null
+        selectedNoteId = null
+        page = MainPage.CONVERSATION
+        phoneTree = true
+        refreshing = false
+        sending = false
+        devices = emptyList()
+        activeArtifacts = null
+        artifactHtml = null
+        artifactUrl = null
+    }
+
+    private fun enterMain(loaded: Me) {
+        me = loaded
+        preferences = loaded.preferences
+        reads = pruneMarks(mergeMarks(loadCachedReads(loaded.user.id), loaded.reads))
+        acks = loaded.acks
+        drafts = loadDrafts(loaded.user.id)
+        streamCursor = services.settings.getStringOrNull("events.cursor.${loaded.user.id}")?.toLongOrNull()
+        authCode = null
+        authError = null
+        connectError = null
+        phase = EntryPhase.MAIN
+        restoreSelection()
+        scope.launch { refreshAll() }
+        startPolling()
+        startEvents()
+    }
+
+    private fun restoreSelection() {
+        val saved = preferences.selection
+        val picked = pickSelection(agents, sessionsByRuntime, saved)
+        if (picked != null) {
+            selectedAgentId = picked.agentId
+            selectedRuntimeId = picked.runtimeId
+            selectedSessionId = picked.sessionId
+            if (picked.sessionId != null) phoneTree = false
+        }
+        val savedNote = preferences.notes?.selected
+        if (savedNote != null && notes.any { it.id == savedNote }) {
+            selectedNoteId = savedNote
+            phoneTree = false
+        }
+    }
+
+    private fun loadCachedReads(id: String): ReadMarks {
+        val raw = services.settings.getStringOrNull("reads.$id") ?: return emptyMap()
+        return runCatching { AviaryJson.decodeFromString(ReadsBody.serializer(), raw).reads }.getOrDefault(emptyMap())
+    }
+
+    private fun persistReads() {
+        services.settings.putString("reads.$userId", AviaryJson.encodeToString(ReadsBody.serializer(), ReadsBody(reads)))
+    }
+
+    private fun loadDrafts(id: String): Map<String, String> {
+        val raw = services.settings.getStringOrNull("drafts.$id") ?: return emptyMap()
+        return runCatching { AviaryJson.decodeFromString(DraftStore.serializer(), raw).drafts }.getOrDefault(emptyMap())
+    }
+
+    private fun persistDrafts() {
+        services.settings.putString("drafts.$userId", AviaryJson.encodeToString(DraftStore.serializer(), DraftStore(drafts)))
+    }
+
+    private fun savePrefs(transform: (UserPreferences) -> UserPreferences) {
+        val next = transform(preferences)
+        preferences = next
+        me = me?.copy(preferences = next)
+        services.settings.putString("prefs.$userId", AviaryJson.encodeToString(UserPreferences.serializer(), next))
+        prefsSaveJob?.cancel()
+        prefsSaveJob = scope.launch {
+            delay(180)
+            runCatching { api.savePreferences(next) }
+        }
+    }
+
+    // ---- device sign-in -------------------------------------------------------------------
+
+    fun startDeviceSignIn(input: String) {
+        if (connectBusy) return
+        val normalized = normalizeBridgeUrl(input)
+        if (normalized == null) {
+            connectError = "enter a valid bridge URL (HTTPS; plain HTTP only for localhost or 10.0.2.2)"
+            return
+        }
+        connectBusy = true
+        connectError = null
+        authError = null
+        scope.launch {
+            try {
+                api.update(normalized, null)
+                api.authConfig()
+                baseUrl = normalized
+                services.secure.putString("base_url", normalized)
+                val platformLabel = when (services.platform) {
+                    "android" -> "Android"
+                    "ios" -> "iOS"
+                    else -> "device"
+                }
+                val code = api.requestDeviceCode("Aviary on $platformLabel", services.platform)
+                authCode = code
+                authStatus = "pending"
+                authError = null
+                phase = EntryPhase.AUTHORIZING
+                services.openUrl(code.verificationUrl)
+                startAuthPolling(code)
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Throwable) {
+                connectError = "could not start sign-in — ${logError(cause)}"
+            } finally {
+                connectBusy = false
+            }
+        }
+    }
+
+    fun retryConnect() {
+        scope.launch { bootstrap() }
+    }
+
+    fun reopenApprovalPage() {
+        authCode?.let { services.openUrl(it.verificationUrl) }
+    }
+
+    fun cancelDeviceSignIn() {
+        authJob?.cancel()
+        authCode = null
+        authStatus = "idle"
+        authError = null
+        phase = EntryPhase.CONNECT
+    }
+
+    private fun startAuthPolling(code: DeviceCodeResponse) {
+        authJob?.cancel()
+        authJob = scope.launch {
+            val expiresAt = IsoTime.parseMillis(code.expiresAt) ?: (nowMillis() + 10 * 60_000)
+            while (isActive) {
+                delay(max(1000L, code.interval * 1000L))
+                if (nowMillis() > expiresAt + 5_000) {
+                    authStatus = "expired"
+                    authError = "this sign-in request expired — start again"
+                    return@launch
+                }
+                val result = try {
+                    api.pollDeviceToken(code.deviceCode)
+                } catch (cause: CancellationException) {
+                    throw cause
+                } catch (_: Throwable) {
+                    continue
+                }
+                when (result.status) {
+                    "pending" -> continue
+                    "approved" -> {
+                        val issued = result.token
+                        if (issued.isNullOrBlank()) {
+                            authStatus = "error"
+                            authError = "the bridge approved the device without a token"
+                            return@launch
+                        }
+                        authStatus = "approved"
+                        try {
+                            token = issued
+                            services.secure.putString("device_token", issued)
+                            result.deviceId?.let { services.secure.putString("device_id", it) }
+                            api.update(baseUrl, issued)
+                            val loaded = api.getMe()
+                            enterMain(loaded)
+                        } catch (cause: CancellationException) {
+                            throw cause
+                        } catch (cause: Throwable) {
+                            authStatus = "error"
+                            authError = "could not finish sign-in — ${logError(cause)}"
+                        }
+                        return@launch
+                    }
+                    "denied" -> {
+                        authStatus = "denied"
+                        authError = "the request was denied in the browser"
+                        return@launch
+                    }
+                    "expired" -> {
+                        authStatus = "expired"
+                        authError = "this sign-in request expired — start again"
+                        return@launch
+                    }
+                    else -> {
+                        authStatus = "error"
+                        authError = "this sign-in request is no longer available — start again"
+                        return@launch
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- fleet, sessions and polling ------------------------------------------------------
+
+    private fun startPolling() {
+        pollJob?.cancel()
+        pollJob = scope.launch {
+            while (isActive && phase == EntryPhase.MAIN) {
+                delay(5_000)
+                if (phase == EntryPhase.MAIN) {
+                    refreshAll(silent = true)
+                    refreshSelected(silent = true)
+                }
+            }
+        }
+    }
+
+    private fun startEvents() {
+        streamJob?.cancel()
+        streamJob = scope.launch {
+            var backoff = 1000L
+            while (isActive && phase == EntryPhase.MAIN) {
+                try {
+                    api.events(streamCursor).collect { frame ->
+                        backoff = 1000L
+                        handleFrame(frame)
+                    }
+                } catch (cause: CancellationException) {
+                    throw cause
+                } catch (cause: ApiException) {
+                    if (cause.status == 401) {
+                        handleUnauthorized()
+                        return@launch
+                    }
+                } catch (_: Throwable) {
+                    // reconnect after a short backoff; the router/lifecycle also polls
+                }
+                delay(backoff)
+                backoff = minOf(backoff * 2, 10_000L)
+            }
+        }
+    }
+
+    private fun handleUnauthorized() {
+        authError = "this device is no longer signed in — approve it again"
+        clearToken()
+        resetSessionState()
+        phase = EntryPhase.CONNECT
+    }
+
+    private fun updateCursor(value: Long?) {
+        if (value == null || value < 0) return
+        streamCursor = value
+        services.settings.putString("events.cursor.$userId", value.toString())
+    }
+
+    private fun handleFrame(frame: SseFrame) {
+        val frameId = frame.id?.toLongOrNull()
+        when (frame.event) {
+            "aviary/sync" -> {
+                updateCursor(frameId)
+                runCatching { AviaryJson.decodeFromString(EventPin.serializer(), frame.data) }
+                    .getOrNull()?.seq?.let { updateCursor(it) }
+            }
+            "aviary/reset" -> {
+                updateCursor(frameId)
+                runCatching { AviaryJson.decodeFromString(EventPin.serializer(), frame.data) }
+                    .getOrNull()?.seq?.let { updateCursor(it) }
+                scope.launch {
+                    refreshAll(silent = true)
+                    refreshSelected(silent = true)
+                }
+            }
+            "aviary/say" -> {
+                updateCursor(frameId)
+                val payload = runCatching { AviaryJson.decodeFromString(SayEvent.serializer(), frame.data) }.getOrNull() ?: return
+                val agent = payload.agent ?: selectedAgentId ?: return
+                val sessionId = payload.sessionId ?: return
+                val item = payload.item ?: return
+                if (selectedNoteId == null && agent == selectedAgentId && sessionId == selectedSessionId) {
+                    val key = readKey(agent, selectedRuntimeId ?: "", sessionId)
+                    val current = details[key] ?: return
+                    if (current.items.none { it.id == item.id }) {
+                        details = details + (key to current.copy(items = mergeTranscript(current.items, listOf(item))))
+                    }
+                }
+                scheduleListRefresh(agent)
+            }
+            "aviary/closed" -> {
+                updateCursor(frameId)
+                val payload = runCatching { AviaryJson.decodeFromString(ClosedEvent.serializer(), frame.data) }.getOrNull() ?: return
+                val agent = payload.agent ?: selectedAgentId ?: return
+                val sessionId = payload.sessionId ?: return
+                val closed = payload.closed ?: return
+                applySessionEvent(agent, sessionId) { it.copy(closed = closed) }
+            }
+            "aviary/progress" -> {
+                updateCursor(frameId)
+                val payload = runCatching { AviaryJson.decodeFromString(ProgressEvent.serializer(), frame.data) }.getOrNull() ?: return
+                val agent = payload.agent ?: selectedAgentId ?: return
+                val sessionId = payload.sessionId ?: return
+                applySessionEvent(agent, sessionId) { session ->
+                    val list = session.progress.orEmpty()
+                    val next = when {
+                        payload.removed == true && payload.taskId != null -> list.filter { it.id != payload.taskId }
+                        payload.task != null -> {
+                            val task = payload.task
+                            if (list.any { it.id == task.id }) list.map { if (it.id == task.id) task else it } else list + task
+                        }
+                        else -> list
+                    }
+                    session.copy(progress = next)
+                }
+            }
+            "aviary/item" -> {
+                updateCursor(frameId)
+                val payload = runCatching { AviaryJson.decodeFromString(ItemEvent.serializer(), frame.data) }.getOrNull() ?: return
+                val agent = payload.agent ?: selectedAgentId ?: return
+                val sessionId = payload.sessionId ?: return
+                if (selectedNoteId != null || agent != selectedAgentId || sessionId != selectedSessionId) return
+                val key = readKey(agent, selectedRuntimeId ?: "", sessionId)
+                val current = details[key] ?: return
+                val items = if (!payload.items.isNullOrEmpty()) mergeTranscript(current.items, payload.items) else current.items
+                details = details + (key to current.copy(title = payload.title ?: current.title, items = items, lastError = null))
+            }
+            "aviary/row" -> {
+                updateCursor(frameId)
+                val payload = runCatching { AviaryJson.decodeFromString(RowEvent.serializer(), frame.data) }.getOrNull() ?: return
+                val agent = payload.agent ?: selectedAgentId ?: return
+                val sessionId = payload.sessionId ?: return
+                val row = payload.session ?: return
+                val meta = row.copy(items = emptyList(), artifacts = emptyList(), approvals = emptyList())
+                applySessionEvent(agent, sessionId) { current ->
+                    current.copy(
+                        title = meta.title,
+                        status = meta.status,
+                        updatedAt = meta.updatedAt ?: current.updatedAt,
+                        progress = meta.progress ?: current.progress,
+                        lastError = meta.lastError,
+                        closed = meta.closed ?: current.closed,
+                        waitingOn = meta.waitingOn,
+                        model = meta.model,
+                        context = meta.context,
+                        lease = meta.lease,
+                        tags = meta.tags,
+                    )
+                }
+            }
+            "user/message", "assistant/message", "tool/start", "tool/result", "turn/start", "turn/end",
+            "session/title", "approval/request" -> {
+                updateCursor(frameId)
+                val payload = runCatching { AviaryJson.decodeFromString(HostEvent.serializer(), frame.data) }.getOrNull() ?: return
+                val agent = payload.agent ?: selectedAgentId ?: return
+                val sessionId = payload.sessionId ?: return
+                scheduleListRefresh(agent)
+                if (selectedNoteId == null && agent == selectedAgentId && sessionId == selectedSessionId) {
+                    scope.launch { refreshSelected(silent = true) }
+                }
+            }
+        }
+    }
+
+    private fun applySessionEvent(agentId: String, sessionId: String, transform: (Session) -> Session) {
+        val runtimes = agents.firstOrNull { it.id == agentId }?.runtimes?.map { it.id } ?: emptyList()
+        var updated = sessionsByRuntime
+        for (runtimeId in runtimes) {
+            val key = "$agentId/$runtimeId"
+            val rows = updated[key] ?: continue
+            if (rows.none { it.id == sessionId }) continue
+            updated = updated + (key to rows.map { if (it.id == sessionId) transform(it) else it })
+        }
+        if (updated !== sessionsByRuntime) sessionsByRuntime = updated
+        var nextDetails = details
+        for (runtimeId in runtimes) {
+            val scopeKey = readKey(agentId, runtimeId, sessionId)
+            val current = nextDetails[scopeKey] ?: continue
+            nextDetails = nextDetails + (scopeKey to transform(current))
+        }
+        if (nextDetails !== details) details = nextDetails
+    }
+
+    private fun scheduleListRefresh(agentId: String) {
+        listRefreshJobs[agentId]?.cancel()
+        listRefreshJobs[agentId] = scope.launch {
+            delay(180)
+            refreshListsOnly(agentId)
+        }
+    }
+
+    fun refreshAll(silent: Boolean = false) {
+        if (phase != EntryPhase.MAIN || refreshing) return
+        if (!silent) errorBanner = null
+        refreshing = true
+        scope.launch {
+            try {
+                val loadedAgents = api.listAgents()
+                agents = loadedAgents
+                val previous = sessionsByRuntime
+                val next = LinkedHashMap<String, List<Session>>()
+                val jobs = loadedAgents.flatMap { agent ->
+                    agent.runtimes.map { runtime ->
+                        scope.async {
+                            val key = "${agent.id}/${runtime.id}"
+                            val result = runCatching { api.listSessions(agent.id, runtime.id) }
+                            key to result.getOrNull()
+                        }
+                    }
+                }
+                val results = jobs.awaitAll()
+                // Drop keys for agents/runtimes that vanished; keep last known rows for a failed runtime.
+                for (agent in loadedAgents) {
+                    for (runtime in agent.runtimes) {
+                        val key = "${agent.id}/${runtime.id}"
+                        val fresh = results.firstOrNull { it.first == key }?.second
+                        next[key] = fresh ?: previous[key] ?: emptyList()
+                    }
+                }
+                sessionsByRuntime = next
+                refreshNotesInternal()
+                ensureSelection()
+                baselineUnread()
+                refreshSelected(silent = true)
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: ApiException) {
+                if (cause.status == 401) handleUnauthorized() else if (!silent) errorBanner = logError(cause)
+            } catch (cause: Throwable) {
+                if (!silent) errorBanner = "could not refresh — ${logError(cause)}"
+            } finally {
+                refreshing = false
+            }
+        }
+    }
+
+    fun refreshListsOnly(agentId: String) {
+        if (phase != EntryPhase.MAIN) return
+        scope.launch {
+            val agent = agents.firstOrNull { it.id == agentId } ?: return@launch
+            var next = sessionsByRuntime
+            for (runtime in agent.runtimes) {
+                val key = "$agentId/${runtime.id}"
+                val fresh = runCatching { api.listSessions(agentId, runtime.id) }.getOrNull() ?: continue
+                next = next + (key to mergeRows(next[key].orEmpty(), fresh))
+            }
+            sessionsByRuntime = next
+            baselineUnread()
+        }
+    }
+
+    private fun mergeRows(current: List<Session>, changed: List<Session>): List<Session> {
+        if (changed.isEmpty()) return current
+        val byId = LinkedHashMap<String, Session>()
+        for (row in current) byId[row.id] = row
+        for (row in changed) byId[row.id] = row
+        return byId.values.toList()
+    }
+
+    private suspend fun refreshNotesInternal() {
+        if (!notesAvailable) return
+        val result = runCatching { api.listSelfSessions() }
+        val rows = result.getOrNull()
+        if (rows == null) {
+            if ((result.exceptionOrNull() as? ApiException)?.status == 404) notesAvailable = false
+            return
+        }
+        notes = rows
+    }
+
+    private fun ensureSelection() {
+        val visibleAgents = agents.filter { it.id !in hiddenAgents }
+        if (selectedAgentId != null && agents.none { it.id == selectedAgentId }) {
+            selectedAgentId = null
+            selectedRuntimeId = null
+            selectedSessionId = null
+        }
+        if (selectedAgentId == null) {
+            val picked = pickSelection(visibleAgents.ifEmpty { agents }, sessionsByRuntime, preferences.selection)
+            if (picked != null) {
+                selectedAgentId = picked.agentId
+                selectedRuntimeId = picked.runtimeId
+                selectedSessionId = picked.sessionId
+            } else {
+                val first = agents.firstOrNull { it.id !in hiddenAgents && it.runtimes.isNotEmpty() } ?: agents.firstOrNull { it.runtimes.isNotEmpty() }
+                val runtime = first?.runtimes?.firstOrNull { it.reachable } ?: first?.runtimes?.firstOrNull()
+                if (first != null && runtime != null) {
+                    selectedAgentId = first.id
+                    selectedRuntimeId = runtime.id
+                    selectedSessionId = sortSessions(sessionsByRuntime["${first.id}/${runtime.id}"].orEmpty()).firstOrNull()?.id
+                }
+            }
+        }
+        if (selectedNoteId == null) {
+            val savedNote = preferences.notes?.selected
+            if (savedNote != null && notes.any { it.id == savedNote }) selectedNoteId = savedNote
+        }
+    }
+
+    private fun baselineUnread() {
+        var next = reads
+        var changed = false
+        for ((key, rows) in sessionsByRuntime) {
+            for (session in rows) {
+                val scopeKey = "${key}|${session.id}"
+                if (next[scopeKey] != null) continue
+                if (!unreadTracked(session)) continue
+                val mark = baselineMark(session) ?: continue
+                next = next + (scopeKey to mark)
+                changed = true
+            }
+        }
+        if (changed) {
+            reads = next
+            persistReads()
+            scheduleSaveReads()
+        }
+    }
+
+    private fun scheduleSaveReads() {
+        readsSaveJob?.cancel()
+        readsSaveJob = scope.launch {
+            delay(350)
+            val current = reads
+            val merged = runCatching { api.saveReads(current) }.getOrNull() ?: return@launch
+            val after = mergeMarks(reads, merged)
+            if (!sameMarks(after, reads)) {
+                reads = after
+                persistReads()
+            }
+        }
+    }
+
+    private fun markRead(session: Session) {
+        if (selectedNoteId != null) return
+        if (page != MainPage.CONVERSATION) return
+        if (!wideLayout && phoneTree) return
+        val agent = selectedAgentId ?: return
+        val runtime = selectedRuntimeId ?: return
+        val scopeKey = readKey(agent, runtime, session.id)
+        val last = lastLine(session.items)
+        val next = ReadMark(
+            id = last?.id,
+            at = last?.at,
+            u = stamp(session.updatedAt) ?: stamp(session.createdAt),
+        )
+        val advanced = advanceMark(reads[scopeKey], next)
+        val prev = reads[scopeKey]
+        if (prev != null && prev.id == advanced.id && prev.at == advanced.at && prev.u == advanced.u) return
+        reads = reads + (scopeKey to advanced)
+        persistReads()
+        scheduleSaveReads()
+    }
+
+    private fun ensureValidSelected() {
+        val agent = selectedAgentId
+        val runtime = selectedRuntimeId
+        if (agent != null && runtime != null) {
+            val rows = sessionsByRuntime["$agent/$runtime"]
+            if (rows != null && selectedSessionId != null && rows.none { it.id == selectedSessionId }) {
+                selectedSessionId = sortSessions(rows).firstOrNull()?.id
+            }
+        }
+    }
+
+    fun selectSession(agentId: String, runtimeId: String, sessionId: String?) {
+        selectedNoteId = null
+        selectedAgentId = agentId
+        selectedRuntimeId = runtimeId
+        selectedSessionId = sessionId
+        page = MainPage.CONVERSATION
+        phoneTree = false
+        savePrefs { it.copy(selection = SessionSelection(agentId, runtimeId, sessionId)) }
+        if (sessionId != null) scope.launch { refreshSelected() }
+    }
+
+    fun selectNote(noteId: String) {
+        selectedNoteId = noteId
+        page = MainPage.CONVERSATION
+        phoneTree = false
+        savePrefs { it.copy(notes = (it.notes ?: com.aviary.app.model.NotesPrefs()).copy(selected = noteId)) }
+        scope.launch { refreshSelected() }
+    }
+
+    fun refreshSelected(silent: Boolean = false) {
+        if (phase != EntryPhase.MAIN) return
+        val noteId = selectedNoteId
+        if (noteId != null) {
+            scope.launch {
+                try {
+                    val fetched = api.getSelfSession(noteId)
+                    val prev = noteDetails[noteId]
+                    val merged = mergeDetail(prev, fetched)
+                    noteDetails = noteDetails + (noteId to merged)
+                    notes = notes.map { if (it.id == noteId) summaryOf(merged) else it }
+                } catch (cause: CancellationException) {
+                    throw cause
+                } catch (cause: ApiException) {
+                    if (cause.status == 401) handleUnauthorized()
+                    else if (!silent) errorBanner = logError(cause)
+                } catch (cause: Throwable) {
+                    if (!silent) errorBanner = logError(cause)
+                }
+            }
+            return
+        }
+        val agent = selectedAgentId ?: return
+        val runtime = selectedRuntimeId ?: return
+        val sessionId = selectedSessionId ?: return
+        scope.launch {
+            try {
+                val fetched = api.getSession(agent, sessionId)
+                val key = readKey(agent, runtime, sessionId)
+                val prev = details[key]
+                val merged = mergeDetail(prev, fetched)
+                details = details + (key to merged)
+                markRead(merged)
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: ApiException) {
+                if (cause.status == 401) handleUnauthorized()
+                else if (!silent) errorBanner = logError(cause)
+            } catch (cause: Throwable) {
+                if (!silent) errorBanner = logError(cause)
+            }
+        }
+    }
+
+    private fun mergeDetail(prev: Session?, fetched: Session): Session {
+        if (prev == null) return fetched
+        val local = prev.items.filter { isLocalLine(it) }
+        val mergedItems = com.aviary.app.domain.mergeLocalItems(
+            mergeTranscript(prev.items.filter { !isLocalLine(it) }, fetched.items.filter { !isLocalLine(it) }),
+            local,
+        )
+        val keepOlder = if (prev.items.size > fetched.items.size) prev.items.filter { p -> fetched.items.none { it.id == p.id } && !isLocalLine(p) } else emptyList()
+        return fetched.copy(
+            items = mergeTranscript(mergedItems, keepOlder),
+            hasMore = if (prev.items.size > fetched.items.size) prev.hasMore ?: fetched.hasMore else fetched.hasMore,
+            cursor = if (prev.items.size > fetched.items.size) prev.cursor ?: fetched.cursor else fetched.cursor,
+            focusing = if (prev.focusing == true && fetched.items.any { it.role == "user" && !isLocalLine(it) }) false else prev.focusing,
+        )
+    }
+
+    private fun summaryOf(session: Session): Session = session.copy(items = emptyList(), artifacts = emptyList(), approvals = emptyList())
+
+    fun loadEarlier() {
+        val session = activeSession ?: return
+        if (activeIsNote) return
+        val agent = selectedAgentId ?: return
+        val runtime = selectedRuntimeId ?: return
+        val sessionId = session.id
+        val cursor = session.cursor ?: return
+        if (session.hasMore != true) return
+        scope.launch {
+            try {
+                val older = api.getSession(agent, sessionId, before = cursor)
+                val key = readKey(agent, runtime, sessionId)
+                val current = details[key] ?: session
+                val merged = mergeDetail(current, older).copy(
+                    hasMore = older.hasMore,
+                    cursor = older.cursor,
+                )
+                details = details + (key to merged)
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Throwable) {
+                errorBanner = logError(cause)
+            }
+        }
+    }
+
+    fun createSession(agentId: String, runtimeId: String) {
+        val agent = agents.firstOrNull { it.id == agentId } ?: return
+        val runtime = agent.runtimes.firstOrNull { it.id == runtimeId } ?: agent.runtimes.firstOrNull() ?: return
+        val capabilities = runtime.capabilities
+        if (capabilities.createSession == false) {
+            errorBanner = "this harness cannot create sessions"
+            return
+        }
+        scope.launch {
+            try {
+                val created = api.createSession(agentId)
+                val key = "$agentId/${runtime.id}"
+                sessionsByRuntime = sessionsByRuntime + (key to mergeRows(sessionsByRuntime[key].orEmpty(), listOf(created)))
+                selectSession(agentId, runtime.id, created.id)
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Throwable) {
+                errorBanner = "could not create a session — ${logError(cause)}"
+            }
+        }
+    }
+
+    fun createNote() {
+        if (!notesAvailable) return
+        scope.launch {
+            try {
+                val created = api.createSelfSession()
+                notes = listOf(created) + notes
+                noteDetails = noteDetails + (created.id to created)
+                selectNote(created.id)
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Throwable) {
+                errorBanner = "could not create a note — ${logError(cause)}"
+            }
+        }
+    }
+
+    fun sendMessage(text: String) {
+        val session = activeSession ?: run {
+            // If a session was selected but its transcript has not loaded yet, load and keep the draft.
+            refreshSelected()
+            return
+        }
+        if (text.isBlank()) return
+        if (sending) return
+        sending = true
+        errorBanner = null
+        val key = activeKeyForServer
+        val isNote = activeIsNote
+        val localId = "local-${nowMillis()}-${localCounter++}"
+        val nowIso = IsoTime.format(nowMillis())
+        val sender = me?.user?.let { com.aviary.app.model.SessionParty("human", it.id, it.name, it.avatar?.let { image -> com.aviary.app.model.AvatarTheme(image = image) }) }
+        val localItem = SessionItem(id = localId, role = "user", sender = sender, text = text, at = nowIso)
+
+        if (isNote) {
+            val noteId = selectedNoteId!!
+            val current = noteDetails[noteId] ?: session
+            noteDetails = noteDetails + (noteId to current.copy(focusing = true, items = mergeTranscript(current.items, listOf(localItem))))
+            updateDraft("", key)
+            scope.launch {
+                try {
+                    val updated = api.sendSelfMessage(noteId, text)
+                    val prev = noteDetails[noteId]
+                    noteDetails = noteDetails + (noteId to mergeDetail(prev, updated).copy(focusing = false))
+                    notes = notes.map { if (it.id == noteId) summaryOf(updated) else it }
+                } catch (cause: CancellationException) {
+                    throw cause
+                } catch (cause: Throwable) {
+                    val cur = noteDetails[noteId]
+                    if (cur != null) {
+                        noteDetails = noteDetails + (noteId to cur.copy(
+                            focusing = false,
+                            items = cur.items.map { if (it.id == localId) it.copy(undelivered = true) else it },
+                        ))
+                    }
+                    errorBanner = "could not save the note — ${logError(cause)}"
+                } finally {
+                    sending = false
+                }
+            }
+            return
+        }
+
+        val agentId = selectedAgentId!!
+        val runtimeId = selectedRuntimeId!!
+        val sessionId = session.id
+        val scopeKey = readKey(agentId, runtimeId, sessionId)
+        val current = details[scopeKey] ?: session
+        details = details + (scopeKey to current.copy(focusing = true, items = mergeTranscript(current.items, listOf(localItem))))
+        updateDraft("", key)
+        val mode = if (sessionStatusOf(current).label == "thinking") "steer" else "turn"
+        scope.launch {
+            try {
+                val sent = api.sendMessage(agentId, sessionId, text, mode)
+                if (sent == null) {
+                    val cur = details[scopeKey]
+                    if (cur != null) {
+                        details = details + (scopeKey to cur.copy(
+                            focusing = false,
+                            items = cur.items.map { if (it.id == localId) it.copy(undelivered = true) else it },
+                        ))
+                    }
+                    errorBanner = "the message was not delivered"
+                    if ((drafts[key] ?: "").isEmpty()) updateDraft(text, key)
+                } else {
+                    val cur = details[scopeKey]
+                    if (cur != null) details = details + (scopeKey to cur.copy(focusing = false))
+                    refreshSelected(silent = true)
+                    refreshListsOnly(agentId)
+                }
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: ApiException) {
+                if (cause.status == 401) handleUnauthorized()
+                else {
+                    val cur = details[scopeKey]
+                    if (cur != null) {
+                        details = details + (scopeKey to cur.copy(
+                            focusing = false,
+                            items = cur.items.map { if (it.id == localId) it.copy(undelivered = true) else it },
+                        ))
+                    }
+                    errorBanner = "the message was not delivered — ${cause.message}"
+                    if ((drafts[key] ?: "").isEmpty()) updateDraft(text, key)
+                }
+            } catch (cause: Throwable) {
+                val cur = details[scopeKey]
+                if (cur != null) {
+                    details = details + (scopeKey to cur.copy(
+                        focusing = false,
+                        items = cur.items.map { if (it.id == localId) it.copy(undelivered = true) else it },
+                    ))
+                }
+                errorBanner = "the message was not delivered — ${logError(cause)}"
+                if ((drafts[key] ?: "").isEmpty()) updateDraft(text, key)
+            } finally {
+                sending = false
+            }
+        }
+    }
+
+    fun interruptCurrent() {
+        if (activeIsNote) return
+        val agent = selectedAgentId ?: return
+        val sessionId = selectedSessionId ?: return
+        scope.launch {
+            runCatching { api.interruptSession(agent, sessionId) }
+            refreshSelected(silent = true)
+            refreshListsOnly(agent)
+        }
+    }
+
+    fun closeCurrentSession(closed: Boolean) {
+        if (activeIsNote) return
+        val agent = selectedAgentId ?: return
+        val sessionId = selectedSessionId ?: return
+        scope.launch {
+            val ok = runCatching { api.setSessionClosed(agent, sessionId, closed) }.getOrDefault(false)
+            if (!ok) errorBanner = if (closed) "could not close this chat" else "could not reopen this chat"
+            else {
+                if (closed) {
+                    selectedSessionId = null
+                    phoneTree = true
+                }
+                refreshListsOnly(agent)
+                refreshSelected(silent = true)
+            }
+        }
+    }
+
+    fun decideApproval(approvalId: String, choice: String) {
+        scope.launch {
+            val ok = runCatching { api.decideApproval(approvalId, choice) }.getOrDefault(false)
+            if (!ok) errorBanner = "the approval was refused"
+            refreshSelected(silent = true)
+        }
+    }
+
+    fun acknowledgeError(session: Session) {
+        val error = session.lastError ?: return
+        val agent = selectedAgentId ?: return
+        val runtime = selectedRuntimeId ?: return
+        val scopeKey = readKey(agent, runtime, session.id)
+        val next = com.aviary.app.domain.acknowledgeError(acks, scopeKey, error, session.updatedAt ?: session.createdAt)
+        acks = next
+        acksSaveJob?.cancel()
+        acksSaveJob = scope.launch {
+            delay(250)
+            runCatching { api.saveAcks(next) }
+        }
+    }
+
+    fun isErrorAcknowledged(session: Session): Boolean {
+        val error = session.lastError ?: return true
+        val agent = selectedAgentId ?: return false
+        val runtime = selectedRuntimeId ?: return false
+        return com.aviary.app.domain.isErrorAcknowledged(acks, readKey(agent, runtime, session.id), error, session.updatedAt ?: session.createdAt)
+    }
+
+    // ---- settings, devices and account ----------------------------------------------------
+
+    fun setScheme(scheme: String?) = savePrefs { it.copy(scheme = scheme) }
+    fun setTypeScale(scale: String) = savePrefs { it.copy(typeScale = scale) }
+    fun setAccentHue(hue: Int?) = savePrefs { it.copy(accentHue = hue) }
+    fun setPrivacyMode(mode: String) = savePrefs { it.copy(privacyMode = mode) }
+    fun setAgentVisible(agentId: String, visible: Boolean) = savePrefs { prefs ->
+        val current = prefs.hiddenAgents.orEmpty().toMutableSet()
+        if (visible) current.remove(agentId) else current.add(agentId)
+        prefs.copy(hiddenAgents = current.toList())
+    }
+
+    fun renameSelf(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        scope.launch {
+            try {
+                val updated = api.updateMe(trimmed)
+                me = me?.copy(user = updated.user)
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Throwable) {
+                errorBanner = "could not update your name — ${logError(cause)}"
+            }
+        }
+    }
+
+    fun loadDevices() {
+        if (devicesLoading) return
+        devicesLoading = true
+        scope.launch {
+            try {
+                devices = api.listDevices()
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Throwable) {
+                errorBanner = "could not load devices — ${logError(cause)}"
+            } finally {
+                devicesLoading = false
+            }
+        }
+    }
+
+    fun revokeDevice(device: NativeDevice) {
+        scope.launch {
+            val ok = runCatching { api.revokeDevice(device.id) }.getOrDefault(false)
+            if (ok) devices = devices.filterNot { it.id == device.id } else errorBanner = "could not revoke this device"
+        }
+    }
+
+    fun openDownloads() {
+        services.openUrl("$baseUrl/downloads.html")
+    }
+
+    fun openAdmin() {
+        services.openUrl("$baseUrl/admin")
+    }
+
+    fun openApproval() {
+        // no-op: the browser approval page is opened by the sign-in flow
+    }
+
+    fun signOut() {
+        scope.launch {
+            runCatching { api.revokeCurrentDevice() }
+            clearToken()
+            services.settings.remove("events.cursor.$userId")
+            resetSessionState()
+            phase = EntryPhase.CONNECT
+        }
+    }
+
+    fun openSettings() {
+        page = MainPage.SETTINGS
+        phoneTree = false
+        loadDevices()
+    }
+
+    fun closeSettings() {
+        page = MainPage.CONVERSATION
+        if (selectedSessionId == null && selectedNoteId == null) phoneTree = true
+    }
+
+    fun showTree() {
+        page = MainPage.CONVERSATION
+        phoneTree = true
+    }
+
+    fun openArtifacts() {
+        val session = activeSession ?: return
+        activeArtifacts = session.artifacts
+        artifactTitle = null
+        artifactHtml = null
+        artifactUrl = null
+        val noteId = selectedNoteId
+        if (noteId != null) {
+            scope.launch {
+                val fetched = runCatching { api.getSelfArtifacts(noteId) }.getOrNull() ?: return@launch
+                if (selectedNoteId == noteId) activeArtifacts = fetched
+                val current = noteDetails[noteId]
+                if (current != null) noteDetails = noteDetails + (noteId to current.copy(artifacts = fetched))
+            }
+        }
+    }
+
+    fun closeArtifacts() {
+        activeArtifacts = null
+        artifactTitle = null
+        artifactHtml = null
+        artifactUrl = null
+        artifactLoading = false
+    }
+
+    fun openArtifact(artifact: Artifact) {
+        artifactTitle = artifact.title
+        artifactUrl = artifact.url
+        artifactHtml = null
+        val noteId = selectedNoteId
+        if (noteId == null) {
+            val agent = selectedAgentId ?: return
+            val sessionId = selectedSessionId ?: return
+            if (artifact.html != null) {
+                artifactHtml = artifact.html
+                return
+            }
+            if (artifact.kind == "html") {
+                artifactLoading = true
+                scope.launch {
+                    try {
+                        artifactHtml = api.artifactHtml(agent, sessionId, artifact.id)
+                    } catch (cause: Throwable) {
+                        errorBanner = "could not load the artifact — ${logError(cause)}"
+                    } finally {
+                        artifactLoading = false
+                    }
+                }
+            } else {
+                val target = artifact.url
+                if (!target.isNullOrBlank()) {
+                    val absolute = if (target.startsWith("http://") || target.startsWith("https://")) target else "$baseUrl${if (target.startsWith("/")) target else "/$target"}"
+                    services.openUrl(absolute)
+                    closeArtifacts()
+                }
+            }
+        } else {
+            val html = artifact.html
+            if (html != null) artifactHtml = html
+            else artifact.url?.let { target ->
+                val absolute = if (target.startsWith("http://") || target.startsWith("https://")) target else "$baseUrl${if (target.startsWith("/")) target else "/$target"}"
+                services.openUrl(absolute)
+                closeArtifacts()
+            }
+        }
+    }
+
+    fun dismissError() {
+        errorBanner = null
+    }
+
+    fun isHiddenSession(runtimeKey: String, session: Session): Boolean =
+        com.aviary.app.domain.hiddenForSession(preferences.privacyMode, preferences.sessionSensitivity, runtimeKey, session)
+
+    fun unreadFor(runtimeKey: String, session: Session): com.aviary.app.domain.Unread {
+        val scopeKey = "$runtimeKey|${session.id}"
+        val detail = details[scopeKey]
+        return com.aviary.app.domain.unreadOf(session, reads[scopeKey], detail?.items)
+    }
+
+    fun notesUnread(): Int = 0
+
+    fun currentModelLabel(session: Session): String? =
+        currentModel(session)?.let { "${it.provider}/${it.model}" }
+
+    fun displayTitleOf(session: Session): String = displayTitle(session.title)
+
+    // The selectors that the rail and detail header share.
+    fun agentSessions(agentId: String, runtimeId: String): List<Session> =
+        sortSessions(sessionsByRuntime["$agentId/$runtimeId"].orEmpty())
+
+    fun noteSummaryTitle(note: Session): String {
+        val title = displayTitle(note.title)
+        if (title != "(untitled session)") return title
+        note.preview?.takeIf { it.isNotBlank() }?.let { return it.take(60) }
+        return "New note"
+    }
+
+    fun close(): Unit {
+        pollJob?.cancel()
+        streamJob?.cancel()
+        authJob?.cancel()
+        api.close()
+    }
+}

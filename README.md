@@ -94,14 +94,18 @@ Installers are published from version tags (`v0.3.4`, …) or a manual version b
   `https://<origin>/downloads/latest.json` — the update manifest (version, relative links, SHA-256
   checksums) the macOS shell polls; `SHA256SUMS` sits beside it.
 
-The web UI and the Android Trusted Web Activity load live from the origin, so their content updates on
-deploy. Deploying a hosted instance is a separate private CD; it is not part of this repository. The macOS
-shell has a built-in self-hosted updater: it checks `<origin>/downloads/latest.json` on launch and every
-6 hours, downloads and SHA-256/codesign-verifies the new zip, stages it, and offers **Restart to
-Update**; a normal quit or the menu installs the swap. Until an Apple Developer ID is configured the
-macOS build is ad-hoc signed, so the first DMG launch needs *Open Anyway* in Privacy & Security. See
+The web UI loads live from the origin, so its content updates on deploy. The **Android app** is now a
+native Compose Multiplatform client (see [`mobile/README.md`](mobile/README.md)): it signs in with a
+browser-approved device code and a revocable hashed bearer, and is updated by installing the newer APK
+from `/downloads.html` (same package and signing key, so it upgrades in place). An iOS simulator host is
+in the same `mobile/` project; device signing/TestFlight is deferred. Deploying a hosted instance is a
+separate private CD; it is not part of this repository. The macOS shell has a built-in self-hosted
+updater: it checks `<origin>/downloads/latest.json` on launch and every 6 hours, downloads and
+SHA-256/codesign-verifies the new zip, stages it, and offers **Restart to Update**; a normal quit or the
+menu installs the swap. Until an Apple Developer ID is configured the macOS build is ad-hoc signed, so
+the first DMG launch needs *Open Anyway* in Privacy & Security. See
 [`desktop/README.md`](desktop/README.md) for the feed and install details and
-[`android/README.md`](android/README.md) for APK updates.
+[`mobile/README.md`](mobile/README.md) for native builds and updates.
 
 ## The problem
 

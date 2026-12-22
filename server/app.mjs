@@ -33,6 +33,7 @@ import { noticeFor } from "./push-notice.mjs";
 import { createEventLog } from "./event-log.mjs";
 import { createObjectStore } from "./object-store.mjs";
 import { createA2A } from "./a2a.mjs";
+import { createDeviceAuth } from "./device-auth.mjs";
 import { createA2APolicy } from "./a2a-policy.mjs";
 import { createRosterStore } from "./roster-store.mjs";
 import { buildDirectory } from "./a2a-directory.mjs";
@@ -109,6 +110,8 @@ const AGENT_ONBOARDING_TTL_MS =
 // legacy AVIARY_SERVICE_ACCOUNTS), so nothing in the configuration can authenticate anyone. Every
 // agent's admin switch, including those accounts', lives in the console.
 const DEPLOYMENT_ADMINS = readDeploymentAdmins();
+// Native device sign-in: a browser-approved code mints a revocable bearer (only its hash is stored).
+const DEVICE_AUTH = createDeviceAuth({ publicUrl: PUBLIC_URL });
 
 /**
  * Whether an id already names a real agent or person: a human principal, a registry agent or an agent
@@ -698,6 +701,26 @@ function sameOrigin(req) {
   }
 }
 
+// The unauthenticated device endpoints are small but public: bound each code / code request so a
+// loop cannot turn the approval lookup or polling into an oracle or memory pump. Entries are dropped
+// when their window closes and the map is capped; a normal client polls twice a second at most.
+const DEVICE_RATE = new Map();
+function deviceRateLimit(key, limit, windowMs = 60_000) {
+  const at = Date.now();
+  if (DEVICE_RATE.size > 10_000) {
+    for (const [entry, bucket] of DEVICE_RATE) if (bucket.resetAt <= at) DEVICE_RATE.delete(entry);
+    if (DEVICE_RATE.size > 10_000) DEVICE_RATE.clear();
+  }
+  const bucket = DEVICE_RATE.get(key);
+  if (!bucket || bucket.resetAt <= at) {
+    DEVICE_RATE.set(key, { count: 1, resetAt: at + windowMs });
+    return true;
+  }
+  if (bucket.count >= limit) return false;
+  bucket.count += 1;
+  return true;
+}
+
 const readJson = async (req, limit = 64 * 1024) => {
   const chunks = [];
   let size = 0;
@@ -710,7 +733,7 @@ const readJson = async (req, limit = 64 * 1024) => {
   try {
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch {
-    throw new Error("body is not JSON");
+    throw Object.assign(new Error("body is not JSON"), { status: 400 });
   }
 };
 
@@ -1553,6 +1576,53 @@ const server = createServer(async (req, res) => {
       return json(res, 403, { error: "cross-origin request refused" });
     }
 
+    // Native device sign-in bootstrap. These three routes are public by necessity (the app has no
+    // credential yet, and the approval page must read the request before the person signs in); the
+    // long deviceCode is the app's secret, the short userCode is only a lookup handle, and the
+    // browser approve/deny routes below require a real session. They still pass the sameOrigin check.
+    if (
+      url.pathname === "/api/devices/code" ||
+      url.pathname === "/api/devices/token" ||
+      url.pathname === "/api/devices/request"
+    ) {
+      if (url.pathname === "/api/devices/code") {
+        if (req.method !== "POST") return json(res, 405, { error: "use POST" });
+        if (!deviceRateLimit(`code:${req.socket?.remoteAddress ?? "unknown"}`, 30)) {
+          return json(res, 429, { error: "too many requests — try again in a moment" });
+        }
+        const body = (await readJson(req, 16 * 1024)) ?? {};
+        const issued = DEVICE_AUTH.begin({
+          name: typeof body.name === "string" ? body.name : undefined,
+          platform: typeof body.platform === "string" ? body.platform : undefined,
+        });
+        return json(res, 201, issued);
+      }
+      if (url.pathname === "/api/devices/token") {
+        if (req.method !== "POST") return json(res, 405, { error: "use POST" });
+        const body = (await readJson(req, 16 * 1024)) ?? {};
+        const deviceCode = typeof body.deviceCode === "string" ? body.deviceCode : "";
+        if (!deviceRateLimit(`token:${createHash("sha256").update(deviceCode).digest("hex")}`, 240)) {
+          return json(res, 429, { error: "too many requests — try again in a moment" });
+        }
+        const result = DEVICE_AUTH.poll(deviceCode);
+        if (result.status === "unknown") return json(res, 404, { error: "unknown device code" });
+        if (result.status === "consumed") return json(res, 409, { error: "this device code was already used" });
+        if (result.status === "limit") return json(res, 409, { error: "device limit reached — revoke a device first" });
+        if (result.status === "approved") {
+          return json(res, 200, { status: "approved", token: result.token, deviceId: result.deviceId, device: result.device });
+        }
+        return json(res, 200, { status: result.status, ...(result.status === "pending" ? { interval: 2 } : {}) });
+      }
+      if (req.method !== "GET") return json(res, 405, { error: "use GET" });
+      const rawCode = String(url.searchParams.get("code") ?? "");
+      if (!deviceRateLimit(`lookup:${createHash("sha256").update(rawCode.toUpperCase()).digest("hex")}`, 120)) {
+        return json(res, 429, { error: "too many requests — try again in a moment" });
+      }
+      const found = DEVICE_AUTH.lookup(rawCode);
+      if (!found.found) return json(res, 404, { error: "no such device request" });
+      return json(res, 200, found.request);
+    }
+
     if (url.pathname === "/api/auth/login") {
       if (req.method !== "GET") return json(res, 405, { error: "use GET" });
       if (AUTH_MODE !== "oidc") return json(res, 404, { error: "authentication is off" });
@@ -2059,29 +2129,50 @@ const server = createServer(async (req, res) => {
 
     // Every remaining /api route and readiness need a principal. `off` is the dev/test door only.
     let principal;
+    let authChannel = "session";
+    // The device a bearer authenticated for this request, when there is one. Used to mark the current
+    // device in settings and to close that device's SSE stream as soon as it is revoked.
+    let deviceAuth;
     // The administration API also opens to an agent admin: a bearer that names one. A bearer that
     // names none is refused here rather than quietly falling through to a session cookie, so a stale
-    // or mistaken token never borrows a signed-in person's authority.
+    // or mistaken token never borrows a signed-in person's authority. Native device tokens are
+    // deliberately not accepted here: the administration console stays browser-only.
     if (url.pathname === "/api/admin" || url.pathname.startsWith("/api/admin/")) {
       const bearer = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization ?? ""));
       if (bearer) {
         principal = adminForToken(bearer[1]);
+        authChannel = "admin-token";
         if (!principal) return json(res, 403, { error: "this token does not name an agent admin" });
       }
     }
     if (!principal && (url.pathname.startsWith("/api/") || url.pathname === "/health")) {
-      if (AUTH_MODE === "better") {
+      const bearer = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization ?? ""));
+      // A presented device bearer is authoritative: a revoked/expired/disabled device fails instead
+      // of falling through to a browser cookie that happens to be in the jar.
+      if (bearer && bearer[1].startsWith("avd_")) {
+        const device = DEVICE_AUTH.authenticate(bearer[1]);
+        const owner = device ? controlPlane.findById(device.ownerId) : undefined;
+        if (!device || !owner || owner.kind !== "user" || owner.status !== "active") {
+          return json(res, 401, { error: "this device is no longer signed in" });
+        }
+        principal = owner;
+        deviceAuth = device;
+        authChannel = "device";
+      } else if (AUTH_MODE === "better") {
         const session = await BETTER_AUTH.auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
         if (!session) return json(res, 401, { error: "sign in required" });
         principal = principalForBetterAuth(session.user);
         if (!principal) return json(res, 403, { error: "not a member of this deployment" });
+        authChannel = "better-session";
       } else if (AUTH_MODE === "off") {
         principal = controlPlane.adminPrincipal();
         if (!principal) return json(res, 503, { error: "the control plane has no principal" });
+        authChannel = "off";
       } else {
         const cookie = parseCookies(req.headers.cookie)[SESSION_COOKIE];
         principal = cookie ? controlPlane.principalBySession(cookie) : undefined;
         if (!principal) return json(res, 401, { error: "sign in required" });
+        authChannel = "cookie-session";
       }
     }
 
@@ -2448,6 +2539,84 @@ const server = createServer(async (req, res) => {
       );
       const { status, body } = healthSummary(visible, { uptimeMs: Math.round(process.uptime() * 1000) });
       return json(res, status, body);
+    }
+
+    // Approving or denying a native device request is a browser-session action. A signed-in device
+    // cannot approve another (or itself), and an agent/admin token never reaches this branch.
+    if (url.pathname === "/api/devices/approve" || url.pathname === "/api/devices/deny") {
+      if (req.method !== "POST") return json(res, 405, { error: "use POST" });
+      if (authChannel === "device") {
+        return json(res, 403, { error: "approve this device from a signed-in browser" });
+      }
+      if (!principal || principal.kind !== "user" || principal.status !== "active") {
+        return json(res, 403, { error: "a signed-in person must approve this device" });
+      }
+      const body = (await readJson(req, 16 * 1024)) ?? {};
+      const userCode =
+        typeof body.userCode === "string" ? body.userCode : typeof body.code === "string" ? body.code : "";
+      const approving = url.pathname.endsWith("/approve");
+      const result = approving
+        ? DEVICE_AUTH.approve(userCode, principal)
+        : DEVICE_AUTH.deny(userCode, principal);
+      if (!result.ok) {
+        const status =
+          result.code === "not_found"
+            ? 404
+            : result.code === "invalid_principal"
+              ? 403
+              : result.code === "expired"
+                ? 410
+                : 409;
+        const message =
+          result.code === "not_found"
+            ? "no such device request"
+            : result.code === "invalid_principal"
+              ? "a signed-in person must approve this device"
+              : result.code === "expired"
+                ? "this device request has expired"
+                : result.code === "limit"
+                  ? "device limit reached — revoke a device first"
+                  : "this device request was already handled";
+        return json(res, status, { error: message });
+      }
+      controlPlane.audit(approving ? "device.approved" : "device.denied", principal.id, result.requestId, {
+        platform: result.request.platform,
+        name: result.request.name,
+      });
+      return json(res, 200, {
+        status: result.request.status,
+        request: result.request,
+        ...(approving ? { interval: 2 } : {}),
+      });
+    }
+
+    // The person's own native devices, and revocation. `current` marks the device that authenticated
+    // this request when it came through a device bearer; revoking it closes its SSE streams at once.
+    if (url.pathname === "/api/me/devices") {
+      if (req.method !== "GET") return json(res, 405, { error: "use GET" });
+      const devices = DEVICE_AUTH.list(principal.id).map((device) => ({
+        ...device,
+        current: Boolean(deviceAuth && deviceAuth.id === device.id),
+      }));
+      return json(res, 200, { devices });
+    }
+    if (url.pathname === "/api/me/devices/current/revoke") {
+      if (req.method !== "POST") return json(res, 405, { error: "use POST" });
+      if (authChannel !== "device" || !deviceAuth) {
+        return json(res, 400, { error: "this request is not from a device" });
+      }
+      const revoked = deviceAuth.id;
+      DEVICE_AUTH.revoke(principal.id, revoked);
+      controlPlane.audit("device.revoked", principal.id, revoked, { current: true });
+      return json(res, 200, { revoked });
+    }
+    const deviceRoute = url.pathname.match(/^\/api\/me\/devices\/([^/]+)$/);
+    if (deviceRoute) {
+      if (req.method !== "DELETE") return json(res, 405, { error: "use DELETE" });
+      const id = decodeURIComponent(deviceRoute[1]);
+      if (!DEVICE_AUTH.revoke(principal.id, id)) return json(res, 404, { error: "no such device" });
+      controlPlane.audit("device.revoked", principal.id, id, { current: Boolean(deviceAuth && deviceAuth.id === id) });
+      return json(res, 200, { revoked: id });
     }
 
     // The signed-in human and the preferences they own. The UI reads it before mounting, so the tree
@@ -3129,14 +3298,28 @@ const server = createServer(async (req, res) => {
       const buffered = [];
       let beat;
       let guard;
+      let unsub = () => {};
+      let deviceUnsub = () => {};
       const cleanup = () => {
         if (closed) return;
         closed = true;
         if (beat) clearInterval(beat);
         if (guard) clearInterval(guard);
         unsub();
+        deviceUnsub();
         if (!res.destroyed) res.end();
       };
+      // A device revocation closes its open streams immediately rather than waiting for the grant
+      // re-check below; the stream still receives a normal end, and the app reconnects with a 401.
+      if (authChannel === "device" && deviceAuth) {
+        deviceUnsub = DEVICE_AUTH.subscribe((change) => {
+          if (change.deviceId === deviceAuth.id) cleanup();
+        });
+        if (!DEVICE_AUTH.isActive(deviceAuth.id, principal.id) || controlPlane.findById(principal.id)?.status !== "active") {
+          cleanup();
+          return;
+        }
+      }
       const writeEvent = (event) => {
         if (closed || res.writableEnded) return;
         if (event.seq <= lastSent) return;
@@ -3152,7 +3335,7 @@ const server = createServer(async (req, res) => {
           cleanup();
         }
       };
-      const unsub = EVENT_LOG.subscribe((event) => {
+      unsub = EVENT_LOG.subscribe((event) => {
         if (closed) return;
         if (replaying) {
           buffered.push(event);
@@ -3182,7 +3365,19 @@ const server = createServer(async (req, res) => {
       }, 15_000);
       beat.unref?.();
       guard = setInterval(() => {
-        if (agents.some((agentId) => !controlPlane.can(principal, agentId, "read"))) cleanup();
+        if (agents.some((agentId) => !controlPlane.can(principal, agentId, "read"))) {
+          cleanup();
+          return;
+        }
+        // A disabled person or revoked device loses open streams on the next grant check too; a
+        // device revocation is already immediate through the subscription above.
+        if (!controlPlane.findById(principal.id) || controlPlane.findById(principal.id)?.status !== "active") {
+          cleanup();
+          return;
+        }
+        if (authChannel === "device" && deviceAuth && !DEVICE_AUTH.isActive(deviceAuth.id, principal.id)) {
+          cleanup();
+        }
       }, 30_000);
       guard.unref?.();
       req.on("close", cleanup);

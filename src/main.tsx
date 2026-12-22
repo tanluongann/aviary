@@ -7,6 +7,7 @@ import { hydrateReads } from "./lib/reads";
 import { cleanAcks, hydrateAcks, sameAcks } from "./lib/acks";
 import { cleanMarks, sameMarks } from "./lib/unread";
 import { SignIn } from "./components/SignIn";
+import { DeviceApproval } from "./components/DeviceApproval";
 import { legacyAdminPath } from "./lib/route";
 import type { Me } from "./types";
 import { Logo } from "./ui/Logo";
@@ -84,7 +85,13 @@ async function start() {
   }
 }
 
-// Old in-client console links move to the standalone browser console.
-const adminTarget = legacyAdminPath(window.location.search);
-if (adminTarget) window.location.replace(adminTarget);
-else void start();
+// A native app's Custom Tab lands on `/?device=<code>`: the approval page owns the window before
+// the authenticated app boots, so a signed-out person gets the ordinary door and returns here.
+const deviceCode = new URLSearchParams(window.location.search).get("device")?.trim();
+if (deviceCode) root.render(<DeviceApproval code={deviceCode} />);
+else {
+  // Old in-client console links move to the standalone browser console.
+  const adminTarget = legacyAdminPath(window.location.search);
+  if (adminTarget) window.location.replace(adminTarget);
+  else void start();
+}

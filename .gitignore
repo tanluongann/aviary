@@ -10,9 +10,14 @@ dist/
 build/
 desktop/release/
 desktop/native/bin/
-android/.gradle/
-android/signing/
-android/release/
+mobile/.gradle/
+mobile/.kotlin/
+mobile/build/
+mobile/composeApp/build/
+mobile/iosApp/build/
+mobile/signing/
+mobile/local.properties
+mobile/iosApp/iosApp.xcodeproj/xcuserdata/
 
 # local
 .env

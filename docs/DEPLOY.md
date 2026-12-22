@@ -134,6 +134,7 @@ AVIARY_PREFS=/var/lib/aviary/preferences.json
 AVIARY_NOTES=/var/lib/aviary/notes.json
 AVIARY_NOTE_BLOBS=/var/lib/aviary/notes-blobs
 AVIARY_RUNTIME_TOKENS=/var/lib/aviary/runtime-tokens.json
+AVIARY_DEVICES=/var/lib/aviary/devices.json
 AVIARY_AVATARS=/var/lib/aviary/avatars
 AVIARY_EVENTS_DB=/var/lib/aviary/events.db
 AVIARY_A2A_DB=/var/lib/aviary/a2a.db
@@ -184,6 +185,7 @@ Production uses Aviary's local identity provider (**Better Auth** over SQLite): 
 - **Social login (optional):** `AVIARY_GITHUB_CLIENT_ID` / `AVIARY_GITHUB_CLIENT_SECRET`, `AVIARY_GOOGLE_CLIENT_ID` / `AVIARY_GOOGLE_CLIENT_SECRET`. Register the callback URL under the public origin (Better Auth handles `/api/auth/*`).
 - **Email delivery (optional):** set `AVIARY_EMAIL_BACKEND=ses`, `AVIARY_EMAIL_FROM` (a verified SES sender, e.g. `Aviary <no-reply@example.com>`), and `AVIARY_EMAIL_REGION` (defaults to `AWS_REGION`, then `ap-southeast-1`). The process needs AWS credentials with `ses:SendEmail` (an instance role or standard AWS environment). `AVIARY_EMAIL_ENDPOINT` overrides the SES endpoint for emulators. Without mail, `/api/auth-config` reports `"email": false`, emailed codes are unavailable, and admins copy sign-in links manually.
 - **Link/code lifetimes:** `AVIARY_SIGNIN_TTL_MINUTES` (default 30), `AVIARY_SIGNIN_CODE_TTL_MINUTES` (default 10), `AVIARY_AGENT_ONBOARDING_TTL_MINUTES` (default 60).
+- **Native apps (Android/iOS):** the app calls `POST /api/devices/code`, opens `/?device=<userCode>` in a browser, and polls `POST /api/devices/token`. A signed-in person approves or denies on that page (`POST /api/devices/approve|deny`); the token exchange returns a revocable `avd_…` bearer, stored by the bridge only as a SHA-256 hash in `AVIARY_DEVICES` (0600). Pending requests live in memory for 10 minutes; each person may hold up to 10 active devices. `GET /api/me/devices` lists them, `DELETE /api/me/devices/:id` revokes one, and `POST /api/me/devices/current/revoke` is the app's sign-out. Device bearers authenticate every human `/api/*` route (including `/api/events` SSE) but are refused on `/api/admin/*`: the administration console stays browser-only. Disabling a person invalidates their devices immediately; a revoked device closes its open SSE streams at once. Back up `AVIARY_DEVICES` with the rest of the data directory (revoking a device remains server-side; a missing file simply has no devices).
 
 ### Data variables
 
@@ -197,6 +199,7 @@ Every path below can be pointed at one persistent directory as in the sample env
 | `AVIARY_PREFS` | `<repo>/data/preferences.json` | per-person UI preferences |
 | `AVIARY_NOTES` / `AVIARY_NOTE_BLOBS` | `<repo>/data/notes.json` + `notes-blobs/` | notes-to-self records and private blobs |
 | `AVIARY_RUNTIME_TOKENS` | `./data/runtime-tokens.json` | SHA-256 hashes of agent runtime tokens (never plaintext) |
+| `AVIARY_DEVICES` | `./data/devices.json` | Native app device records: owner, label/platform, last-seen, revocation and SHA-256 token hashes (never plaintext) |
 | `AVIARY_AVATARS` | `<repo>/data/avatars/` | copies of portraits agents declared |
 | `AVIARY_EVENTS_DB` | `./data/events.db` | durable event log / resumable stream cursor |
 | `AVIARY_A2A_DB` / `AVIARY_A2A_POLICY` / `AVIARY_ROSTER` | `./data/a2a.db`, `<repo>/data/a2a-policy.json`, `<repo>/data/roster.json` | hub log, access/interests policy, public agent directory |

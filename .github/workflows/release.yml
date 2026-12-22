@@ -101,19 +101,17 @@ jobs:
           "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0"
 
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.11.1"
 
       - name: Decode the signing key
+        run: |
+          mkdir -p mobile/signing
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > mobile/signing/aviary.p12
+          chmod 600 mobile/signing/aviary.p12
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          mkdir -p android/signing
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/signing/aviary.p12
-          chmod 600 android/signing/aviary.p12
 
       - name: Build the signed release APK
-        working-directory: android
+        working-directory: mobile
         env:
           VERSION: ${{ needs.version.outputs.version }}
           AVIARY_DOMAIN: ${{ vars.AVIARY_DOMAIN }}
@@ -129,11 +127,13 @@ jobs:
           print(parts[0] * 10000 + parts[1] * 100 + parts[2])
           PY
           )
-          gradle assembleRelease --no-daemon -PaviaryVersion="$VERSION" -PaviaryVersionCode="$code" -PaviaryHost="${AVIARY_DOMAIN:-aviary.example.com}"
-          cp app/build/outputs/apk/release/app-release.apk "aviary-android-$VERSION.apk"
+          ./gradlew :composeApp:testDebugUnitTest :composeApp:assembleRelease --no-daemon -PaviaryVersion="$VERSION" -PaviaryVersionCode="$code" -PaviaryHost="${AVIARY_DOMAIN:-aviary.example.com}"
+          APK="$(find composeApp/build/outputs/apk/release -name '*.apk' | head -1)"
+          test -n "$APK"
+          cp "$APK" "aviary-android-$VERSION.apk"
 
       - name: Verify the APK signature
-        working-directory: android
+        working-directory: mobile
         run: |
           APK="aviary-android-${{ needs.version.outputs.version }}.apk"
           ls -lh "$APK"
@@ -142,7 +142,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: aviary-android
-          path: android/aviary-android-${{ needs.version.outputs.version }}.apk
+          path: mobile/aviary-android-${{ needs.version.outputs.version }}.apk
           if-no-files-found: error
 
   publish:

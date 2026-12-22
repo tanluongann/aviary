@@ -19,6 +19,7 @@ import { Switch, SwitchRow } from "../ui/Switch";
 import { InlineNotice } from "../ui/Feedback";
 import { authClient } from "../lib/authClient";
 import { desktopBridge } from "../lib/desktop";
+import { platformLabel, type NativeDevice } from "../lib/devices";
 const SCALES: { key: TypeScale; label: string }[] = [
   { key: "sm", label: "small" },
   { key: "md", label: "medium" },
@@ -44,6 +45,102 @@ function applicationServerKey(value: string): Uint8Array {
   const padded = value.padEnd(value.length + ((4 - (value.length % 4)) % 4), "=").replace(/-/g, "+").replace(/_/g, "/");
   const raw = atob(padded);
   return Uint8Array.from(raw, (character) => character.charCodeAt(0));
+}
+
+/**
+ * Native apps signed in through device approval. The bridge lists them per person and a revoke
+ * invalidates the bearer (and closes its live event streams) immediately.
+ */
+function DevicesSection() {
+  const [devices, setDevices] = useState<NativeDevice[]>();
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState<string>();
+  const [notice, setNotice] = useState<string>();
+
+  useEffect(() => {
+    let live = true;
+    void fetch("/api/me/devices", { headers: { accept: "application/json" } })
+      .then(async (response) => {
+        const body = (await response.json().catch(() => ({}))) as { devices?: NativeDevice[]; error?: string };
+        if (!response.ok) throw new Error(body.error || "could not load devices");
+        if (live) setDevices(Array.isArray(body.devices) ? body.devices : []);
+      })
+      .catch((cause) => {
+        if (!live) return;
+        setDevices([]);
+        setError(String((cause as Error)?.message ?? cause));
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const revoke = async (device: NativeDevice) => {
+    setBusy(device.id);
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      const response = await fetch(`/api/me/devices/${encodeURIComponent(device.id)}`, { method: "DELETE" });
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) throw new Error(body.error || "could not revoke this device");
+      setDevices((current) => current?.filter((entry) => entry.id !== device.id));
+      setNotice(`${device.name} was signed out.`);
+    } catch (cause) {
+      setError(String((cause as Error)?.message ?? cause));
+    } finally {
+      setBusy(undefined);
+    }
+  };
+
+  const when = (iso: string) => {
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime())
+      ? iso
+      : date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  };
+
+  return (
+    <section className="settings-section" aria-label="devices">
+      <SectionHeader icon="window">devices</SectionHeader>
+      <p className="settings-hint">
+        Native Aviary apps signed in through device approval appear here. Revoking signs that device out.
+      </p>
+      {devices === undefined ? (
+        <p className="settings-hint" role="status">loading devices…</p>
+      ) : devices.length ? (
+        <ul className="settings-device-list">
+          {devices.map((device) => (
+            <li key={device.id} className="settings-device-row">
+              <span className="settings-device-main">
+                <span className="settings-device-name">
+                  {device.name}
+                  {device.current && <span className="settings-device-current">this device</span>}
+                </span>
+                <span className="settings-device-meta">
+                  {platformLabel(device.platform)} · added {when(device.createdAt)}
+                  {device.lastSeenAt ? ` · last seen ${when(device.lastSeenAt)}` : ""}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="settings-device-revoke"
+                onClick={() => void revoke(device)}
+                disabled={busy === device.id}
+                aria-label={`revoke ${device.name}`}
+                data-testid={`device-revoke-${device.id}`}
+              >
+                {busy === device.id ? "revoking…" : "revoke"}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="settings-hint" data-testid="settings-devices-empty">no native devices are signed in</p>
+      )}
+      {notice && <InlineNotice tone="info">{notice}</InlineNotice>}
+      {error && <InlineNotice tone="danger">{error}</InlineNotice>}
+    </section>
+  );
 }
 
 /**
@@ -404,6 +501,8 @@ export function Settings({
             </Button>
           </section>
         )}
+
+        <DevicesSection />
 
         <NotificationsSection inDesktop={inDesktop} />
         </div>

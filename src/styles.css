@@ -1990,3 +1990,27 @@ html.is-desktop .admin-head { -webkit-app-region: drag; }
 @media (hover: hover) { .context-menu-item:hover:not(:disabled) { background: var(--fill-hover); color: var(--text); } }
 .context-menu-item:focus-visible { background: var(--fill-hover); color: var(--text); box-shadow: none; }
 .context-menu-item:disabled { opacity: 0.5; cursor: default; }
+
+
+/* Device sign-in approval (Custom Tab / ASWebAuthenticationSession landing) and the settings list. */
+.device-approval-card { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); min-width: 0; }
+.device-approval-icon { display: grid; place-items: center; flex: 0 0 auto; width: 36px; height: 36px; border-radius: var(--radius-md); background: var(--fill-hover); color: var(--text-muted); }
+.device-approval-main { display: grid; gap: 2px; min-width: 0; }
+.device-approval-name { overflow: hidden; color: var(--text); font-size: var(--text-md); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.device-approval-meta { color: var(--text-muted); font-size: var(--text-sm); }
+.device-approval-meta code, .device-approval-code { font-family: var(--font-mono); color: var(--text); letter-spacing: 0.04em; }
+.device-approval-actions { display: grid; grid-template-columns: 1fr auto; gap: var(--space-2); }
+.device-approval-actions .signin-action, .device-approval-actions .signin-social { width: auto; min-width: 6.5rem; }
+.device-approval-deny { color: var(--danger); }
+.device-approval-loading, .device-approval-note { margin: 0; color: var(--text-muted); font-size: var(--text-sm); line-height: 1.5; }
+.device-approval-result { display: flex; align-items: center; gap: var(--space-2); margin: 0; color: var(--text); font-size: var(--text-md); }
+.device-approval-result svg { flex: 0 0 auto; color: var(--accent); }
+.settings-device-list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--border); }
+.settings-device-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); background: var(--surface-2); min-width: 0; }
+.settings-device-main { display: grid; gap: 2px; flex: 1 1 auto; min-width: 0; }
+.settings-device-name { display: flex; align-items: center; gap: var(--space-2); overflow: hidden; color: var(--text); font-size: var(--text-md); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.settings-device-current { flex: 0 0 auto; padding: 1px var(--space-2); border-radius: var(--radius-sm); background: var(--fill-hover); color: var(--text-muted); font-size: var(--text-xs); font-weight: 400; }
+.settings-device-meta { overflow: hidden; color: var(--text-faint); font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
+.settings-device-revoke { flex: 0 0 auto; min-height: 30px; padding: 0 var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-1); color: var(--text-muted); font: inherit; font-size: var(--text-xs); cursor: pointer; }
+@media (hover: hover) { .settings-device-revoke:hover { color: var(--danger); background: var(--fill-hover); } }
+.settings-device-revoke:disabled { opacity: 0.5; cursor: default; }

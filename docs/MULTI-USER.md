@@ -339,7 +339,8 @@ GET /api/auth/callback?code&state
 ### 3.2 What Aviary does not do
 
 No password storage or verification, no OTP generation, no WebAuthn ceremony, no social-login code, no
-SMS. No token in a URL. No bearer in localStorage. SSE uses the cookie.
+SMS. No token in a URL. Browser clients never put a bearer in localStorage and SSE uses the cookie;
+native clients use their own hashed device bearer (below).
 
 ### 3.3 Invites and membership
 
@@ -386,12 +387,38 @@ page on the IdP's domain, never the Zitadel console. Making Aviary the relying p
 ceremony live in Aviary's UI, but it is a second auth system with its own credential store — the
 opposite of "no standalone auth in the app" — so it is not the recommendation.
 
-### 3.6 Native clients (later)
+### 3.6 Native clients (device approval + hashed bearer)
 
-The same IdP serves a native app: Authorization Code + PKCE in the system browser
-(`ASWebAuthenticationSession` / Custom Tabs), passkeys handled by the system and 1Password, short-lived
-access tokens with rotation. mTLS with a device certificate can be added as a second layer; it is not
-the login. Nothing in this design blocks the native path.
+The Android/iOS client has no browser cookie jar, so it signs in through a browser-approved device flow
+that works with either identity backend (`better` or `oidc`):
+
+```
+POST /api/devices/code   {name, platform}           → {deviceCode, userCode, verificationUrl, expiresAt, interval}
+browser opens /?device=<userCode> (signed out → the ordinary sign-in door, returning to the same URL)
+POST /api/devices/approve | deny  {userCode}        → signed-in human session only (sameOrigin enforced)
+POST /api/devices/token  {deviceCode}               → pending | approved {token, deviceId, device} | denied | expired
+GET  /api/me/devices / DELETE /api/me/devices/:id / POST /api/me/devices/current/revoke
+```
+
+- `deviceCode` is 256 bits of randomness held only by the app; `userCode` is a short 8-character
+  human-readable lookup code (rate-limited on lookup and exchange).
+- Pending codes live in memory for 10 minutes and are single-use; a delivered code is consumed. Approval
+  binds the device to the signed-in human principal on the approving browser session; a device bearer can
+  never approve another device.
+- The issued bearer is `avd_<32 random bytes>`. Only its SHA-256 is stored, in `AVIARY_DEVICES` (0600,
+  atomic write); the plaintext is returned once at polling time. Each device carries a label, platform,
+  owner, creation/last-seen timestamps and revocation time; a person may hold at most 10 active devices.
+- Device bearers authenticate all human `/api/*` routes (including `/api/events` SSE) through the same
+  principal resolution as session cookies. Every request re-checks that the person is active and the
+  device not revoked; disabling the person or revoking the device fails immediately, and an open SSE
+  stream is closed as soon as its device is revoked. `/api/admin/*` intentionally refuses device
+  bearers — the administration console stays browser-only — and agent runtime/admin tokens are unchanged.
+- Signing out revokes the current device; Settings → devices lists active devices and can revoke any of
+  them. Approve/deny/revoke are audited as `device.approved`, `device.denied`, `device.revoked`, without
+  token material. The token is never put in a URL, localStorage or a log.
+- The approval page (`/?device=`) submits only the short code; the app secret never reaches the browser.
+- Not yet built: background push (FCM/APNs) for native apps. Foreground updates use SSE and the existing
+  bridge poll; Web Push remains browser-only.
 
 ---
 
