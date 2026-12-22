@@ -17,9 +17,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -68,11 +70,16 @@ import com.aviary.app.ui.components.AviaryButton
 import com.aviary.app.ui.components.AviaryIcon
 import com.aviary.app.ui.components.AviaryIconButton
 import com.aviary.app.ui.components.AviaryIconKind
+import com.aviary.app.ui.components.ContentViewerDialog
+import com.aviary.app.ui.components.ConfirmDialog
+import com.aviary.app.ui.components.HuePickerDialog
 import com.aviary.app.ui.components.Avatar
 import com.aviary.app.ui.components.EmptyState
 import com.aviary.app.ui.components.HtmlArtifactView
 import com.aviary.app.ui.components.MarkdownText
+import com.aviary.app.ui.components.RenameDialog
 import com.aviary.app.ui.components.StatusText
+import com.aviary.app.ui.components.TagEditorDialog
 import com.aviary.app.ui.components.Tag
 import com.aviary.app.ui.components.chatThemeOf
 import com.aviary.app.ui.components.shortTime
@@ -124,6 +131,10 @@ fun ConversationScreen(state: AppState, wide: Boolean, onBack: (() -> Unit)?) {
     val entries = remember(session.items) { buildEntries(session.items) }
     val listState = rememberLazyListState()
     var menuOpen by remember { mutableStateOf(false) }
+    var renameOpen by remember { mutableStateOf(false) }
+    var tagsOpen by remember { mutableStateOf(false) }
+    var deleteOpen by remember { mutableStateOf(false) }
+    var colorOpen by remember { mutableStateOf(false) }
     val hue = state.preferences.chatHues?.get(activeKey)
         ?: session.theme?.hue
         ?: if (!isNote) agent?.theme?.hue else null
@@ -131,6 +142,8 @@ fun ConversationScreen(state: AppState, wide: Boolean, onBack: (() -> Unit)?) {
     val composer = composerState(session)
     val blocked = if (isNote) null else runtimeBlockReason(runtime) ?: composer.reason ?: if (session.closed == true) "this chat is closed — reopen it to write" else null
     val draft = state.currentDraft(activeKey)
+    val pending = state.pendingFilesFor(activeKey)
+    val canAttach = if (isNote) true else runtime?.capabilities?.files == true
 
     val lastContentKey = entries.lastOrNull()?.call?.id ?: session.approvals.lastOrNull()?.id ?: session.progress?.lastOrNull()?.id
     LaunchedEffect(activeKey, lastContentKey) {
@@ -180,6 +193,11 @@ fun ConversationScreen(state: AppState, wide: Boolean, onBack: (() -> Unit)?) {
                             Text("· $model", style = typography.meta, color = colors.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                    if (isNote) {
+                        session.tags.orEmpty().take(3).forEach { tag ->
+                            Text("· #$tag", style = typography.meta, color = colors.textFaint, maxLines = 1)
+                        }
+                    }
                 }
             }
             val working = !isNote && (status.label == "thinking" || hasActiveProgress(session.progress))
@@ -206,7 +224,37 @@ fun ConversationScreen(state: AppState, wide: Boolean, onBack: (() -> Unit)?) {
                             state.refreshSelected()
                         },
                     )
+                    if (isNote) {
+                        DropdownMenuItem(
+                            text = { Text("rename note", style = typography.body, color = colors.text) },
+                            onClick = {
+                                menuOpen = false
+                                renameOpen = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("edit tags", style = typography.body, color = colors.text) },
+                            onClick = {
+                                menuOpen = false
+                                tagsOpen = true
+                            },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text(if (isNote) "note colour" else "chat colour", style = typography.body, color = colors.text) },
+                        onClick = {
+                            menuOpen = false
+                            colorOpen = true
+                        },
+                    )
                     if (!isNote) {
+                        DropdownMenuItem(
+                            text = { Text(if (state.isPinned(activeKey)) "unpin chat" else "pin chat", style = typography.body, color = colors.text) },
+                            onClick = {
+                                menuOpen = false
+                                state.togglePinCurrent()
+                            },
+                        )
                         DropdownMenuItem(
                             text = { Text(if (session.closed == true) "reopen chat" else "close chat", style = typography.body, color = colors.text) },
                             onClick = {
@@ -225,6 +273,13 @@ fun ConversationScreen(state: AppState, wide: Boolean, onBack: (() -> Unit)?) {
                         )
                     }
                     if (isNote) {
+                        DropdownMenuItem(
+                            text = { Text("delete note", style = typography.body, color = colors.danger) },
+                            onClick = {
+                                menuOpen = false
+                                deleteOpen = true
+                            },
+                        )
                         DropdownMenuItem(
                             text = { Text("back to chats", style = typography.body, color = colors.text) },
                             onClick = {
@@ -311,7 +366,52 @@ fun ConversationScreen(state: AppState, wide: Boolean, onBack: (() -> Unit)?) {
             }
         } else {
             Column(Modifier.fillMaxWidth().background(colors.surface1).padding(horizontal = 10.dp, vertical = 8.dp)) {
+                if (pending.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        pending.forEachIndexed { index, file ->
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colors.surface2)
+                                    .padding(start = 8.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                AviaryIcon(AviaryIconKind.FILE, size = 13.dp, tint = colors.textMuted)
+                                Text(
+                                    file.name,
+                                    style = typography.meta,
+                                    color = colors.text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 180.dp),
+                                )
+                                AviaryIconButton(
+                                    AviaryIconKind.CLOSE,
+                                    "remove ${file.name}",
+                                    { state.removePendingFile(index, activeKey) },
+                                    size = 24.dp,
+                                    iconSize = 11.dp,
+                                )
+                            }
+                        }
+                    }
+                }
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (canAttach) {
+                        AviaryIconButton(
+                            AviaryIconKind.PAPERCLIP,
+                            if (isNote) "attach files to this note" else "attach files",
+                            { state.attachFiles() },
+                            enabled = !state.sending,
+                            size = 40.dp,
+                            iconSize = 17.dp,
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -339,7 +439,7 @@ fun ConversationScreen(state: AppState, wide: Boolean, onBack: (() -> Unit)?) {
                             },
                         )
                     }
-                    val canSend = draft.isNotBlank() && !state.sending
+                    val canSend = (draft.isNotBlank() || pending.isNotEmpty()) && !state.sending
                     Box(
                         modifier = Modifier
                             .size(40.dp)
@@ -367,6 +467,52 @@ fun ConversationScreen(state: AppState, wide: Boolean, onBack: (() -> Unit)?) {
     }
 
     if (state.activeArtifacts != null) ArtifactDialog(state)
+
+    if (isNote && renameOpen) {
+        RenameDialog(
+            title = "rename note",
+            initial = session.title,
+            placeholder = "Note title",
+            hint = "Leave it empty to use the first line as the title.",
+            onDismiss = { renameOpen = false },
+            onSave = { title ->
+                state.renameNote(session.id, title) { error -> if (error == null) renameOpen = false }
+            },
+        )
+    }
+    if (isNote && tagsOpen) {
+        TagEditorDialog(
+            title = "note tags",
+            initialTags = session.tags.orEmpty(),
+            onDismiss = { tagsOpen = false },
+            onSave = { tags ->
+                state.setNoteTags(session.id, tags) { error -> if (error == null) tagsOpen = false }
+            },
+        )
+    }
+    if (isNote && deleteOpen) {
+        ConfirmDialog(
+            title = "Delete this note?",
+            body = "This removes the note and its attachments for you. It cannot be undone.",
+            confirmLabel = "delete",
+            onDismiss = { deleteOpen = false },
+            onConfirm = {
+                state.deleteNote(session.id) { error -> if (error == null) deleteOpen = false }
+            },
+        )
+    }
+    if (colorOpen) {
+        HuePickerDialog(
+            title = if (isNote) "note colour" else "chat colour",
+            initialHue = hue,
+            onDismiss = { colorOpen = false },
+            onSave = { picked ->
+                colorOpen = false
+                state.setChatHue(activeKey, picked)
+            },
+        )
+    }
+    state.contentViewer?.let { viewer -> ContentViewerDialog(state, viewer) }
 }
 
 @Composable
@@ -405,7 +551,7 @@ private fun MessageRow(state: AppState, item: SessionItem, hue: Int?, isNote: Bo
     val attachmentBlock: @Composable () -> Unit = {
         if (!item.attachments.isNullOrEmpty()) {
             Spacer(Modifier.height(6.dp))
-            AttachmentsRow(item.attachments)
+            AttachmentsRow(item.attachments, onOpen = { state.openAttachment(it) })
         }
     }
     if (isUser) {
@@ -444,7 +590,7 @@ private fun MessageRow(state: AppState, item: SessionItem, hue: Int?, isNote: Bo
 }
 
 @Composable
-private fun AttachmentsRow(attachments: List<Attachment>) {
+private fun AttachmentsRow(attachments: List<Attachment>, onOpen: ((Attachment) -> Unit)? = null) {
     val colors = LocalAviaryColors.current
     val typography = LocalAviaryTypography.current
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -461,11 +607,13 @@ private fun AttachmentsRow(attachments: List<Attachment>) {
                 "image" -> attachment.title ?: attachment.alt ?: "image"
                 else -> attachment.title ?: attachment.alt ?: attachment.kind
             }
+            val openable = onOpen != null && (attachment.url.isNotBlank() || attachment.html != null)
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .background(colors.surface1)
                     .border(1.dp, colors.border, RoundedCornerShape(8.dp))
+                    .then(if (openable) Modifier.clickable { onOpen?.invoke(attachment) } else Modifier)
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -475,6 +623,7 @@ private fun AttachmentsRow(attachments: List<Attachment>) {
                 attachment.mime?.takeIf { it.isNotBlank() }?.let {
                     Text(it, style = typography.meta, color = colors.textFaint, maxLines = 1)
                 }
+                if (openable) AviaryIcon(AviaryIconKind.FORWARD, size = 11.dp, tint = colors.textFaint)
             }
         }
     }

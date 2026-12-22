@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -54,6 +56,7 @@ import com.aviary.app.ui.components.AviaryIcon
 import com.aviary.app.ui.components.AviaryIconButton
 import com.aviary.app.ui.components.AviaryIconKind
 import com.aviary.app.ui.components.EmptyState
+import com.aviary.app.ui.components.SearchField
 import com.aviary.app.ui.components.StatusText
 import com.aviary.app.ui.components.Tag
 import com.aviary.app.ui.components.UnreadPill
@@ -75,34 +78,61 @@ fun MainScreen(state: AppState) {
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     when (state.page) {
                         MainPage.SETTINGS -> SettingsScreen(state, onBack = { state.closeSettings() })
+                        MainPage.AGENT -> AgentPageScreen(state, onBack = { state.closePage() })
+                        MainPage.YOU -> UserPageScreen(state, onBack = { state.closePage() })
                         MainPage.CONVERSATION -> ConversationOrEmpty(state, wide = true, onBack = null)
                     }
                 }
             }
         } else {
-            when {
-                state.page == MainPage.SETTINGS -> SettingsScreen(state, onBack = { state.closeSettings() })
-                state.phoneTree -> RailPane(state, Modifier.fillMaxSize())
-                else -> ConversationOrEmpty(state, wide = false, onBack = { state.showTree() })
+            when (state.page) {
+                MainPage.SETTINGS -> SettingsScreen(state, onBack = { state.closeSettings() })
+                MainPage.AGENT -> AgentPageScreen(state, onBack = { state.closePage() })
+                MainPage.YOU -> UserPageScreen(state, onBack = { state.closePage() })
+                MainPage.CONVERSATION -> {
+                    if (state.phoneTree) RailPane(state, Modifier.fillMaxSize())
+                    else ConversationOrEmpty(state, wide = false, onBack = { state.showTree() })
+                }
             }
         }
-        // A dismissible error strip sits over the top edge rather than shifting the layout.
-        val error = state.errorBanner
-        if (!error.isNullOrBlank()) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 8.dp, start = 16.dp, end = 16.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.tintDanger)
-                    .border(1.dp, colors.danger.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
-                    .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                AviaryIcon(AviaryIconKind.ALERT, size = 15.dp, tint = colors.danger)
-                Text(error, style = LocalAviaryTypography.current.secondary, color = colors.text, modifier = Modifier.weight(1f, fill = false))
-                AviaryIconButton(AviaryIconKind.CLOSE, "dismiss", { state.dismissError() }, size = 30.dp, iconSize = 14.dp)
+        // Dismissible overlays sit over the top edge rather than shifting the layout.
+        Column(
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 16.dp, end = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val error = state.errorBanner
+            if (!error.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.tintDanger)
+                        .border(1.dp, colors.danger.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                        .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AviaryIcon(AviaryIconKind.ALERT, size = 15.dp, tint = colors.danger)
+                    Text(error, style = LocalAviaryTypography.current.secondary, color = colors.text, modifier = Modifier.weight(1f, fill = false))
+                    AviaryIconButton(AviaryIconKind.CLOSE, "dismiss", { state.dismissError() }, size = 30.dp, iconSize = 14.dp)
+                }
+            }
+            val notice = state.foregroundNotice
+            if (notice != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.surface2)
+                        .border(1.dp, colors.borderStrong, RoundedCornerShape(10.dp))
+                        .clickable { state.openForegroundNotice() }
+                        .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AviaryIcon(AviaryIconKind.DOT, size = 10.dp, tint = colors.newDot)
+                    Text(notice.text, style = LocalAviaryTypography.current.secondary, color = colors.text, modifier = Modifier.weight(1f, fill = false))
+                    AviaryIconButton(AviaryIconKind.CLOSE, "dismiss notification", { state.dismissForegroundNotice() }, size = 30.dp, iconSize = 14.dp)
+                }
             }
         }
     }
@@ -114,6 +144,54 @@ private fun RailPane(state: AppState, modifier: Modifier = Modifier) {
     val typography = LocalAviaryTypography.current
     val now = remember(state.sessionsByRuntime, state.agents) { nowMillis() }
     val visibleAgents = state.agents.filter { it.id !in state.hiddenAgents }
+    var query by remember { mutableStateOf("") }
+    var tagFilter by remember { mutableStateOf<String?>(null) }
+    val q = query.trim().lowercase()
+    val allTags = remember(state.agents, state.sessionsByRuntime, state.notes) {
+        val seen = LinkedHashMap<String, String>()
+        fun add(values: List<String>?) {
+            for (value in values.orEmpty()) {
+                val clean = value.trim()
+                if (clean.isNotEmpty() && !seen.containsKey(clean.lowercase())) seen[clean.lowercase()] = clean
+            }
+        }
+        state.agents.forEach { add(it.tags) }
+        state.sessionsByRuntime.values.forEach { rows -> rows.forEach { add(it.tags) } }
+        state.notes.forEach { add(it.tags) }
+        seen.values.sortedBy { it.lowercase() }
+    }
+    fun agentTextMatch(agent: com.aviary.app.model.Agent): Boolean =
+        q.isNotEmpty() && (
+            agent.name.lowercase().contains(q) || agent.id.lowercase().contains(q) ||
+                agent.tags.orEmpty().any { it.lowercase().contains(q) }
+            )
+    fun tagOk(agent: com.aviary.app.model.Agent, session: com.aviary.app.model.Session): Boolean {
+        val wanted = tagFilter ?: return true
+        return agent.tags.orEmpty().any { it.equals(wanted, ignoreCase = true) } ||
+            session.tags.orEmpty().any { it.equals(wanted, ignoreCase = true) }
+    }
+    fun sessionMatch(agent: com.aviary.app.model.Agent, runtimeId: String, session: com.aviary.app.model.Session): Boolean {
+        if (!tagOk(agent, session)) return false
+        if (q.isEmpty() || agentTextMatch(agent)) return true
+        val model = com.aviary.app.domain.currentModel(session) ?: session.model
+        return listOf(
+            displayTitle(session.title),
+            session.status.orEmpty(),
+            session.preview.orEmpty(),
+            session.tags.orEmpty().joinToString(" "),
+            model?.let { "${it.provider}/${it.model}" }.orEmpty(),
+            runtimeId,
+        ).joinToString(" ").lowercase().contains(q)
+    }
+    fun noteMatch(note: com.aviary.app.model.Session): Boolean {
+        if (tagFilter != null && note.tags.orEmpty().none { it.equals(tagFilter, ignoreCase = true) }) return false
+        if (q.isEmpty()) return true
+        return listOf(
+            state.noteSummaryTitle(note),
+            note.preview.orEmpty(),
+            note.tags.orEmpty().joinToString(" "),
+        ).joinToString(" ").lowercase().contains(q)
+    }
     Column(modifier.background(colors.surface1)) {
         Row(
             modifier = Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 14.dp),
@@ -135,6 +213,33 @@ private fun RailPane(state: AppState, modifier: Modifier = Modifier) {
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.border))
+        Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SearchField(value = query, onValueChange = { query = it }, placeholder = "search chats, notes, agents…")
+            if (allTags.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    for (tag in allTags) {
+                        val on = tagFilter?.equals(tag, ignoreCase = true) == true
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (on) colors.tintAccent else colors.surface2)
+                                .clickable { tagFilter = if (on) null else tag },
+                        ) {
+                            Text(
+                                "#$tag",
+                                style = typography.meta,
+                                color = if (on) colors.accent else colors.textMuted,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(bottom = 12.dp),
@@ -154,8 +259,10 @@ private fun RailPane(state: AppState, modifier: Modifier = Modifier) {
                         AviaryIconButton(AviaryIconKind.PLUS, "new note", { state.createNote() }, size = 30.dp, iconSize = 15.dp)
                     }
                 }
-                val visibleNotes = state.notes.filterNot { state.isHiddenSession("note:notes", it) }
-                if (visibleNotes.isEmpty()) {
+                val visibleNotes = state.notes
+                    .filterNot { state.isHiddenSession("note:notes", it) }
+                    .filter(::noteMatch)
+                if (visibleNotes.isEmpty() && q.isEmpty() && tagFilter == null) {
                     item(key = "notes-empty") {
                         Text(
                             "A private place for your own notes.",
@@ -164,7 +271,7 @@ private fun RailPane(state: AppState, modifier: Modifier = Modifier) {
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
                         )
                     }
-                } else {
+                } else if (visibleNotes.isNotEmpty()) {
                     items(visibleNotes, key = { "note-${it.id}" }) { note ->
                         NoteRow(state, note)
                     }
@@ -184,23 +291,30 @@ private fun RailPane(state: AppState, modifier: Modifier = Modifier) {
                 val overview = agentOverview(agent, all, now)
                 val status = agentStatusOf(overview)
                 val attention = attentionCount(all.filterNot { isClosedSession(it) }, now)
-                item(key = "agent-${agent.id}") {
-                    AgentHeaderRow(state, agent, status.label, status.tone, attention)
-                }
                 val rows = agent.runtimes.flatMap { runtime ->
                     val runtimeKey = "${agent.id}/${runtime.id}"
                     val filtered = railSessions(mapOf(runtimeKey to state.agentSessions(agent.id, runtime.id)))[runtimeKey].orEmpty()
                         .filterNot { state.isHiddenSession(runtimeKey, it) }
                     filtered.map { runtime to it }
-                }.sortedWith { a, b ->
-                    val at = a.second.updatedAt ?: a.second.createdAt
-                    val bt = b.second.updatedAt ?: b.second.createdAt
-                    bt.compareTo(at)
+                }.filter { (runtime, session) -> sessionMatch(agent, runtime.id, session) }
+                    .sortedWith { a, b ->
+                        val ap = state.isPinned("${agent.id}/${a.first.id}|${a.second.id}")
+                        val bp = state.isPinned("${agent.id}/${b.first.id}|${b.second.id}")
+                        if (ap != bp) return@sortedWith if (ap) -1 else 1
+                        val at = a.second.updatedAt ?: a.second.createdAt
+                        val bt = b.second.updatedAt ?: b.second.createdAt
+                        bt.compareTo(at)
+                    }
+                val filtering = q.isNotEmpty() || tagFilter != null
+                val agentTagOk = tagFilter == null || agent.tags.orEmpty().any { it.equals(tagFilter, ignoreCase = true) }
+                if (filtering && rows.isEmpty() && !agentTagOk && !agentTextMatch(agent)) continue
+                item(key = "agent-${agent.id}") {
+                    AgentHeaderRow(state, agent, status.label, status.tone, attention)
                 }
                 if (rows.isEmpty()) {
                     item(key = "empty-${agent.id}") {
                         Text(
-                            "no open chats",
+                            if (filtering) "no matching chats" else "no open chats",
                             style = typography.meta,
                             color = colors.textFaint,
                             modifier = Modifier.padding(start = 44.dp, bottom = 6.dp, top = 2.dp),
@@ -221,11 +335,19 @@ private fun RailPane(state: AppState, modifier: Modifier = Modifier) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (user != null) {
-                Avatar(user.name.ifBlank { user.id }, user.id, size = 30.dp)
-                Column(Modifier.weight(1f)) {
-                    Text(user.name.ifBlank { user.id }, style = typography.label, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(user.role, style = typography.meta, color = colors.textFaint)
+                Row(
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { state.openUserPage() }.padding(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Avatar(user.name.ifBlank { user.id }, user.id, size = 30.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(user.name.ifBlank { user.id }, style = typography.label, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(user.role, style = typography.meta, color = colors.textFaint)
+                    }
                 }
+            } else {
+                Spacer(Modifier.weight(1f))
             }
             AviaryIconButton(AviaryIconKind.SETTINGS, "settings", { state.openSettings() }, size = 38.dp, iconSize = 18.dp)
         }
@@ -289,18 +411,12 @@ private fun AgentHeaderRow(
     val typography = LocalAviaryTypography.current
     val canCreate = agent.runtimes.any { it.capabilities.createSession == true }
     val targetRuntime = agent.runtimes.firstOrNull { it.capabilities.createSession == true } ?: agent.runtimes.firstOrNull()
-    val sessions = agent.runtimes.flatMap { state.agentSessions(agent.id, it.id) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 6.dp, end = 6.dp, top = 8.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable {
-                targetRuntime?.let { rt ->
-                    val first = sortSessions(state.agentSessions(agent.id, rt.id)).firstOrNull()
-                    state.selectSession(agent.id, rt.id, first?.id)
-                }
-            }
+            .clickable { state.openAgentPage(agent.id) }
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -371,6 +487,9 @@ private fun SessionRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            if (state.isPinned(scopeKey)) {
+                AviaryIcon(AviaryIconKind.PIN, size = 12.dp, tint = colors.textFaint)
+            }
             if (attention) {
                 Box(Modifier.size(7.dp).clip(CircleShape).background(colors.warn))
             }

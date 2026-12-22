@@ -7,6 +7,7 @@ import com.aviary.app.domain.SessionStatus
 import com.aviary.app.domain.StatusTone
 import com.aviary.app.domain.Unread
 import com.aviary.app.domain.acknowledgeError
+import com.aviary.app.domain.addTags
 import com.aviary.app.domain.advanceMark
 import com.aviary.app.domain.agentStatusOf
 import com.aviary.app.domain.attentionCount
@@ -15,6 +16,7 @@ import com.aviary.app.domain.Block
 import com.aviary.app.domain.TableAlign
 import com.aviary.app.domain.baselineMark
 import com.aviary.app.domain.cleanAcks
+import com.aviary.app.domain.cleanTag
 import com.aviary.app.domain.cleanMarks
 import com.aviary.app.domain.composerState
 import com.aviary.app.domain.errorSignature
@@ -27,6 +29,7 @@ import com.aviary.app.domain.mergeAcks
 import com.aviary.app.domain.mergeMarks
 import com.aviary.app.domain.mergeTranscript
 import com.aviary.app.domain.newestStamp
+import com.aviary.app.domain.normaliseTags
 import com.aviary.app.domain.orderTranscript
 import com.aviary.app.domain.parseMarkdown
 import com.aviary.app.domain.pairToolCalls
@@ -40,6 +43,7 @@ import com.aviary.app.domain.unreadOf
 import com.aviary.app.domain.railSessions
 import com.aviary.app.domain.hiddenForSession
 import com.aviary.app.domain.sensitiveLabel
+import com.aviary.app.domain.tagProblem
 import com.aviary.app.model.Agent
 import com.aviary.app.model.Runtime
 import com.aviary.app.model.Session
@@ -261,6 +265,27 @@ class DomainTest {
         assertEquals(1, paired.size)
         assertEquals("t1", paired[0].call.id)
         assertEquals("t2", paired[0].result?.id)
+    }
+
+    @Test
+    fun base64EncodesWithPadding() {
+        assertEquals("", com.aviary.app.data.encodeBase64(ByteArray(0)))
+        assertEquals("aGk=", com.aviary.app.data.encodeBase64("hi".encodeToByteArray()))
+        assertEquals("aGVsbG8=", com.aviary.app.data.encodeBase64("hello".encodeToByteArray()))
+    }
+
+    @Test
+    fun tagsFollowTheBridgeRules() {
+        assertEquals("work", cleanTag("  #work "))
+        assertNull(tagProblem("work.v2-a_b"))
+        assertEquals("a tag cannot be empty", tagProblem(" # "))
+        assertEquals("a tag is at most 24 characters", tagProblem("x".repeat(25)))
+        assertEquals("a tag uses letters, numbers and . _ - only", tagProblem("two words"))
+        val added = addTags(listOf("Work"), "work review, #urgent")
+        assertNull(added.error)
+        assertEquals(listOf("Work", "review", "urgent"), added.tags)
+        assertEquals("type a tag", addTags(emptyList(), "  , ").error)
+        assertEquals(listOf("a", "b"), normaliseTags(listOf("a", "#A", "bad tag", "b", "c".repeat(30))))
     }
 
     @Test

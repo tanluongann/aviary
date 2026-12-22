@@ -8,12 +8,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.aviary.app.data.ApiException
 import com.aviary.app.data.AviaryApi
+import com.aviary.app.data.PickedFile
 import com.aviary.app.data.PlatformServices
 import com.aviary.app.data.normalizeBridgeUrl
 import com.aviary.app.data.SseFrame
 import com.aviary.app.model.AcksBody
 import com.aviary.app.model.Agent
 import com.aviary.app.model.Artifact
+import com.aviary.app.model.Attachment
 import com.aviary.app.model.AviaryJson
 import com.aviary.app.model.ClosedEvent
 import com.aviary.app.model.CurrentUser
@@ -71,7 +73,26 @@ import kotlinx.serialization.Serializable
 import kotlin.math.max
 
 enum class EntryPhase { LOADING, CONNECT, AUTHORIZING, MAIN }
-enum class MainPage { CONVERSATION, SETTINGS }
+enum class MainPage { CONVERSATION, SETTINGS, AGENT, YOU }
+
+data class ForegroundNotice(
+    val text: String,
+    val agentId: String,
+    val runtimeId: String,
+    val sessionId: String,
+)
+
+data class ContentViewerState(
+    val title: String,
+    val kind: String,
+    val mime: String? = null,
+    val url: String? = null,
+    val html: String? = null,
+    val text: String? = null,
+    val bytes: ByteArray? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
 
 @Serializable
 private data class DraftStore(val drafts: Map<String, String> = emptyMap())
@@ -95,11 +116,17 @@ class AppState(val services: PlatformServices) {
     var reads by mutableStateOf<ReadMarks>(emptyMap())
     private var acks by mutableStateOf<ErrorAcks>(emptyMap())
     var drafts by mutableStateOf<Map<String, String>>(emptyMap())
+    var pendingFiles by mutableStateOf<Map<String, List<PickedFile>>>(emptyMap())
+    var contentViewer by mutableStateOf<ContentViewerState?>(null)
+    var foregroundNotice by mutableStateOf<ForegroundNotice?>(null)
+    private var noticeJob: Job? = null
+    private val mediaCache = mutableMapOf<String, ByteArray>()
 
     var selectedAgentId by mutableStateOf<String?>(null)
     var selectedRuntimeId by mutableStateOf<String?>(null)
     var selectedSessionId by mutableStateOf<String?>(null)
     var selectedNoteId by mutableStateOf<String?>(null)
+    var agentPageId by mutableStateOf<String?>(null)
     var page by mutableStateOf(MainPage.CONVERSATION)
     var phoneTree by mutableStateOf(true)
     var wideLayout by mutableStateOf(false)
@@ -161,6 +188,191 @@ class AppState(val services: PlatformServices) {
     fun updateDraft(text: String, key: String = activeKeyForServer) {
         drafts = drafts + (key to text)
         persistDrafts()
+    }
+
+    fun pendingFilesFor(key: String = activeKeyForServer): List<PickedFile> = pendingFiles[key].orEmpty()
+
+    fun attachFiles() {
+        val key = activeKeyForServer
+        if (phase != EntryPhase.MAIN) return
+        if (!activeIsNote) {
+            val runtime = activeAgent?.runtimes?.firstOrNull { it.id == selectedRuntimeId }
+            if (runtime?.capabilities?.files != true) {
+                errorBanner = "this harness does not accept files"
+                return
+            }
+        }
+        scope.launch {
+            val picked = try {
+                services.pickFiles()
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Throwable) {
+                errorBanner = "could not read the files — ${logError(cause)}"
+                return@launch
+            }
+            if (picked.isEmpty()) return@launch
+            val merged = pendingFilesFor(key) + picked
+            if (merged.size > 8) {
+                errorBanner = "at most 8 files per message"
+                return@launch
+            }
+            if (merged.sumOf { it.bytes.size.toLong() } > 8L * 1024 * 1024) {
+                errorBanner = "files can total at most 8 MiB"
+                return@launch
+            }
+            pendingFiles = pendingFiles + (key to merged)
+        }
+    }
+
+    fun removePendingFile(index: Int, key: String = activeKeyForServer) {
+        val current = pendingFiles[key].orEmpty().toMutableList()
+        if (index !in current.indices) return
+        current.removeAt(index)
+        pendingFiles = if (current.isEmpty()) pendingFiles - key else pendingFiles + (key to current)
+    }
+
+    fun dismissForegroundNotice() {
+        noticeJob?.cancel()
+        foregroundNotice = null
+    }
+
+    fun openForegroundNotice() {
+        val notice = foregroundNotice ?: return
+        foregroundNotice = null
+        noticeJob?.cancel()
+        if (agents.any { it.id == notice.agentId }) selectSession(notice.agentId, notice.runtimeId, notice.sessionId)
+    }
+
+    private fun showForegroundNotice(agentId: String, sessionId: String, event: String) {
+        val currentVisible = page == MainPage.CONVERSATION && !phoneTree && selectedNoteId == null &&
+            selectedAgentId == agentId && selectedSessionId == sessionId
+        if (currentVisible) return
+        if (event == "turn/end" && selectedSessionId == sessionId && selectedAgentId == agentId && page == MainPage.CONVERSATION) return
+        val runtime = agents.firstOrNull { it.id == agentId }?.runtimes?.firstOrNull { runtime ->
+            sessionsByRuntime["$agentId/${runtime.id}"].orEmpty().any { it.id == sessionId }
+        } ?: return
+        val session = sessionsByRuntime["$agentId/${runtime.id}"].orEmpty().firstOrNull { it.id == sessionId } ?: return
+        val agentName = agents.firstOrNull { it.id == agentId }?.name?.ifBlank { agentId } ?: agentId
+        val title = displayTitle(session.title)
+        val verb = when (event) {
+            "approval/request" -> "needs your approval"
+            "turn/end" -> "finished a turn"
+            else -> "updated"
+        }
+        foregroundNotice = ForegroundNotice("$agentName $verb — $title", agentId, runtime.id, sessionId)
+        noticeJob?.cancel()
+        noticeJob = scope.launch {
+            delay(4500)
+            if (foregroundNotice?.agentId == agentId && foregroundNotice?.sessionId == sessionId) foregroundNotice = null
+        }
+    }
+
+    fun openAttachment(attachment: Attachment) {
+        val mime = attachment.mime.orEmpty().lowercase()
+        val title = attachment.title ?: attachment.alt ?: when (attachment.kind) {
+            "audio" -> "voice note"
+            "image" -> "image"
+            "video" -> "video"
+            else -> "attachment"
+        }
+        val kind = when {
+            attachment.html != null || attachment.kind == "ui" -> "html"
+            mime == "application/pdf" || attachment.title?.endsWith(".pdf", ignoreCase = true) == true -> "pdf"
+            attachment.kind == "image" || mime.startsWith("image/") -> "image"
+            attachment.kind == "audio" || mime.startsWith("audio/") -> "audio"
+            attachment.kind == "video" || mime.startsWith("video/") -> "video"
+            mime == "text/html" || mime == "application/xhtml+xml" -> "html"
+            mime == "text/markdown" || mime == "text/x-markdown" || attachment.title?.endsWith(".md", ignoreCase = true) == true -> "markdown"
+            mime.startsWith("text/") || mime == "application/json" || mime == "application/xml" -> "text"
+            else -> "binary"
+        }
+        val initial = ContentViewerState(
+            title = title,
+            kind = kind,
+            mime = attachment.mime,
+            url = attachment.url,
+            html = attachment.html,
+            loading = attachment.html == null,
+        )
+        if (attachment.html != null) {
+            contentViewer = initial
+            return
+        }
+        if (attachment.kind == "ui") {
+            contentViewer = initial.copy(loading = false, error = "this inline view has no markup")
+            return
+        }
+        val url = attachment.url
+        if (url.isBlank()) {
+            contentViewer = initial.copy(loading = false, error = "this attachment has no downloadable bytes yet")
+            return
+        }
+        val cached = mediaCache[url]
+        if (cached != null) {
+            contentViewer = initial.copy(
+                loading = false,
+                bytes = cached,
+                text = if (kind in setOf("html", "markdown", "text")) cached.decodeToString() else null,
+            )
+            return
+        }
+        contentViewer = initial
+        scope.launch {
+            try {
+                val bytes = api.bytes(url)
+                if (bytes.size > 50 * 1024 * 1024) throw IllegalStateException("attachment is too large to preview")
+                mediaCache[url] = bytes
+                if (contentViewer?.url == url) {
+                    contentViewer = contentViewer?.copy(
+                        loading = false,
+                        bytes = bytes,
+                        text = if (kind in setOf("html", "markdown", "text")) bytes.decodeToString() else null,
+                        error = null,
+                    )
+                }
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Throwable) {
+                if (contentViewer?.url == url) {
+                    contentViewer = contentViewer?.copy(loading = false, error = logError(cause))
+                }
+            }
+        }
+    }
+
+    fun closeContentViewer() {
+        contentViewer = null
+    }
+
+    fun shareViewerContent() {
+        val viewer = contentViewer ?: return
+        val bytes = viewer.bytes ?: viewer.html?.encodeToByteArray() ?: viewer.text?.encodeToByteArray()
+        if (bytes == null) {
+            errorBanner = "nothing to share yet"
+            return
+        }
+        val name = when (viewer.kind) {
+            "html" -> if (viewer.title.endsWith(".html", ignoreCase = true)) viewer.title else "${viewer.title}.html"
+            "markdown" -> if (viewer.title.endsWith(".md", ignoreCase = true)) viewer.title else "${viewer.title}.md"
+            "text" -> if (viewer.title.contains('.')) viewer.title else "${viewer.title}.txt"
+            else -> viewer.title
+        }
+        val mime = viewer.mime?.takeIf { it.isNotBlank() } ?: when (viewer.kind) {
+            "html" -> "text/html"
+            "markdown" -> "text/markdown"
+            "text" -> "text/plain"
+            "pdf" -> "application/pdf"
+            "image" -> "image/*"
+            "audio" -> "audio/*"
+            "video" -> "video/*"
+            else -> "application/octet-stream"
+        }
+        try {
+            services.shareFile(name, mime, bytes)
+        } catch (cause: Throwable) {
+            errorBanner = "could not share the file — ${logError(cause)}"
+        }
     }
 
     private val userId: String get() = me?.user?.id ?: "anon"
@@ -227,10 +439,16 @@ class AppState(val services: PlatformServices) {
         reads = emptyMap()
         acks = emptyMap()
         drafts = emptyMap()
+        pendingFiles = emptyMap()
+        contentViewer = null
+        foregroundNotice = null
+        noticeJob?.cancel()
+        mediaCache.clear()
         selectedAgentId = null
         selectedRuntimeId = null
         selectedSessionId = null
         selectedNoteId = null
+        agentPageId = null
         page = MainPage.CONVERSATION
         phoneTree = true
         refreshing = false
@@ -578,6 +796,9 @@ class AppState(val services: PlatformServices) {
                 scheduleListRefresh(agent)
                 if (selectedNoteId == null && agent == selectedAgentId && sessionId == selectedSessionId) {
                     scope.launch { refreshSelected(silent = true) }
+                }
+                if (frame.event == "turn/end" || frame.event == "approval/request") {
+                    showForegroundNotice(agent, sessionId, frame.event)
                 }
             }
         }
@@ -929,22 +1150,157 @@ class AppState(val services: PlatformServices) {
         }
     }
 
+    private fun applyNoteMeta(noteId: String, updated: Session) {
+        val current = noteDetails[noteId]
+        if (current != null) {
+            noteDetails = noteDetails + (noteId to current.copy(
+                title = updated.title,
+                tags = updated.tags,
+                updatedAt = updated.updatedAt ?: current.updatedAt,
+            ))
+        }
+        notes = notes.map { row ->
+            if (row.id == noteId) row.copy(
+                title = updated.title,
+                tags = updated.tags,
+                updatedAt = updated.updatedAt ?: row.updatedAt,
+            ) else row
+        }
+    }
+
+    fun renameNote(noteId: String, title: String, onResult: (String?) -> Unit = {}) {
+        val cleaned = title.trim()
+        if (cleaned.length > 120) {
+            onResult("a note title can be at most 120 characters")
+            return
+        }
+        scope.launch {
+            try {
+                val updated = api.updateNote(noteId, com.aviary.app.model.NoteUpdate(title = cleaned))
+                applyNoteMeta(noteId, updated)
+                onResult(null)
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Throwable) {
+                val message = logError(cause)
+                errorBanner = "could not rename the note — $message"
+                onResult(message)
+            }
+        }
+    }
+
+    fun setNoteTags(noteId: String, tags: List<String>, onResult: (String?) -> Unit = {}) {
+        scope.launch {
+            try {
+                val updated = api.updateNote(noteId, com.aviary.app.model.NoteUpdate(tags = tags))
+                applyNoteMeta(noteId, updated)
+                onResult(null)
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Throwable) {
+                val message = logError(cause)
+                errorBanner = "could not save note tags — $message"
+                onResult(message)
+            }
+        }
+    }
+
+    fun deleteNote(noteId: String, onResult: (String?) -> Unit = {}) {
+        scope.launch {
+            try {
+                if (!api.deleteNote(noteId)) throw ApiException(404, "no such note")
+                notes = notes.filterNot { it.id == noteId }
+                noteDetails = noteDetails - noteId
+                if (selectedNoteId == noteId) {
+                    selectedNoteId = null
+                    phoneTree = true
+                }
+                if (preferences.notes?.selected == noteId) {
+                    savePrefs { it.copy(notes = (it.notes ?: com.aviary.app.model.NotesPrefs()).copy(selected = null)) }
+                }
+                onResult(null)
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Throwable) {
+                val message = logError(cause)
+                errorBanner = "could not delete the note — $message"
+                onResult(message)
+            }
+        }
+    }
+
+    fun isPinned(scopeKey: String): Boolean = preferences.pinnedSessions.orEmpty().contains(scopeKey)
+
+    fun togglePinCurrent() {
+        if (activeIsNote) return
+        val agent = selectedAgentId ?: return
+        val runtime = selectedRuntimeId ?: return
+        val sessionId = selectedSessionId ?: return
+        val scopeKey = com.aviary.app.domain.readKey(agent, runtime, sessionId)
+        savePrefs { prefs ->
+            val next = prefs.pinnedSessions.orEmpty().toMutableList()
+            if (!next.remove(scopeKey)) next += scopeKey
+            prefs.copy(pinnedSessions = next)
+        }
+    }
+
+    fun setChatHue(scopeKey: String, hue: Int?) {
+        if (scopeKey.isBlank()) return
+        savePrefs { prefs ->
+            val next = prefs.chatHues.orEmpty().toMutableMap()
+            if (hue == null) next.remove(scopeKey) else next[scopeKey] = hue.mod(360)
+            prefs.copy(chatHues = next)
+        }
+    }
+
+    fun updateAgentTags(agentId: String, tags: List<String>, onResult: (String?) -> Unit = {}) {
+        scope.launch {
+            try {
+                val stored = api.setAgentTags(agentId, tags)
+                agents = agents.map { if (it.id == agentId) it.copy(tags = stored) else it }
+                onResult(null)
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Throwable) {
+                val message = logError(cause)
+                errorBanner = "could not save agent tags — $message"
+                onResult(message)
+            }
+        }
+    }
+
     fun sendMessage(text: String) {
         val session = activeSession ?: run {
             // If a session was selected but its transcript has not loaded yet, load and keep the draft.
             refreshSelected()
             return
         }
-        if (text.isBlank()) return
+        val key = activeKeyForServer
+        val files = pendingFilesFor(key)
+        if (text.isBlank() && files.isEmpty()) return
         if (sending) return
         sending = true
         errorBanner = null
-        val key = activeKeyForServer
         val isNote = activeIsNote
         val localId = "local-${nowMillis()}-${localCounter++}"
         val nowIso = IsoTime.format(nowMillis())
         val sender = me?.user?.let { com.aviary.app.model.SessionParty("human", it.id, it.name, it.avatar?.let { image -> com.aviary.app.model.AvatarTheme(image = image) }) }
-        val localItem = SessionItem(id = localId, role = "user", sender = sender, text = text, at = nowIso)
+        val localAttachments = files.mapIndexed { index, file ->
+            Attachment(
+                id = "$localId-$index",
+                kind = when {
+                    file.mime.startsWith("image/") -> "image"
+                    file.mime.startsWith("audio/") -> "audio"
+                    file.mime.startsWith("video/") -> "video"
+                    else -> "file"
+                },
+                url = "",
+                mime = file.mime,
+                title = file.name,
+                size = file.bytes.size.toLong(),
+            )
+        }.takeIf { it.isNotEmpty() }
+        val localItem = SessionItem(id = localId, role = "user", sender = sender, text = text, at = nowIso, attachments = localAttachments)
 
         if (isNote) {
             val noteId = selectedNoteId!!
@@ -953,7 +1309,8 @@ class AppState(val services: PlatformServices) {
             updateDraft("", key)
             scope.launch {
                 try {
-                    val updated = api.sendSelfMessage(noteId, text)
+                    val updated = api.sendSelfMessage(noteId, text, files = files)
+                    pendingFiles = pendingFiles - key
                     val prev = noteDetails[noteId]
                     noteDetails = noteDetails + (noteId to mergeDetail(prev, updated).copy(focusing = false))
                     notes = notes.map { if (it.id == noteId) summaryOf(updated) else it }
@@ -985,7 +1342,8 @@ class AppState(val services: PlatformServices) {
         val mode = if (sessionStatusOf(current).label == "thinking") "steer" else "turn"
         scope.launch {
             try {
-                val sent = api.sendMessage(agentId, sessionId, text, mode)
+                val uploaded = files.map { file -> api.uploadFile(agentId, sessionId, file.name, file.mime, file.bytes) }
+                val sent = api.sendMessage(agentId, sessionId, text, mode, uploaded = uploaded.takeIf { it.isNotEmpty() })
                 if (sent == null) {
                     val cur = details[scopeKey]
                     if (cur != null) {
@@ -997,6 +1355,7 @@ class AppState(val services: PlatformServices) {
                     errorBanner = "the message was not delivered"
                     if ((drafts[key] ?: "").isEmpty()) updateDraft(text, key)
                 } else {
+                    pendingFiles = pendingFiles - key
                     val cur = details[scopeKey]
                     if (cur != null) details = details + (scopeKey to cur.copy(focusing = false))
                     refreshSelected(silent = true)
@@ -1103,17 +1462,27 @@ class AppState(val services: PlatformServices) {
         prefs.copy(hiddenAgents = current.toList())
     }
 
-    fun renameSelf(name: String) {
+    fun renameSelf(name: String, onResult: (String?) -> Unit = {}) {
         val trimmed = name.trim()
-        if (trimmed.isEmpty()) return
+        if (trimmed.isEmpty()) {
+            onResult("a display name is required")
+            return
+        }
+        if (trimmed.length > 200) {
+            onResult("a display name can be at most 200 characters")
+            return
+        }
         scope.launch {
             try {
                 val updated = api.updateMe(trimmed)
                 me = me?.copy(user = updated.user)
+                onResult(null)
             } catch (cause: CancellationException) {
                 throw cause
             } catch (cause: Throwable) {
-                errorBanner = "could not update your name — ${logError(cause)}"
+                val message = logError(cause)
+                errorBanner = "could not update your name — $message"
+                onResult(message)
             }
         }
     }
@@ -1174,8 +1543,27 @@ class AppState(val services: PlatformServices) {
         if (selectedSessionId == null && selectedNoteId == null) phoneTree = true
     }
 
+    fun openAgentPage(agentId: String) {
+        if (agents.none { it.id == agentId }) return
+        agentPageId = agentId
+        page = MainPage.AGENT
+        phoneTree = false
+    }
+
+    fun openUserPage() {
+        page = MainPage.YOU
+        phoneTree = false
+    }
+
+    fun closePage() {
+        page = MainPage.CONVERSATION
+        agentPageId = null
+        phoneTree = true
+    }
+
     fun showTree() {
         page = MainPage.CONVERSATION
+        agentPageId = null
         phoneTree = true
     }
 

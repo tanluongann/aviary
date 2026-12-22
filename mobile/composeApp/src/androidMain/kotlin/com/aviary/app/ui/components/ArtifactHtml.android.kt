@@ -13,49 +13,7 @@ import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
-import com.aviary.app.ui.theme.aviaryColors
-
-private fun hex(color: androidx.compose.ui.graphics.Color): String {
-    val argb = color.toArgb()
-    return "#%06X".format(argb and 0xFFFFFF)
-}
-
-/** A minimal wrapper: theme tokens plus the narrow input bridge, then the artifact's own markup. */
-private fun artifactDocument(html: String, dark: Boolean, accentHue: Int?): String {
-    val c = aviaryColors(dark, accentHue)
-    val theme = if (dark) "dark" else "light"
-    return """
-        <!doctype html><html><head><meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-        <style>
-          :root { color-scheme: $theme;
-            --surface-0: ${hex(c.surface0)}; --surface-1: ${hex(c.surface1)}; --surface-2: ${hex(c.surface2)};
-            --text: ${hex(c.text)}; --text-muted: ${hex(c.textMuted)}; --text-faint: ${hex(c.textFaint)};
-            --accent: ${hex(c.accent)}; --accent-ink: ${hex(c.accentInk)};
-            --border: ${hex(c.borderStrong)}; --warn: ${hex(c.warn)}; --danger: ${hex(c.danger)};
-          }
-          html, body { margin: 0; padding: 0; background: var(--surface-0); color: var(--text);
-            font-family: Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
-        </style></head><body>
-        <script>
-          window.aviaryInput = {
-            postMessage: function (data) {
-              try {
-                if (window.aviaryInputBridge) window.aviaryInputBridge.postMessage(typeof data === 'string' ? data : JSON.stringify(data));
-              } catch (e) {}
-            }
-          };
-          window.addEventListener('message', function (event) {
-            if (!event.data || event.data.type !== 'aviary-input') return;
-            window.aviaryInput.postMessage(event.data.data);
-          });
-        </script>
-        $html
-        </body></html>
-    """.trimIndent()
-}
 
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
@@ -101,7 +59,7 @@ actual fun HtmlArtifactView(
             }
         },
         update = { view ->
-            val doc = artifactDocument(html, dark, accentHue)
+            val doc = artifactHtmlDocument(html, dark, accentHue)
             if (view.tag != doc) {
                 view.tag = doc
                 view.loadDataWithBaseURL(null, doc, "text/html", "utf-8", null)

@@ -164,6 +164,98 @@ class AviaryApiTest {
     }
 
     @Test
+    fun setAgentTagsPutsTheListAndNormalisesTheAnswer() = runTest {
+        var path = ""
+        var method: HttpMethod? = null
+        var body = ""
+        val engine = MockEngine { request ->
+            path = request.url.encodedPath
+            method = request.method
+            body = request.body.toByteArray().decodeToString()
+            respond("""{"tags":["#Work","work","ops"]}""", HttpStatusCode.OK, jsonHeaders())
+        }
+        val api = AviaryApi("https://aviary.example.com", "avd_test", engine)
+        val stored = api.setAgentTags("fennel", listOf("Work", "ops"))
+        assertEquals(HttpMethod.Put, method)
+        assertEquals("/api/agents/fennel/tags", path)
+        assertTrue(body.contains("\"Work\""))
+        assertEquals(listOf("Work", "ops"), stored)
+    }
+
+    @Test
+    fun selfMessageEncodesInlineFiles() = runTest {
+        var body = ""
+        val engine = MockEngine { request ->
+            body = request.body.toByteArray().decodeToString()
+            respond(
+                """{"id":"n1","title":"note","items":[],"artifacts":[],"approvals":[],"createdAt":"2026-12-22T10:00:00.000Z","updatedAt":"2026-12-22T10:00:00.000Z","asOf":"2026-12-22T10:00:00.000Z"}""",
+                HttpStatusCode.OK,
+                jsonHeaders(),
+            )
+        }
+        val api = AviaryApi("https://aviary.example.com", "avd_test", engine)
+        api.sendSelfMessage("n1", "hello", files = listOf(com.aviary.app.data.PickedFile("a.txt", "text/plain", "hi".encodeToByteArray())))
+        assertTrue(body.contains("\"files\""))
+        assertTrue(body.contains("\"name\":\"a.txt\""))
+        assertTrue(body.contains("\"data\":\"aGk=\""))
+    }
+
+    @Test
+    fun bytesResolvesAttachmentSignedUrlWithoutLeakingBearerToCdn() = runTest {
+        val seenAuth = mutableListOf<String?>()
+        val engine = MockEngine { request ->
+            seenAuth += request.headers[HttpHeaders.Authorization]
+            when (request.url.host) {
+                "aviary.example.com" -> respond(
+                    """{"url":"https://cdn.example/x?sign=1"}""",
+                    HttpStatusCode.OK,
+                    jsonHeaders(),
+                )
+                else -> respond(
+                    content = "hello bytes".encodeToByteArray(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/octet-stream"),
+                )
+            }
+        }
+        val api = AviaryApi("https://aviary.example.com", "avd_test", engine)
+        val bytes = api.bytes("/api/attachments/fennel/s1/att1")
+        assertEquals("hello bytes", bytes.decodeToString())
+        assertEquals("Bearer avd_test", seenAuth[0])
+        assertNull(seenAuth[1])
+    }
+
+    @Test
+    fun uploadFileAuthenticatesTheLocalUploadRoute() = runTest {
+        var putAuth: String? = null
+        var completeAuth: String? = null
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/uploads" -> respond(
+                    """{"id":"file_1","upload":{"url":"/api/uploads/file_1/content","method":"PUT","headers":{"content-type":"text/plain"}}}""",
+                    HttpStatusCode.Created,
+                    jsonHeaders(),
+                )
+                "/api/uploads/file_1/content" -> {
+                    putAuth = request.headers[HttpHeaders.Authorization]
+                    assertEquals("abc", request.body.toByteArray().decodeToString())
+                    respond("""{"id":"file_1","status":"active"}""", HttpStatusCode.OK, jsonHeaders())
+                }
+                "/api/uploads/file_1/complete" -> {
+                    completeAuth = request.headers[HttpHeaders.Authorization]
+                    respond("""{"id":"file_1","name":"a.txt","mime":"text/plain","size":3}""", HttpStatusCode.OK, jsonHeaders())
+                }
+                else -> respond("""{"error":"unexpected"}""", HttpStatusCode.NotFound, jsonHeaders())
+            }
+        }
+        val api = AviaryApi("https://aviary.example.com", "avd_test", engine)
+        val ref = api.uploadFile("fennel", "s1", "a.txt", "text/plain", "abc".encodeToByteArray())
+        assertEquals("file_1", ref.id)
+        assertEquals("Bearer avd_test", putAuth)
+        assertEquals("Bearer avd_test", completeAuth)
+    }
+
+    @Test
     fun normalizeBridgeUrlAcceptsHttpsAndLocalHttpOnly() {
         assertEquals("https://aviary.example.com", com.aviary.app.data.normalizeBridgeUrl("aviary.example.com/"))
         assertEquals("https://aviary.example.com", com.aviary.app.data.normalizeBridgeUrl("https://aviary.example.com/path"))

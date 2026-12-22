@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		A10000010000000000000001 /* iOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000010000000000000001 /* iOSApp.swift */; };
 		A10000020000000000000001 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000020000000000000001 /* ContentView.swift */; };
+		A10000030000000000000001 /* HostBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000050000000000000001 /* HostBridge.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -16,6 +17,7 @@
 		B10000020000000000000001 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		B10000030000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B10000040000000000000001 /* Aviary.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Aviary.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10000050000000000000001 /* HostBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostBridge.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -42,6 +44,7 @@
 			children = (
 				B10000010000000000000001 /* iOSApp.swift */,
 				B10000020000000000000001 /* ContentView.swift */,
+				B10000050000000000000001 /* HostBridge.swift */,
 				B10000030000000000000001 /* Info.plist */,
 			);
 			path = iosApp;
@@ -148,6 +151,7 @@
 			files = (
 				A10000010000000000000001 /* iOSApp.swift in Sources */,
 				A10000020000000000000001 /* ContentView.swift in Sources */,
+				A10000030000000000000001 /* HostBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

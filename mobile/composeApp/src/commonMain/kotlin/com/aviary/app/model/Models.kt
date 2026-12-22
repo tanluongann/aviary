@@ -329,6 +329,19 @@ data class FileReference(
 )
 
 @Serializable
+data class InlineFile(val name: String, val mime: String, val data: String)
+
+@Serializable
+data class SelfMessageBody(
+    val text: String,
+    val audio: AudioPayload? = null,
+    val files: List<InlineFile>? = null,
+)
+
+@Serializable
+data class SignedUrlResponse(val url: String = "")
+
+@Serializable
 data class MessageBody(
     val text: String,
     val mode: String,
@@ -369,6 +382,12 @@ data class AudioPayload(
 
 @Serializable
 data class NoteUpdate(val title: String? = null, val tags: List<String>? = null)
+
+@Serializable
+data class TagsRequest(val tags: List<String> = emptyList())
+
+@Serializable
+data class TagsResponse(val tags: List<String> = emptyList())
 
 @Serializable
 data class ChatHue(val hue: Int? = null)

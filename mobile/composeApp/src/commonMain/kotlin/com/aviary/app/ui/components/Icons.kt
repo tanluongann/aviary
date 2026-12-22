@@ -21,7 +21,7 @@ import kotlin.math.min
 enum class AviaryIconKind {
     BACK, FORWARD, CLOSE, PLUS, SEND, STOP, SETTINGS, LOCK, KEY, DOWNLOAD, EXTERNAL,
     CHECK, ALERT, REFRESH, FILE, NOTE, MORE, WINDOW, TRASH, PALETTE, SUN, MOON, SEARCH,
-    MIC, PAPERCLIP, PIN, PEOPLE, SIGN_OUT, DOT, CODE, LIST, EDIT, SIDEBAR,
+    MIC, PAPERCLIP, PIN, PEOPLE, SIGN_OUT, DOT, CODE, LIST, EDIT, SIDEBAR, PLAY, PAUSE, SHARE,
 }
 
 @Composable
@@ -218,6 +218,21 @@ fun AviaryIcon(
             AviaryIconKind.SIDEBAR -> {
                 drawRoundRect(tint, p(2.4f, 3f), Size(11.2f * u, 10f * u), androidx.compose.ui.geometry.CornerRadius(1.6f * u, 1.6f * u), style = Stroke(width = width))
                 line(6.3f, 3.2f, 6.3f, 12.8f, soft)
+            }
+            AviaryIconKind.PLAY -> drawPath(
+                Path().apply { moveTo(5f * u, 3.2f * u); lineTo(12.8f * u, 8f * u); lineTo(5f * u, 12.8f * u); close() },
+                tint,
+            )
+            AviaryIconKind.PAUSE -> {
+                drawRoundRect(tint, p(4.4f, 3.4f), Size(2.6f * u, 9.2f * u), androidx.compose.ui.geometry.CornerRadius(1f * u, 1f * u))
+                drawRoundRect(tint, p(9f, 3.4f), Size(2.6f * u, 9.2f * u), androidx.compose.ui.geometry.CornerRadius(1f * u, 1f * u))
+            }
+            AviaryIconKind.SHARE -> {
+                drawCircle(tint, radius = 1.7f * u, center = p(11.6f, 3.5f), style = Stroke(width = width))
+                drawCircle(tint, radius = 1.7f * u, center = p(4.4f, 8f), style = Stroke(width = width))
+                drawCircle(tint, radius = 1.7f * u, center = p(11.6f, 12.5f), style = Stroke(width = width))
+                line(5.8f, 7.2f, 10.2f, 4.3f, soft)
+                line(5.8f, 8.8f, 10.2f, 11.7f, soft)
             }
         }
     }
