@@ -30,11 +30,21 @@ describe("theme tokens", () => {
       "--text-thinking", "--text-new", "--new-dot", "--text-focusing",
       "--tint-accent", "--tint-warn", "--tint-danger", "--tint-working",
       "--tint-thinking", "--tint-new", "--tint-focusing",
+      "--tint-agent", "--tint-human",
       "--space-1", "--space-6", "--radius-md", "--text-md", "--text-xl",
       "--focus-ring", "--shadow-pop", "--tap",
     ]) {
       expect(tokens, `missing token ${name}`).toContain(`${name}:`);
     }
+  });
+
+  it("gives agent and human participant pills fixed, distinct category colours", () => {
+    const tokens = readFileSync(join(ROOT, "tokens.css"), "utf8");
+    expect(tokens).toContain("--tint-agent: color-mix(in oklab, var(--text-new)");
+    expect(tokens).toContain("--tint-human: color-mix(in oklab, var(--text-lane)");
+    const css = readFileSync(join(ROOT, "styles.css"), "utf8");
+    expect(css).toContain(".admin-badge.is-agent { background: var(--tint-agent); color: var(--text-new); }");
+    expect(css).toContain(".admin-badge.is-human { background: var(--tint-human); color: var(--text-lane); }");
   });
 
   it("uses the modern faces, and reserves mono for code", () => {

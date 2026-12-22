@@ -91,6 +91,8 @@
   --tint-warn: color-mix(in oklab, var(--warn) 12%, var(--surface-1));
   --tint-danger: color-mix(in oklab, var(--danger) 12%, var(--surface-1));
   --tint-working: color-mix(in oklab, var(--text-working) 12%, var(--surface-1));
+  --tint-agent: color-mix(in oklab, var(--text-new) 15%, var(--surface-1));
+  --tint-human: color-mix(in oklab, var(--text-lane) 15%, var(--surface-1));
 
   /* ---- type: one size for almost everything, the way the reference does it (its base is 14 px) ----
      A step is 1 px, not a statement: 14 is the body, a row, a control and a heading; 13 is a secondary
