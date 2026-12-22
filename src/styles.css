@@ -438,7 +438,7 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 .avatar-wrap { position: relative; display: inline-flex; flex: 0 0 auto; }
 /* An administrator's avatar carries a small key badge at the top corner, opposite the presence dot:
    one glance at a list row says this agent or person holds the tenant admin role. */
-.admin-mark { position: absolute; top: -3px; right: -3px; z-index: 1; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); box-shadow: 0 0 0 2.5px var(--surface-rail); }
+.admin-mark { position: absolute; top: -3px; right: -3px; z-index: 1; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: var(--danger); color: var(--surface-0); box-shadow: 0 0 0 2.5px var(--surface-rail); }
 /* the ring is the colour of whatever the avatar sits on, so the dot reads as cut out of it */
 .presence { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 2.5px var(--surface-rail); }
 /* the agent's computed state: one dot in the rail, dot + word on the agent page. Reachability is still
@@ -1870,6 +1870,7 @@ html.is-desktop .admin-head { -webkit-app-region: drag; }
 .admin-badge.is-muted { background: transparent; color: var(--text-faint); }
 .admin-badge.is-agent { background: var(--tint-agent); color: var(--text-new); }
 .admin-badge.is-human { background: var(--tint-human); color: var(--text-lane); }
+.admin-badge.is-admin { background: var(--tint-danger); color: var(--danger); }
 .admin-list-empty { display: grid; gap: var(--space-2); justify-items: start; padding: var(--space-4); color: var(--text-faint); font-size: var(--text-sm); }
 .admin-list-empty p { margin: 0; }
 .admin-list-empty .btn { min-height: 0; padding: 0; color: var(--text-accent); }

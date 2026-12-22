@@ -484,7 +484,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                     subtitle={`${row.id}${row.profile?.role ? ` · ${row.profile.role}` : ""}`}
                     badges={
                       <>
-                        {row.admin && <AdminBadge tone="accent">admin</AdminBadge>}
+                        {row.admin && <AdminBadge tone="admin">admin</AdminBadge>}
                         <AdminBadge tone={state.tone}>{state.text}</AdminBadge>
                       </>
                     }
@@ -529,7 +529,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                 badges={
                   <>
                     <AdminBadge tone={runtimeLabel(selected).tone}>{runtimeLabel(selected).text}</AdminBadge>
-                    {selected.admin && <AdminBadge tone="accent">tenant admin</AdminBadge>}
+                    {selected.admin && <AdminBadge tone="admin">tenant admin</AdminBadge>}
                   </>
                 }
               />

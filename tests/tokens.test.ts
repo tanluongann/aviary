@@ -45,6 +45,8 @@ describe("theme tokens", () => {
     const css = readFileSync(join(ROOT, "styles.css"), "utf8");
     expect(css).toContain(".admin-badge.is-agent { background: var(--tint-agent); color: var(--text-new); }");
     expect(css).toContain(".admin-badge.is-human { background: var(--tint-human); color: var(--text-lane); }");
+    expect(css).toContain(".admin-badge.is-admin { background: var(--tint-danger); color: var(--danger); }");
+    expect(css).toMatch(/\.admin-mark \{[^}]*background: var\(--danger\)/);
   });
 
   it("uses the modern faces, and reserves mono for code", () => {

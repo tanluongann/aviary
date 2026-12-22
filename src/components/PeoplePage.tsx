@@ -370,7 +370,7 @@ export function PeoplePage({
                     <>
                       {person.status === "disabled" && <AdminBadge tone="muted">disabled</AdminBadge>}
                       {!person.bound && person.invitedAt && <AdminBadge tone="warn">invited</AdminBadge>}
-                      <AdminBadge tone={person.role === "admin" ? "accent" : "neutral"}>{person.role}</AdminBadge>
+                      <AdminBadge tone={person.role === "admin" ? "admin" : "neutral"}>{person.role}</AdminBadge>
                     </>
                   }
                   selected={selected?.id === person.id}
@@ -402,7 +402,7 @@ export function PeoplePage({
                   <>
                     {selected.status === "disabled" && <AdminBadge tone="muted">disabled</AdminBadge>}
                     {!selected.bound && selected.invitedAt && <AdminBadge tone="warn">invited</AdminBadge>}
-                    <AdminBadge tone={selected.role === "admin" ? "accent" : "neutral"}>{selected.role}</AdminBadge>
+                    <AdminBadge tone={selected.role === "admin" ? "admin" : "neutral"}>{selected.role}</AdminBadge>
                   </>
                 }
               />
