@@ -523,17 +523,23 @@ describe("AdminAgents", () => {
     const outboundRow = await screen.findByTestId("agent-access-from-dusk-willow");
     fireEvent.click(outboundRow);
     const editor = await screen.findByTestId("cell-editor");
+    // both directions live in one popover, each with a unidirectional arrow and avatars/names
     expect(editor).toHaveTextContent("allow dusk to message willow");
+    expect(editor).toHaveTextContent("allow willow to message dusk");
     expect(editor).not.toHaveTextContent("dusk → willow");
-    expect(editor).toHaveTextContent("↔");
-    expect(screen.getByText("expected sharing from willow")).toBeInTheDocument();
+    expect(editor).not.toHaveTextContent("↔");
+    expect(editor).toHaveTextContent("→");
+    expect(screen.getByText("willow expects from dusk")).toBeInTheDocument();
+    expect(screen.getByText("dusk expects from willow")).toBeInTheDocument();
     expect(screen.getByTestId("cell-enabled")).toBeChecked();
-    expect(screen.getByTestId("interest-topics")).toHaveValue("design");
+    expect(screen.getByTestId("cell-enabled-reverse")).not.toBeChecked();
+    expect(screen.getByTestId("interest-topics")).toHaveValue("");
+    expect(screen.getByTestId("interest-topics-reverse")).toHaveValue("design");
     expect(editor.querySelector(".admin-badge.is-agent")).toHaveTextContent("agent");
     expect(editor.querySelector(".admin-badge.is-human")).toBeNull();
 
     // topic edit auto-saves through the same targeted PATCH as the matrix; the row follows
-    fireEvent.change(screen.getByTestId("interest-topics"), { target: { value: "design, avatars" } });
+    fireEvent.change(screen.getByTestId("interest-topics-reverse"), { target: { value: "design, avatars" } });
     await waitFor(
       () => expect(server.edits.at(-1)).toEqual({ cells: [{ ...duskToWillow, interests: ["design", "avatars"] }] }),
       { timeout: 2000 },
@@ -802,11 +808,12 @@ describe("AdminMatrix", () => {
     expect(screen.queryByTestId("cell-tab-access")).toBeNull();
     expect(screen.queryByTestId("cell-tab-interests")).toBeNull();
     expect(screen.queryByTestId("cell-save")).toBeNull();
-    // access and interests are in one panel
-    expect(screen.getByTestId("interest-topics")).toHaveValue("design");
+    // access and both expectation fields are in one panel
+    expect(screen.getByTestId("interest-topics")).toHaveValue("");
+    expect(screen.getByTestId("interest-topics-reverse")).toHaveValue("design");
 
     // typing applies after the short pause as one targeted edit; the access cell is not part of it
-    fireEvent.change(screen.getByTestId("interest-topics"), { target: { value: "design, avatars" } });
+    fireEvent.change(screen.getByTestId("interest-topics-reverse"), { target: { value: "design, avatars" } });
     await waitFor(
       () => expect(server.edits).toEqual([{ cells: [{ ...duskToWillow, interests: ["design", "avatars"] }] }]),
       { timeout: 2000 },
@@ -961,7 +968,7 @@ describe("AdminMatrix", () => {
     fireEvent.click(screen.getByTestId("matrix-dusk-willow"));
     fireEvent.click(await screen.findByTestId("cell-enabled"));
     await waitFor(() => expect(server.get().sharingMatrix.cells).toEqual([]));
-    const topics = await screen.findByTestId("interest-topics");
+    const topics = await screen.findByTestId("interest-topics-reverse");
     fireEvent.change(topics, { target: { value: "  " } });
     fireEvent.blur(topics);
     await waitFor(() => expect(server.edits.at(-1)).toEqual({ cells: [{ ...duskToWillow, interests: [] }] }));

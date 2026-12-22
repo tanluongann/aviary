@@ -130,6 +130,165 @@ export function AccessIdentity({
  * next to the row or matrix cell that opened it. Access toggles apply immediately; topics save after
  * a short pause or on blur/Enter; both are targeted PATCHes serialized so quick toggles both land.
  */
+function AccessDirectionEditor({
+  from,
+  to,
+  policy,
+  matrix,
+  queuePatch,
+  resetTick,
+  primary = false,
+}: {
+  from: AccessParticipant;
+  to: AccessParticipant;
+  policy: A2APolicy;
+  matrix?: A2AConsole["matrix"];
+  queuePatch: (patch: A2APolicyPatch, done: string) => void;
+  resetTick: number;
+  primary?: boolean;
+}) {
+  const [, repaint] = useReducer((tick: number) => tick + 1, 0);
+  const accessIntentRef = useRef<boolean | undefined>(undefined);
+  const policyRef = useRef(policy);
+  const [topicsDraft, setTopicsDraft] = useState(() => listText(accessTopics(policy, to.id, from.id)));
+  const pendingTextRef = useRef<string | undefined>(undefined);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => {
+    policyRef.current = policy;
+  }, [policy]);
+
+  useEffect(() => {
+    if (resetTick === 0) return;
+    accessIntentRef.current = undefined;
+    repaint();
+    setTopicsDraft(listText(accessTopics(policyRef.current, to.id, from.id)));
+  }, [resetTick]);
+
+  const serverAccess = Boolean(findAccessCell(policy, from, to));
+  const access = accessIntentRef.current ?? serverAccess;
+
+  const toggleAccess = (next: boolean) => {
+    if (next === access) return;
+    accessIntentRef.current = next;
+    repaint();
+    queuePatch(
+      {
+        cells: [
+          {
+            from: { kind: from.kind, id: from.id },
+            to: { kind: to.kind, id: to.id },
+            access: next,
+          },
+        ],
+      },
+      next ? "access saved" : "access removed",
+    );
+  };
+
+  const flushTopics = () => {
+    if (timerRef.current !== undefined) {
+      clearTimeout(timerRef.current);
+      timerRef.current = undefined;
+    }
+    const pending = pendingTextRef.current;
+    pendingTextRef.current = undefined;
+    if (pending === undefined) return;
+    const list = splitList(pending);
+    // This field is what `to` expects from `from`, stored under the expecter's id.
+    const current = accessTopics(policyRef.current, to.id, from.id);
+    if (sameList(list, current)) return;
+    queuePatch(
+      {
+        cells: [
+          {
+            from: { kind: to.kind, id: to.id },
+            to: { kind: from.kind, id: from.id },
+            interests: list,
+          },
+        ],
+      },
+      "interests saved",
+    );
+  };
+  const flushRef = useRef(flushTopics);
+  flushRef.current = flushTopics;
+
+  const scheduleTopics = (text: string) => {
+    pendingTextRef.current = text;
+    if (timerRef.current !== undefined) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = undefined;
+      flushTopics();
+    }, 400);
+  };
+
+  useEffect(
+    () => () => {
+      flushRef.current();
+    },
+    [],
+  );
+
+  const held = heldNoReadGrant(matrix, from, to);
+  const accessId = `a2a-cell-access-${from.kind}-${from.id}-${to.kind}-${to.id}`;
+  const inputId = `a2a-interest-topics-${from.kind}-${from.id}-${to.kind}-${to.id}`;
+
+  return (
+    <section
+      className="a2a-direction"
+      data-testid={`a2a-direction-${from.kind}-${from.id}-${to.kind}-${to.id}`}
+    >
+      <div className="a2a-direction-head">
+        <span className="a2a-editor-people">
+          <AccessIdentity participant={from} compact />
+          <span className="a2a-editor-arrow" aria-hidden="true">→</span>
+          <AccessIdentity participant={to} compact />
+        </span>
+      </div>
+      <Switch
+        id={accessId}
+        className="people-check"
+        checked={access}
+        onChange={toggleAccess}
+        testId={primary ? "cell-enabled" : "cell-enabled-reverse"}
+      >
+        allow {from.id} to message {to.id}
+      </Switch>
+      {held && (
+        <p className="settings-hint" data-testid={primary ? "cell-held" : "cell-held-reverse"}>
+          {to.id} cannot read {from.id}; grant access under Users.
+        </p>
+      )}
+      <AdminField label={`${to.id} expects from ${from.id}`} htmlFor={inputId}>
+        <input
+          id={inputId}
+          value={topicsDraft}
+          onChange={(event) => {
+            const value = event.target.value;
+            setTopicsDraft(value);
+            scheduleTopics(value);
+          }}
+          onBlur={flushTopics}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              flushTopics();
+            }
+          }}
+          placeholder="design, avatars"
+          data-testid={primary ? "interest-topics" : "interest-topics-reverse"}
+        />
+      </AdminField>
+    </section>
+  );
+}
+
+/**
+ * The one pair editor: both directed settings in one popover, each with its own allow toggle and
+ * expectation input. Access toggles apply immediately; topics save after a short pause or on
+ * blur/Enter; both are targeted PATCHes serialized so quick edits both land.
+ */
 export function AccessPairPopover({
   target,
   policy,
@@ -146,13 +305,9 @@ export function AccessPairPopover({
   const { pair, anchor } = target;
   const [serverPolicy, setServerPolicy] = useState(policy);
   const policyRef = useRef(policy);
-  const [topicsDraft, setTopicsDraft] = useState(() => listText(accessTopics(policy, pair.from.id, pair.to.id)));
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
-  const [, repaint] = useReducer((tick: number) => tick + 1, 0);
-  const accessIntentRef = useRef<boolean | undefined>(undefined);
-  const pendingTextRef = useRef<string | undefined>(undefined);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [resetTick, setResetTick] = useState(0);
   const chainRef = useRef<Promise<void>>(Promise.resolve());
   const seqRef = useRef(0);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -181,8 +336,8 @@ export function AccessPairPopover({
       const el = popoverRef.current;
       if (!el) return;
       const box = el.getBoundingClientRect();
-      const width = box.width || 352;
-      const height = box.height || 260;
+      const width = box.width || 360;
+      const height = box.height || 360;
       const viewportW = typeof window !== "undefined" ? window.innerWidth : 1280;
       const viewportH = typeof window !== "undefined" ? window.innerHeight : 800;
       const bottom = anchor.bottom ?? anchor.top + anchor.height;
@@ -212,73 +367,23 @@ export function AccessPairPopover({
         }
       } catch (cause) {
         if (seq === seqRef.current && aliveRef.current) {
-          accessIntentRef.current = undefined;
-          repaint();
           setNotice(undefined);
           setError(String((cause as Error)?.message ?? cause));
+          setResetTick((tick) => tick + 1);
         }
       }
     });
   };
 
-  const from = { kind: pair.from.kind, id: pair.from.id };
-  const to = { kind: pair.to.kind, id: pair.to.id };
-  const serverAccess = Boolean(findAccessCell(serverPolicy, pair.from, pair.to));
-  const access = accessIntentRef.current ?? serverAccess;
-
-  const toggleAccess = (next: boolean) => {
-    if (next === access) return;
-    accessIntentRef.current = next;
-    repaint();
-    queuePatch(
-      { cells: [{ from, to, access: next }] },
-      next ? "access saved" : "access removed",
-    );
-  };
-
-  const flushTopics = () => {
-    if (timerRef.current !== undefined) {
-      clearTimeout(timerRef.current);
-      timerRef.current = undefined;
-    }
-    const pending = pendingTextRef.current;
-    pendingTextRef.current = undefined;
-    if (pending === undefined) return;
-    const list = splitList(pending);
-    const current = accessTopics(policyRef.current, pair.from.id, pair.to.id);
-    if (sameList(list, current)) return;
-    queuePatch({ cells: [{ from, to, interests: list }] }, "interests saved");
-  };
-  const flushRef = useRef(flushTopics);
-  flushRef.current = flushTopics;
-
-  const scheduleTopics = (text: string) => {
-    pendingTextRef.current = text;
-    if (timerRef.current !== undefined) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => {
-      timerRef.current = undefined;
-      flushTopics();
-    }, 400);
-  };
-
-  useEffect(
-    () => () => {
-      flushRef.current();
-    },
-    [],
-  );
-
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        flushRef.current();
         onClose();
       }
     };
     const onDown = (event: PointerEvent | MouseEvent) => {
       if (popoverRef.current && !popoverRef.current.contains(event.target as Node)) {
-        flushRef.current();
         onClose();
       }
     };
@@ -292,10 +397,6 @@ export function AccessPairPopover({
     };
   }, [onClose]);
 
-  const held = heldNoReadGrant(matrix, pair.from, pair.to);
-  const accessId = `a2a-cell-access-${pair.from.kind}-${pair.from.id}-${pair.to.kind}-${pair.to.id}`;
-  const inputId = `a2a-interest-topics-${pair.from.kind}-${pair.from.id}-${pair.to.kind}-${pair.to.id}`;
-
   return (
     <div
       ref={popoverRef}
@@ -305,67 +406,36 @@ export function AccessPairPopover({
       data-testid="cell-editor"
       style={{ left: position.left, top: position.top, visibility: position.ready ? "visible" : "hidden" }}
     >
-      <header className="a2a-editor-head">
-        <div className="a2a-editor-title">
-          <span className="a2a-editor-people">
-            <AccessIdentity participant={pair.from} compact />
-            <span className="a2a-editor-arrow" aria-hidden="true">↔</span>
-            <AccessIdentity participant={pair.to} compact />
-          </span>
-        </div>
+      <header className="a2a-editor-head is-minimal">
         <IconButton
           icon="close"
           label="close cell editor"
           size={28}
           iconSize={14}
-          onClick={() => {
-            flushRef.current();
-            onClose();
-          }}
+          onClick={onClose}
           className="a2a-editor-close"
         />
       </header>
       {error && <InlineNotice tone="danger">{error}</InlineNotice>}
       {notice && <p className="settings-hint a2a-popover-status">{notice}</p>}
       <div className="a2a-editor-panel">
-        <div className="a2a-editor-access">
-          <AdminField label="access" htmlFor={accessId}>
-            <Switch
-              id={accessId}
-              className="people-check"
-              checked={access}
-              onChange={toggleAccess}
-              testId="cell-enabled"
-            >
-              allow {pair.from.id} to message {pair.to.id}
-            </Switch>
-          </AdminField>
-          {held && (
-            <p className="settings-hint" data-testid="cell-held">
-              {pair.to.id} cannot read {pair.from.id}; grant access under Users.
-            </p>
-          )}
-        </div>
-        <AdminField label={`expected sharing from ${pair.to.id}`} htmlFor={inputId}>
-          <input
-            id={inputId}
-            value={topicsDraft}
-            onChange={(event) => {
-              const value = event.target.value;
-              setTopicsDraft(value);
-              scheduleTopics(value);
-            }}
-            onBlur={flushTopics}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                flushTopics();
-              }
-            }}
-            placeholder="design, avatars"
-            data-testid="interest-topics"
-          />
-        </AdminField>
+        <AccessDirectionEditor
+          from={pair.from}
+          to={pair.to}
+          policy={serverPolicy}
+          matrix={matrix}
+          queuePatch={queuePatch}
+          resetTick={resetTick}
+          primary
+        />
+        <AccessDirectionEditor
+          from={pair.to}
+          to={pair.from}
+          policy={serverPolicy}
+          matrix={matrix}
+          queuePatch={queuePatch}
+          resetTick={resetTick}
+        />
       </div>
     </div>
   );
