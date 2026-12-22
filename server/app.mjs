@@ -303,8 +303,19 @@ function a2aAgentRows() {
       online: a2aAgentOnline(agent.id),
     });
   }
-  // Deployment token accounts are agent principals too: list them in the directory and matrix with
-  // no runtime, so their trust and edges are managed in the same console as every other agent.
+  // Registry agents waiting for their first runtime are participants too: their profile, access
+  // edges and admin role are configured before the plugin connects. Disabled agents stay hidden.
+  for (const agent of controlPlane.snapshot().agents) {
+    if (agent.status !== "active" || byId.has(agent.id)) continue;
+    byId.set(agent.id, {
+      id: agent.id,
+      name: agent.name ?? agent.id,
+      ...(agent.hue !== undefined ? { hue: agent.hue } : {}),
+      online: a2aAgentOnline(agent.id),
+    });
+  }
+  // Deployment admin token accounts are agent principals too: list them in the directory and matrix
+  // with no runtime, so their admin role and edges are managed in the same console as every other agent.
   for (const account of deploymentAdminAccounts()) {
     if (byId.has(account.id)) continue;
     if (controlPlane.agentStatus(account.id) === "disabled") continue;

@@ -729,8 +729,12 @@ describe("the Aviary communication hub through the bridge", () => {
       expect((await api("GET", "/api/admin/a2a/policy", undefined, shadowToken)).status).toBe(403);
       expect((await api("GET", "/api/a2a/runtime/threads", undefined, shadowToken)).status).toBe(401);
 
-      // An administrator grants the admin role; the agent's existing token then opens the administration API.
+      // A person grants the admin role; the agent's existing token then opens the administration API.
       expect((await api("POST", "/api/admin/agents", { id: "scout", name: "Scout" })).status).toBe(201);
+      // A registry agent awaiting its first runtime is in the console and matrix, matching the agents list.
+      const consoleWithPending = await api("GET", "/api/admin/a2a/console");
+      expect(consoleWithPending.body.agents.some((row: any) => row.id === "scout")).toBe(true);
+      expect(consoleWithPending.body.matrix.rows.some((row: any) => row.from === "scout")).toBe(true);
       const scout = issueToken({ agent: "scout", runtime: "dsh-scout", path: tokensPath });
       expect((await api("GET", "/api/admin/a2a/policy", undefined, scout.token)).status).toBe(403);
       const grant = await api("PATCH", "/api/admin/agents/scout", { admin: true });
