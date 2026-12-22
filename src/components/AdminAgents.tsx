@@ -761,7 +761,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
               <AdminSection
                 title="status & removal"
                 icon="alert"
-                description="Disabling suspends the agent in Aviary and disconnects its runtime without deleting its identity. Removing deletes a registry agent and its runtime, onboarding links and grants."
+                description="Disabling suspends the agent in Aviary and disconnects its runtime without deleting its identity. Removing deletes a registry agent or deployment admin token account with its runtime, onboarding links and grants."
               >
                 <SwitchRow
                   label={`${selected.name} is active`}
@@ -771,11 +771,17 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                   ariaLabel={`${selected.name} is active`}
                   testId="agent-active-toggle"
                 />
-                {selected.source === "registry" ? (
+                {selected.source === "registry" || selected.deploymentToken ? (
                   <div className="admin-danger-row">
                     {confirmRemove ? (
-                      <span className="note-delete-actions" role="group" aria-label="remove agent">
-                        <span className="note-delete-word">Remove this agent?</span>
+                      <span
+                        className="note-delete-actions"
+                        role="group"
+                        aria-label={selected.deploymentToken ? "remove account" : "remove agent"}
+                      >
+                        <span className="note-delete-word">
+                          {selected.deploymentToken ? "Remove this account?" : "Remove this agent?"}
+                        </span>
                         <Button
                           variant="quiet"
                           className="note-delete-cancel"
@@ -803,18 +809,18 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                         data-testid="agent-remove"
                       >
                         <Icon name="trash" size={11} />
-                        remove agent
+                        {selected.deploymentToken ? "remove account" : "remove agent"}
                       </button>
                     )}
                     <p className="settings-hint">
-                      Removes the agent identity, runtime, onboarding links and grants from Aviary. This cannot be undone.
+                      {selected.deploymentToken
+                        ? "Removes this deployment admin token account from Aviary; its token stops working everywhere. This cannot be undone from the console."
+                        : "Removes the agent identity, runtime, onboarding links and grants from Aviary. This cannot be undone."}
                     </p>
                   </div>
                 ) : (
                   <p className="settings-hint">
-                    {selected.deploymentToken
-                      ? "This account comes from the deployment's admin token. Disable it here, or remove it from the deployment configuration."
-                      : "This agent comes from the deployment roster. Disable it here, or remove it from the deployment roster."}
+                    This agent comes from the deployment roster. Disable it here, or remove it from the deployment roster.
                   </p>
                 )}
               </AdminSection>

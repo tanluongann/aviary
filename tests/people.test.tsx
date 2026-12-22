@@ -293,6 +293,8 @@ describe("PeoplePage", () => {
     const fromFennel = await screen.findByTestId("user-access-from-blair-fennel");
     expect(fromFennel).toHaveTextContent("access yes");
     expect(fromFennel).toHaveTextContent("interests: design");
+    expect(fromFennel.querySelector(".admin-badge.is-agent")).toHaveTextContent("agent");
+    expect(screen.getByTestId("user-access-from-blair-avery").querySelector(".admin-badge.is-human")).toHaveTextContent("human");
     expect(screen.getByTestId("user-access-from-blair-avery")).toHaveTextContent("access yes");
     expect(screen.getByTestId("user-access-from-blair-avery")).toHaveTextContent("interests: fleet");
 

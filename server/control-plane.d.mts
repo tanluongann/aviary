@@ -113,7 +113,7 @@ export interface ControlPlaneState {
   grants: Grant[];
   sessions: Record<string, SessionRecord>;
   agents: AgentRecord[];
-  agentStates?: Record<string, { status: "disabled"; updatedAt: string; updatedBy: string }>;
+  agentStates?: Record<string, { status: "disabled"; removed?: boolean; updatedAt: string; updatedBy: string; name?: string }>;
   enrollments: EnrollmentRecord[];
   runtimes: RuntimeRecord[];
   bootstrap?: { at: string; adminId: string };
@@ -176,6 +176,7 @@ export interface ControlPlane {
   }): { agent: Partial<AgentRecord> & { id: string; admin: boolean }; changed: boolean };
   agentAdmin(agentId: string): boolean | undefined;
   agentStatus(agentId: string): "active" | "disabled";
+  agentRemoved(agentId: string): boolean;
   disabledAgentIds(): string[];
   setAgentStatus(input: {
     agentId: string;
@@ -185,6 +186,7 @@ export interface ControlPlane {
     name?: string;
   }): { agent: Partial<AgentRecord> & { id: string; status: "active" | "disabled" }; status: "active" | "disabled"; changed: boolean };
   removeAgent(input: { agentId: string; actor?: string }): { removed: true; id: string; agent: AgentRecord };
+  removeDeploymentAccount(input: { agentId: string; actor?: string; name?: string }): { removed: true; id: string };
   adminAgents(): { agents: AdminAgent[] };
   createEnrollment(input: {
     agentId: string;

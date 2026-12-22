@@ -9,7 +9,7 @@ const ROUTES = {
   agents: "GET|POST /api/admin/agents",
   admin: "PATCH /api/admin/agents/:id {admin: true|false}",
   agentStatus: "PATCH /api/admin/agents/:id {status: active|disabled}",
-  agentRemove: "DELETE /api/admin/agents/:id (registry agents only)",
+  agentRemove: "DELETE /api/admin/agents/:id (registry agents and deployment token accounts)",
   enrollment: "POST /api/admin/agents/:id/enrollments",
   runtimes: "POST /api/admin/runtimes/:id/accept|dismiss|disable",
   roster: "GET /api/admin/a2a/roster · PATCH /api/admin/a2a/roster/:id {role,introduction,skills,expertise}",

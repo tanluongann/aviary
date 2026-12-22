@@ -381,7 +381,9 @@ harness can send, read threads and report state without a fleet agent's token. I
 
 Disabling an agent suspends its runtime tokens and admin authority and drops it from the directory,
 matrix and hub routing until re-enabled. Removing a registry agent deletes its principal and revokes
-its tokens; deployment roster and deployment-token agents can only be disabled here.
+its tokens. A deployment admin token account can also be removed from the console: the control plane
+records a tombstone, hides the account from every surface and refuses its token, even though the
+deployment environment still names its hash; deployment roster agents can only be disabled here.
 
 ## 4. Plugin adapter contract
 

@@ -128,8 +128,34 @@ describe("agent lifecycle", () => {
     expect(state.runtimes.filter((row: any) => row.agentId === "scout")).toEqual([]);
     expect(state.enrollments.filter((row: any) => row.agentId === "scout")).toEqual([]);
     expect(() => plane.removeAgent({ agentId: "scout" })).toThrow(/no such registry agent/);
-    // Deployment/external ids are never removable from the control plane.
+    // Deployment/external ids are never removable through the registry path.
     expect(() => plane.removeAgent({ agentId: "willow" })).toThrow(/no such registry agent/);
+  });
+
+  it("removes a deployment admin token account with a tombstone and cleans its identity", () => {
+    const { plane } = freshPlane();
+    plane.addPrincipal({ id: "avery", displayName: "Avery", role: "admin" });
+    plane.setAgentAdmin({ agentId: "ops", admin: true, allowExternal: true, name: "Ops" });
+    plane.addGrant({ agentId: "ops", principalId: "avery", caps: ["read"] });
+    expect(plane.agentAdmin("ops")).toBe(true);
+    expect(plane.agentRemoved("ops")).toBe(false);
+    const removed = plane.removeDeploymentAccount({ agentId: "ops", actor: "avery", name: "Ops" });
+    expect(removed).toMatchObject({ removed: true, id: "ops" });
+    expect(plane.agentRemoved("ops")).toBe(true);
+    expect(plane.findById("ops")).toBeUndefined();
+    expect(plane.agentAdmin("ops")).toBeUndefined();
+    expect(plane.agentStatus("ops")).toBe("disabled");
+    expect(plane.disabledAgentIds()).toContain("ops");
+    expect(plane.snapshot().grants.filter((grant: any) => grant.agentId === "ops")).toEqual([]);
+    expect(() => plane.removeDeploymentAccount({ agentId: "ops", actor: "avery" })).toThrow(/no such deployment account/);
+    // a registry agent is removed through removeAgent, not the deployment-account path
+    plane.createAgent({ id: "scout", name: "Scout" });
+    expect(() => plane.removeDeploymentAccount({ agentId: "scout" })).toThrow(/registry agent/);
+    // the last active admin cannot be removed, even through the deployment token path
+    const solo = freshPlane().plane;
+    solo.setAgentAdmin({ agentId: "ops", admin: true, allowExternal: true, name: "Ops" });
+    expect(() => solo.removeDeploymentAccount({ agentId: "ops", actor: "ops" })).toThrow(/last active admin/);
+    expect(solo.agentRemoved("ops")).toBe(false);
   });
 
   it("removes a person with their grants and sessions while protecting the last active admin", () => {
@@ -177,7 +203,7 @@ describe("agent lifecycle", () => {
       "PATCH https://aviary.example/api/admin/agents/:id {status: active|disabled}",
     );
     expect(agent.endpoints.agentRemove).toBe(
-      "DELETE https://aviary.example/api/admin/agents/:id (registry agents only)",
+      "DELETE https://aviary.example/api/admin/agents/:id (registry agents and deployment token accounts)",
     );
     expect(agent.may).toEqual(
       expect.arrayContaining([

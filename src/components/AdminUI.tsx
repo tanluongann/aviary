@@ -45,7 +45,7 @@ function AdminAvatar({ avatar }: { avatar: AdminAvatarSpec }) {
   );
 }
 
-export type AdminTone = "neutral" | "accent" | "warn" | "danger" | "muted";
+export type AdminTone = "neutral" | "accent" | "warn" | "danger" | "muted" | "agent" | "human";
 
 export function AdminBadge({ children, tone = "neutral" }: { children: ReactNode; tone?: AdminTone }) {
   return <span className={`admin-badge is-${tone}`}>{children}</span>;

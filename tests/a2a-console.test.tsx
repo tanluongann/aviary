@@ -343,7 +343,7 @@ describe("AdminAgents", () => {
     expect(screen.queryByTestId("deployment-service-accounts")).toBeNull();
   });
 
-  it("disables, re-enables and removes an agent, while deployment agents stay disable-only", async () => {
+  it("disables, re-enables and removes an agent, while deployment roster agents stay disable-only", async () => {
     const status: Record<string, "active" | "disabled"> = { dusk: "active", willow: "active", echo: "active" };
     const removed = new Set<string>();
     const calls: Array<{ url: string; method: string; body: any }> = [];
@@ -355,9 +355,24 @@ describe("AdminAgents", () => {
       if (url === "/api/admin/a2a/console") return jsonResponse(consoleData());
       if (url === "/api/admin/agents" && method === "GET") {
         return jsonResponse({
-          agents: adminAgents().agents
-            .filter((agent) => !removed.has(agent.id))
-            .map((agent) => ({ ...agent, status: status[agent.id] ?? agent.status })),
+          agents: [
+            ...adminAgents().agents
+              .filter((agent) => !removed.has(agent.id))
+              .map((agent) => ({ ...agent, status: status[agent.id] ?? agent.status })),
+            ...(removed.has("ops")
+              ? []
+              : [
+                  {
+                    id: "ops",
+                    name: "Ops",
+                    source: "deployment" as const,
+                    status: "active" as const,
+                    admin: true,
+                    deploymentToken: true,
+                    runtimes: [],
+                  },
+                ]),
+          ],
         });
       }
       const agentRoute = url.match(/^\/api\/admin\/agents\/([^/]+)$/);
@@ -414,6 +429,17 @@ describe("AdminAgents", () => {
     expect(await screen.findByTestId("agent-active-toggle")).toBeInTheDocument();
     expect(screen.queryByTestId("agent-remove")).toBeNull();
     expect(screen.getByText(/remove it from the deployment roster/)).toBeInTheDocument();
+
+    // a deployment admin token account can be removed from the console
+    fireEvent.click(screen.getByTestId("agent-row-ops"));
+    fireEvent.click(await screen.findByTestId("agent-remove"));
+    expect(screen.getByRole("group", { name: "remove account" })).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("agent-remove-confirm"));
+    await waitFor(() =>
+      expect(calls.some((call) => call.url === "/api/admin/agents/ops" && call.method === "DELETE")).toBe(true),
+    );
+    expect(await screen.findByText("agent removed")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId("agent-row-ops")).toBeNull());
   });
 
   it("shows the onboarding link with copy-command and step progress", async () => {
@@ -456,6 +482,10 @@ describe("AdminAgents", () => {
     const outBound = within(screen.getByTestId("agent-access-from-dusk")).getByTestId("agent-access-from-dusk-willow");
     expect(outBound).toHaveTextContent("access yes");
     expect(outBound).toHaveTextContent("interests: design");
+    // the peer uses the standard identity block with a colored agent/human tag
+    expect(outBound.querySelector(".a2a-identity .avatar")).not.toBeNull();
+    expect(outBound.querySelector(".admin-badge.is-agent")).toHaveTextContent("agent");
+    expect(screen.getByTestId("agent-access-from-dusk-avery").querySelector(".admin-badge.is-human")).toHaveTextContent("human");
     expect(within(screen.getByTestId("agent-access-from-dusk")).getByTestId("agent-access-from-dusk-avery")).toHaveTextContent(
       "access no",
     );
@@ -479,6 +509,47 @@ describe("AdminAgents", () => {
     // an agent not yet in the matrix (no runtime) says so instead of showing empty slices
     fireEvent.click(screen.getByTestId("agent-row-echo"));
     expect(await screen.findByTestId("agent-access-empty")).toHaveTextContent(/not in the access matrix yet/);
+  });
+
+  it("edits a slice from its row popover with the shared matrix editor", async () => {
+    const server = policyServer(consoleData().policy);
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/admin/a2a/console") return jsonResponse(consoleData({ policy: server.get() }));
+      if (url === "/api/admin/agents") return jsonResponse(adminAgents());
+      return server.handle(url, init) ?? jsonResponse({});
+    });
+    render(<AdminAgents />);
+    const outboundRow = await screen.findByTestId("agent-access-from-dusk-willow");
+    fireEvent.click(outboundRow);
+    const editor = await screen.findByTestId("cell-editor");
+    expect(editor).toHaveTextContent("dusk → willow");
+    expect(screen.getByTestId("cell-enabled")).toBeChecked();
+    expect(screen.getByTestId("interest-topics")).toHaveValue("design");
+    expect(editor.querySelector(".admin-badge.is-agent")).toHaveTextContent("agent");
+    expect(editor.querySelector(".admin-badge.is-human")).toBeNull();
+
+    // topic edit auto-saves through the same targeted PATCH as the matrix; the row follows
+    fireEvent.change(screen.getByTestId("interest-topics"), { target: { value: "design, avatars" } });
+    await waitFor(
+      () => expect(server.edits.at(-1)).toEqual({ cells: [{ ...duskToWillow, interests: ["design", "avatars"] }] }),
+      { timeout: 2000 },
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("agent-access-from-dusk-willow")).toHaveTextContent("interests: design, avatars"),
+    );
+
+    // the inbound row edits the reverse edge (willow → dusk)
+    fireEvent.click(screen.getByTestId("agent-access-to-dusk-willow"));
+    await waitFor(() => expect(screen.getByTestId("cell-editor")).toHaveTextContent("willow → dusk"));
+    expect(screen.getByTestId("cell-enabled")).not.toBeChecked();
+    fireEvent.click(screen.getByTestId("cell-enabled"));
+    await waitFor(() =>
+      expect(server.edits.at(-1)).toEqual({
+        cells: [{ from: { kind: "agent", id: "willow" }, to: { kind: "agent", id: "dusk" }, access: true }],
+      }),
+    );
+    await waitFor(() => expect(screen.getByTestId("agent-access-to-dusk-willow")).toHaveTextContent("access yes"));
   });
 
   it("explains blocked slices: missing read grant and a disabled channel", async () => {
@@ -720,6 +791,9 @@ describe("AdminMatrix", () => {
 
     fireEvent.click(cell);
     expect(await screen.findByTestId("cell-editor")).toBeInTheDocument();
+    // the editor is a popover beside the cell, not a side panel consuming horizontal space
+    expect(screen.queryByRole("complementary", { name: "cell editor" })).toBeNull();
+    expect(screen.getByTestId("cell-editor")).toHaveClass("a2a-popover");
     expect(screen.getByTestId("cell-enabled")).toBeChecked();
     expect(screen.queryByTestId("cell-disposition")).toBeNull();
     expect(screen.queryByTestId("cell-tab-access")).toBeNull();
@@ -863,6 +937,10 @@ describe("AdminMatrix", () => {
       "src",
       "https://id.example/avery.png",
     );
+    // headers use the shared identity block with colored kind tags
+    const table = screen.getByTestId("a2a-matrix");
+    expect(within(table).getAllByText("human").length).toBeGreaterThan(0);
+    expect(within(table).getAllByText("agent").length).toBeGreaterThan(0);
   });
 
   it("clears an interest cell and edits never-share topics", async () => {

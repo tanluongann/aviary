@@ -931,7 +931,7 @@ describe("the Aviary communication hub through the bridge", () => {
       expect((await api("GET", "/api/admin", undefined, scout.token)).status).toBe(200);
       expect((await api("GET", "/api/admin/agents")).body.agents.find((row: any) => row.id === "scout").admin).toBe(true);
 
-      // Removing is for registry identities; deployment roster agents stay disable-only.
+      // Removing is for registry identities and deployment admin token accounts; deployment roster agents stay disable-only.
       expect((await api("DELETE", "/api/admin/agents/willow")).status).toBe(409);
       expect((await api("POST", "/api/admin/agents", { id: "temp", name: "Temp" })).status).toBe(201);
       const tempLink = await api("POST", "/api/admin/agents/temp/enrollments");
@@ -964,6 +964,17 @@ describe("the Aviary communication hub through the bridge", () => {
         valid: false,
         status: "invalid",
       });
+
+      // A deployment admin token account can be removed from the console: its token stops working and
+      // it leaves the agents list and console; a second delete is 404.
+      const removedOps = await api("DELETE", "/api/admin/agents/ops");
+      expect(removedOps.status, logs).toBe(200);
+      expect(removedOps.body).toMatchObject({ removed: true, id: "ops" });
+      expect((await api("GET", "/api/admin", undefined, opsToken)).status).toBe(403);
+      expect((await api("GET", "/api/a2a/runtime/directory", undefined, opsToken)).status).toBe(401);
+      expect((await api("GET", "/api/admin/agents")).body.agents.some((row: any) => row.id === "ops")).toBe(false);
+      expect((await api("GET", "/api/admin/a2a/console")).body.agents.some((row: any) => row.id === "ops")).toBe(false);
+      expect((await api("DELETE", "/api/admin/agents/ops")).status).toBe(404);
     } finally {
       child.kill("SIGTERM");
       plugin.close();

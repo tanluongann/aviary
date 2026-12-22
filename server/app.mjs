@@ -127,9 +127,11 @@ function realAgentOrPersonId(id) {
   }
 }
 
-/** The deployment admin token accounts in force; one that would shadow a real agent/person is not one. */
+/** The deployment admin token accounts in force; removed, shadowing or disabled-at-auth accounts are not listed. */
 function deploymentAdminAccounts() {
-  return DEPLOYMENT_ADMINS.filter((account) => !realAgentOrPersonId(account.agent)).map(({ agent }) => ({ id: agent }));
+  return DEPLOYMENT_ADMINS
+    .filter((account) => !realAgentOrPersonId(account.agent) && !controlPlane.agentRemoved(account.agent))
+    .map(({ agent }) => ({ id: agent }));
 }
 
 /** Whether a deployment admin token account is an admin in force (console override wins). */
@@ -149,6 +151,7 @@ function runtimeRecordFor(token) {
     console.warn(`aviary: deployment admin token "${record.agent}" names an existing agent or person — its token is refused`);
     return undefined;
   }
+  if (controlPlane.agentRemoved(record.agent)) return undefined;
   if (controlPlane.agentStatus(record.agent) === "disabled") return undefined;
   return record;
 }
@@ -2154,6 +2157,7 @@ const server = createServer(async (req, res) => {
 
     /** An agent a grant can point at: a deployment roster agent, a deployment token or one created here. */
     const agentExists = (agentId) => {
+      if (controlPlane.agentRemoved(agentId)) return false;
       if (controlPlane.adminAgents().agents.some((agent) => agent.id === agentId)) return true;
       if (deploymentAdminAccounts().some((account) => account.id === agentId)) return true;
       try {
@@ -2949,11 +2953,25 @@ const server = createServer(async (req, res) => {
       if (req.method === "DELETE") {
         const registryAgent = controlPlane.snapshot().agents.some((agent) => agent.id === agentId);
         if (!registryAgent) {
-          return json(res, 409, {
-            error: rosterEntry || deploymentAdminAccounts().some((account) => account.id === agentId)
-              ? "this agent is managed by the deployment; disable it here or remove it from the deployment configuration"
-              : "no such registry agent",
-          });
+          const deploymentAccount = deploymentAdminAccounts().some((account) => account.id === agentId);
+          if (!deploymentAccount) {
+            return json(res, 409, {
+              error: rosterEntry
+                ? "this agent is managed by the deployment; disable it here or remove it from the deployment configuration"
+                : "no such registry agent",
+            });
+          }
+          try {
+            controlPlane.removeDeploymentAccount({ agentId, actor: adminActor, name: agentName });
+            const revoked = revokeTokens(agentId);
+            ROSTER.remove(agentId);
+            runtimeChannel.disconnect(agentId, "account removed");
+            invalidateAgentCaches();
+            controlPlane.audit("agent.remove.tokens", adminActor, agentId, { revoked });
+            return json(res, 200, { removed: true, id: agentId });
+          } catch (error) {
+            return json(res, Number(error?.status) || 400, { error: String(error?.message ?? error) });
+          }
         }
         try {
           controlPlane.removeAgent({ agentId, actor: adminActor });

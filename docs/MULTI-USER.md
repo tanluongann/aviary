@@ -82,8 +82,10 @@ tree, readiness, directory and matrix; its runtime channel socket closes, its ru
 refused, and its admin authority is suspended until re-enabled. Removing
 (`DELETE /api/admin/agents/:id`) is for registry agents only: it deletes the registry
 identity, principal, grants, runtimes, enrollment links and roster profile and revokes runtime
-tokens. Deployment roster and deployment token agents are disable-only because the deployment owns
-their definitions. The onboarding card is separate from runtime, shows a visible phase checklist
+tokens. Deployment roster agents are disable-only because the deployment owns their definitions; a
+deployment admin token account can be removed from the console, which records a control-plane
+tombstone that hides the account and refuses its token even while the environment still names its
+hash. The onboarding card is separate from runtime, shows a visible phase checklist
 (link, claimed, connected, agent follow-through), offers copy-link and copy-command, and the
 standalone onboarding page follows the client's tokens, typography, logo and light/dark schemes.
 The agent details panel also shows that agent's own slices of the access & interests matrix: the
@@ -94,6 +96,10 @@ carry the same from/to matrix slices, a link-style sign-in card (with copy-link 
 access grants, and a status & removal card — active/disabled via a switch and removal with inline
 confirmation (`PATCH`/`DELETE /api/admin/people/:id`). Removing a person deletes
 their grants, sign-in sessions and notes; the last active admin cannot be disabled or removed.
+The from/to slices and the full matrix share one standard participant identity (avatar plus a
+colored `agent`/`human` tag), and clicking any slice row or matrix cell opens the same anchored
+popover editor for that edge's access switch and expected topics — the matrix no longer uses a
+side panel that consumes horizontal space.
 
 **2026-12-10: identity moved into Aviary (Better Auth).** The primary human provider is now
 **Better Auth over SQLite** (`AVIARY_AUTH=better`): passkeys are created and asserted on Aviary's own

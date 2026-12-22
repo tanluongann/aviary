@@ -421,6 +421,7 @@ export function createControlPlane({
    * administrator toggles the bit; the deployment roster stays untouched.
    */
   const isAgentAdmin = (state, agentId) => {
+    if (state.agentStates?.[agentId]?.removed) return false;
     const principal = state.principals.find((entry) => entry.id === agentId && entry.kind === "agent");
     return agentStatusIn(state, agentId) === "active" && principal?.status === "active" && principal.role === "admin";
   };
@@ -428,6 +429,7 @@ export function createControlPlane({
   /** The console's admin bit, or undefined when this id has never had a principal recorded here. */
   const agentAdmin = (agentId) => {
     const state = read();
+    if (state.agentStates?.[agentId]?.removed) return undefined;
     const principal = state.principals.find((entry) => entry.id === agentId && entry.kind === "agent");
     return principal
       ? agentStatusIn(state, agentId) === "active" && principal.status === "active" && principal.role === "admin"
@@ -437,6 +439,7 @@ export function createControlPlane({
   /** Grant or revoke an agent's admin role; the audit line names who decided. */
   const setAgentAdmin = ({ agentId, admin, actor = "admin", allowExternal = false, name }) => {
     const state = read();
+    if (state.agentStates?.[agentId]?.removed) throw Object.assign(new Error("no such agent"), { status: 404 });
     const agent = state.agents.find((entry) => entry.id === agentId);
     if (!agent && !allowExternal) throw Object.assign(new Error("no such agent"), { status: 404 });
     let principal = state.principals.find((entry) => entry.id === agentId && entry.kind === "agent");
@@ -485,6 +488,9 @@ export function createControlPlane({
 
   const agentStatus = (agentId) => agentStatusIn(read(), agentId);
 
+  /** Whether a deployment-managed account was removed from the console (tombstone it cannot return from). */
+  const agentRemoved = (agentId) => read().agentStates?.[agentId]?.removed === true;
+
   const disabledAgentIds = () => {
     const state = read();
     const ids = state.agents.filter((agent) => agent.status === "disabled").map((agent) => agent.id);
@@ -497,6 +503,7 @@ export function createControlPlane({
   /** Disable or re-enable an agent; disabling suspends it without deleting its identity. */
   const setAgentStatus = ({ agentId, status, actor = "admin", allowExternal = false, name }) => {
     const state = read();
+    if (state.agentStates?.[agentId]?.removed) throw Object.assign(new Error("no such agent"), { status: 404 });
     const next = status === "disabled" ? "disabled" : "active";
     const agent = state.agents.find((entry) => entry.id === agentId);
     if (!agent && !allowExternal) throw Object.assign(new Error("no such agent"), { status: 404 });
@@ -533,6 +540,46 @@ export function createControlPlane({
       status: next,
       changed,
     };
+  };
+
+  /**
+   * Remove a deployment admin token account from Aviary. The deployment still names its token hash in
+   * the environment, so the control plane records a tombstone that hides the account everywhere and
+   * refuses the token; there is no restore from the console. The registry removal path is separate.
+   */
+  const removeDeploymentAccount = ({ agentId, actor = "admin", name }) => {
+    const state = read();
+    if (state.agents.some((entry) => entry.id === agentId)) {
+      throw Object.assign(new Error("this is a registry agent"), { status: 409 });
+    }
+    if (state.agentStates?.[agentId]?.removed) {
+      throw Object.assign(new Error("no such deployment account"), { status: 404 });
+    }
+    const principal = state.principals.find((entry) => entry.id === agentId && entry.kind === "agent");
+    if (
+      principal?.role === "admin" &&
+      principal.status === "active" &&
+      agentStatusIn(state, agentId) === "active" &&
+      activeAdminCount(state) <= 1
+    ) {
+      throw Object.assign(new Error("this is the last active admin"), { status: 400 });
+    }
+    const states = { ...(state.agentStates ?? {}) };
+    states[agentId] = {
+      status: "disabled",
+      removed: true,
+      updatedAt: iso(now()),
+      updatedBy: String(actor),
+      ...(name ? { name: String(name).slice(0, 200) } : {}),
+    };
+    state.agentStates = states;
+    state.principals = state.principals.filter((entry) => !(entry.id === agentId && entry.kind === "agent"));
+    state.grants = state.grants.filter((grant) => grant.agentId !== agentId);
+    state.runtimes = state.runtimes.filter((runtime) => runtime.agentId !== agentId);
+    state.enrollments = state.enrollments.filter((enrollment) => enrollment.agentId !== agentId);
+    write(state);
+    audit("agent.remove", String(actor), agentId, { ...(name ? { name } : {}), managedBy: "deployment" });
+    return { removed: true, id: agentId };
   };
 
   /** Delete a registry agent and everything the control plane holds for it (never a deployment id). */
@@ -892,9 +939,11 @@ export function createControlPlane({
     setAgentAdmin,
     agentAdmin,
     agentStatus,
+    agentRemoved,
     disabledAgentIds,
     setAgentStatus,
     removeAgent,
+    removeDeploymentAccount,
     adminAgents,
     createEnrollment,
     inspectEnrollment,

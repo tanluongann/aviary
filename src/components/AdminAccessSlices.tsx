@@ -1,12 +1,21 @@
 // The access & interests matrix, sliced to one participant. The agent and user details panels share
-// this read-only view: `from <id>` is who they may message and the topics they expect from each peer;
-// `to <id>` is who may message them and what each peer expects from them. Editing stays in the full
-// matrix, one action away.
-import { useMemo } from "react";
-import type { A2AConsole, A2APolicy, A2ASharingCell } from "../types";
-import { Avatar } from "../ui/Avatar";
-import { InlineNotice } from "../ui/Feedback";
+// this view: `from <id>` is who they may message and the topics they expect from each peer; `to <id>`
+// is who may message them and what each peer expects from them. Clicking any row opens the same pair
+// popover editor the full matrix uses; the matrix link is still one action away.
+
+import { useEffect, useMemo, useState, type MouseEvent } from "react";
+import type { A2AConsole, A2APolicy } from "../types";
 import { Button } from "../ui/primitives";
+import { InlineNotice } from "../ui/Feedback";
+import {
+  AccessIdentity,
+  AccessPairPopover,
+  accessTopics,
+  findAccessCell,
+  heldNoReadGrant,
+  type AccessEditorTarget,
+  type AccessParticipant,
+} from "./AdminAccessEditor";
 import { AdminSection } from "./AdminUI";
 
 export interface AccessSliceActor {
@@ -18,13 +27,7 @@ export interface AccessSliceActor {
   status?: "active" | "disabled";
 }
 
-interface SliceParticipant {
-  kind: "agent" | "human";
-  id: string;
-  name: string;
-  hue?: number;
-  avatar?: string;
-}
+interface SliceParticipant extends AccessParticipant {}
 
 interface AccessSliceEntry {
   peer: SliceParticipant;
@@ -34,44 +37,20 @@ interface AccessSliceEntry {
   topics: string[];
 }
 
-function policyCell(
-  policy: A2APolicy,
-  from: SliceParticipant,
-  to: SliceParticipant,
-): A2ASharingCell | undefined {
-  return policy.sharingMatrix.cells.find((cell) => {
-    if (from.kind === "human" ? cell.from_user !== from.id : cell.from_agent !== from.id) return false;
-    if (to.kind === "human") return cell.to?.user === to.id && !cell.to?.agent;
-    return cell.to?.agent === to.id;
-  });
-}
-
-function wantsFromOf(entry: unknown): Record<string, string[]> {
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return {};
-  const raw = (entry as Record<string, unknown>).wantsFrom;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const out: Record<string, string[]> = {};
-  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (Array.isArray(value)) {
-      out[id] = value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
-    }
-  }
-  return out;
-}
-
-const sliceTopics = (policy: A2APolicy, fromId: string, toId: string): string[] =>
-  wantsFromOf(policy.interests?.[fromId])[toId] ?? [];
-
 function AccessGroup({
   direction,
   actor,
   entries,
   testIdPrefix,
+  editingKey,
+  onEdit,
 }: {
   direction: "from" | "to";
   actor: AccessSliceActor;
   entries: AccessSliceEntry[];
   testIdPrefix: string;
+  editingKey?: string;
+  onEdit: (peer: SliceParticipant, event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const title = direction === "from" ? `from ${actor.id}` : `to ${actor.id}`;
   const hint =
@@ -91,48 +70,44 @@ function AccessGroup({
         <p className="settings-hint">No other agents or people are configured yet.</p>
       ) : (
         <ul className="agent-access-rows">
-          {entries.map((entry) => (
-            <li
-              className="agent-access-row"
-              key={`${entry.peer.kind}:${entry.peer.id}`}
-              data-testid={`${testIdPrefix}-access-${direction}-${actor.id}-${entry.peer.id}`}
-            >
-              <Avatar
-                name={entry.peer.name}
-                seed={`${entry.peer.kind}-${entry.peer.id}`}
-                hue={entry.peer.hue}
-                image={entry.peer.avatar}
-              />
-              <div className="agent-access-body">
-                <div className="agent-access-main">
-                  <span className="agent-access-name">{entry.peer.name}</span>
-                  <span className="agent-access-kind">
-                    {entry.peer.kind}
-                    {entry.peer.id !== entry.peer.name ? ` · ${entry.peer.id}` : ""}
-                  </span>
-                </div>
-                <div className="agent-access-facts">
-                  <span className={`agent-access-access${entry.access ? " is-yes" : ""}`}>
-                    access {entry.access ? "yes" : "no"}
-                  </span>
-                  {entry.topics.length > 0 ? (
-                    <span className="agent-access-interests">interests: {entry.topics.join(", ")}</span>
-                  ) : (
-                    <span className="agent-access-interests is-empty">interests: none</span>
-                  )}
-                  {entry.access && !entry.canMessage && (
-                    <span className="agent-access-note">
-                      {entry.reason === "a2a_disabled"
-                        ? "channel off"
-                        : entry.reason === "no_read_grant"
-                          ? "cannot open a chat yet — grant read under Users"
-                          : "blocked"}
+          {entries.map((entry) => {
+            const rowKey = `${direction}:${entry.peer.kind}:${entry.peer.id}`;
+            return (
+              <li key={`${entry.peer.kind}:${entry.peer.id}`}>
+                <button
+                  type="button"
+                  className={`agent-access-row${editingKey === rowKey ? " is-on" : ""}`}
+                  onClick={(event) => onEdit(entry.peer, event)}
+                  aria-haspopup="dialog"
+                  aria-expanded={editingKey === rowKey}
+                  aria-label={`${direction === "from" ? `${actor.id} to ${entry.peer.id}` : `${entry.peer.id} to ${actor.id}`}: access ${entry.access ? "yes" : "no"}; interests ${entry.topics.length ? entry.topics.join(", ") : "none"}`}
+                  data-testid={`${testIdPrefix}-access-${direction}-${actor.id}-${entry.peer.id}`}
+                >
+                  <AccessIdentity participant={entry.peer}>
+                    <span className="agent-access-facts">
+                      <span className={`agent-access-access${entry.access ? " is-yes" : ""}`}>
+                        access {entry.access ? "yes" : "no"}
+                      </span>
+                      {entry.topics.length > 0 ? (
+                        <span className="agent-access-interests">interests: {entry.topics.join(", ")}</span>
+                      ) : (
+                        <span className="agent-access-interests is-empty">interests: none</span>
+                      )}
+                      {entry.access && !entry.canMessage && (
+                        <span className="agent-access-note">
+                          {entry.reason === "a2a_disabled"
+                            ? "channel off"
+                            : entry.reason === "no_read_grant"
+                              ? "cannot open a chat yet — grant read under Users"
+                              : "blocked"}
+                        </span>
+                      )}
                     </span>
-                  )}
-                </div>
-              </div>
-            </li>
-          ))}
+                  </AccessIdentity>
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>
@@ -150,24 +125,40 @@ export function AdminAccessSlices({
 }) {
   const kindLabel = actor.kind === "human" ? "user" : "agent";
   const testIdPrefix = actor.kind === "human" ? "user" : "agent";
-  const slices = useMemo(() => {
-    if (
-      !data ||
-      !Array.isArray(data.agents) ||
-      !Array.isArray(data.humans) ||
-      !data.policy ||
-      !data.matrix ||
-      !Array.isArray(data.matrix.rows)
-    ) {
-      return undefined;
-    }
-    const self: SliceParticipant = {
+  const [localPolicy, setLocalPolicy] = useState<A2APolicy>();
+  const [editor, setEditor] = useState<{ rowKey: string; target: AccessEditorTarget }>();
+
+  useEffect(() => {
+    setLocalPolicy(undefined);
+  }, [data?.policy]);
+
+  useEffect(() => {
+    setEditor(undefined);
+  }, [actor.kind, actor.id]);
+
+  const policy = localPolicy ?? data?.policy;
+  const actorParticipant = useMemo<AccessParticipant>(
+    () => ({
       kind: actor.kind,
       id: actor.id,
       name: actor.name,
       ...(actor.hue !== undefined ? { hue: actor.hue } : {}),
       ...(actor.avatar ? { avatar: actor.avatar } : {}),
-    };
+    }),
+    [actor.kind, actor.id, actor.name, actor.hue, actor.avatar],
+  );
+
+  const slices = useMemo(() => {
+    if (
+      !data ||
+      !policy ||
+      !Array.isArray(data.agents) ||
+      !Array.isArray(data.humans) ||
+      !data.matrix ||
+      !Array.isArray(data.matrix.rows)
+    ) {
+      return undefined;
+    }
     const participants: SliceParticipant[] = [
       ...data.agents.map((agent) => ({
         kind: "agent" as const,
@@ -186,29 +177,39 @@ export function AdminAccessSlices({
     const inMatrix = participants.some((entry) => entry.kind === actor.kind && entry.id === actor.id);
     const peers = participants.filter((entry) => !(entry.kind === actor.kind && entry.id === actor.id));
     const pairState = (from: SliceParticipant, to: SliceParticipant) => {
-      const row = data.matrix.rows.find(
-        (entry) => entry.from === from.id && (entry.fromKind ?? "agent") === from.kind,
-      );
-      const cell = row?.cells.find((entry) => entry.to === to.id && (entry.toKind ?? "agent") === to.kind);
-      const hasCell = Boolean(policyCell(data.policy, from, to));
-      const access = cell ? Boolean(cell.outbound) : hasCell;
-      const canMessage = cell ? cell.canMessage : data.policy.enabled && hasCell;
-      const reason =
-        cell?.reason ?? (!data.policy.enabled ? "a2a_disabled" : !hasCell ? "no_matrix_cell" : undefined);
+      const hasCell = Boolean(findAccessCell(policy, from, to));
+      let reason: string | undefined;
+      if (!policy.enabled) reason = "a2a_disabled";
+      else if (!hasCell) reason = "no_matrix_cell";
+      else if (heldNoReadGrant(data.matrix, from, to)) reason = "no_read_grant";
       return {
-        access,
-        canMessage,
+        access: hasCell,
+        canMessage: !reason,
         ...(reason ? { reason } : {}),
-        topics: sliceTopics(data.policy, from.id, to.id),
+        topics: accessTopics(policy, from.id, to.id),
       };
     };
     return {
       inMatrix,
-      channelEnabled: data.policy.enabled,
-      outbound: peers.map((peer) => ({ peer, ...pairState(self, peer) })),
-      inbound: peers.map((peer) => ({ peer, ...pairState(peer, self) })),
+      channelEnabled: policy.enabled,
+      outbound: peers.map((peer) => ({ peer, ...pairState(actorParticipant, peer) })),
+      inbound: peers.map((peer) => ({ peer, ...pairState(peer, actorParticipant) })),
     };
-  }, [actor.id, actor.kind, actor.name, actor.hue, actor.avatar, data]);
+  }, [actor.kind, actor.id, actorParticipant, data, policy]);
+
+  const openEditor = (direction: "from" | "to", peer: SliceParticipant, event: MouseEvent<HTMLButtonElement>) => {
+    const rowKey = `${direction}:${peer.kind}:${peer.id}`;
+    setEditor({
+      rowKey,
+      target: {
+        pair:
+          direction === "from"
+            ? { from: actorParticipant, to: peer }
+            : { from: peer, to: actorParticipant },
+        anchor: event.currentTarget.getBoundingClientRect(),
+      },
+    });
+  };
 
   return (
     <AdminSection
@@ -223,7 +224,7 @@ export function AdminAccessSlices({
         ) : undefined
       }
     >
-      {!slices ? (
+      {!slices || !policy ? (
         <p className="settings-hint" data-testid={`${testIdPrefix}-access-empty`}>
           Access &amp; interests are unavailable right now.
         </p>
@@ -240,9 +241,28 @@ export function AdminAccessSlices({
               actor={actor}
               entries={slices.outbound}
               testIdPrefix={testIdPrefix}
+              editingKey={editor?.rowKey}
+              onEdit={(peer, event) => openEditor("from", peer, event)}
             />
-            <AccessGroup direction="to" actor={actor} entries={slices.inbound} testIdPrefix={testIdPrefix} />
+            <AccessGroup
+              direction="to"
+              actor={actor}
+              entries={slices.inbound}
+              testIdPrefix={testIdPrefix}
+              editingKey={editor?.rowKey}
+              onEdit={(peer, event) => openEditor("to", peer, event)}
+            />
           </div>
+          {editor && (
+            <AccessPairPopover
+              key={editor.rowKey}
+              target={editor.target}
+              policy={policy}
+              matrix={data?.matrix}
+              onPolicy={(saved) => setLocalPolicy(saved)}
+              onClose={() => setEditor(undefined)}
+            />
+          )}
         </>
       ) : (
         <p className="settings-hint" data-testid={`${testIdPrefix}-access-empty`}>
@@ -252,7 +272,7 @@ export function AdminAccessSlices({
               : "This agent is disabled and not in the access matrix. Re-enable it to manage its access and interests."
             : actor.kind === "human"
               ? "This user is not in the access matrix yet."
-              : "This agent is not in the access matrix yet; it joins the matrix once its runtime connects."}
+              : "This agent is not in the access matrix yet."}
         </p>
       )}
     </AdminSection>
