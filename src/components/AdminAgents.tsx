@@ -549,7 +549,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                       data-testid="profile-role"
                     />
                   </AdminField>
-                  <AdminField label="skills" htmlFor="a2a-profile-skills" hint="comma separated">
+                  <AdminField label="skills" htmlFor="a2a-profile-skills">
                     <input
                       id="a2a-profile-skills"
                       value={profileDraft.skills}
@@ -558,7 +558,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                       data-testid="profile-skills"
                     />
                   </AdminField>
-                  <AdminField label="expertise" htmlFor="a2a-profile-expertise" hint="comma separated">
+                  <AdminField label="expertise" htmlFor="a2a-profile-expertise">
                     <input
                       id="a2a-profile-expertise"
                       value={profileDraft.expertise}

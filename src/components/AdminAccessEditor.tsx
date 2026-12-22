@@ -337,18 +337,13 @@ export function AccessPairPopover({
           >
             access — allow {pair.from.id} to message {pair.to.id}
           </Switch>
-          <p className="settings-hint">access changes apply immediately</p>
           {held && (
             <p className="settings-hint" data-testid="cell-held">
               {pair.to.id} cannot read {pair.from.id}; grant access under Users.
             </p>
           )}
         </div>
-        <AdminField
-          label={`expected topics from ${pair.to.id}`}
-          htmlFor={inputId}
-          hint="comma separated"
-        >
+        <AdminField label={`expected topics from ${pair.to.id}`} htmlFor={inputId}>
           <input
             id={inputId}
             value={topicsDraft}
@@ -368,7 +363,6 @@ export function AccessPairPopover({
             data-testid="interest-topics"
           />
         </AdminField>
-        <p className="settings-hint">what {pair.from.id} expects from {pair.to.id}</p>
       </div>
     </div>
   );

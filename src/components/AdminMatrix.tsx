@@ -321,7 +321,7 @@ export function AdminMatrix() {
             className="a2a-never-share"
             description="never shared across agents"
           >
-            <AdminField label="never share topics" htmlFor="a2a-never-share" hint="comma separated">
+            <AdminField label="never share topics" htmlFor="a2a-never-share">
               <input
                 id="a2a-never-share"
                 value={neverShare}
