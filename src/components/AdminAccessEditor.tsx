@@ -301,7 +301,7 @@ export function AccessPairPopover({
       ref={popoverRef}
       className="a2a-popover a2a-cell-editor"
       role="dialog"
-      aria-label={`edit access for ${pair.from.id} to ${pair.to.id}`}
+      aria-label={`edit access between ${pair.from.id} and ${pair.to.id}`}
       data-testid="cell-editor"
       style={{ left: position.left, top: position.top, visibility: position.ready ? "visible" : "hidden" }}
     >
@@ -309,7 +309,7 @@ export function AccessPairPopover({
         <div className="a2a-editor-title">
           <span className="a2a-editor-people">
             <AccessIdentity participant={pair.from} compact />
-            <span className="a2a-editor-arrow" aria-hidden="true">→</span>
+            <span className="a2a-editor-arrow" aria-hidden="true">↔</span>
             <AccessIdentity participant={pair.to} compact />
           </span>
         </div>

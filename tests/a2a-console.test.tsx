@@ -525,6 +525,7 @@ describe("AdminAgents", () => {
     const editor = await screen.findByTestId("cell-editor");
     expect(editor).toHaveTextContent("allow dusk to message willow");
     expect(editor).not.toHaveTextContent("dusk → willow");
+    expect(editor).toHaveTextContent("↔");
     expect(screen.getByText("expected sharing from willow")).toBeInTheDocument();
     expect(screen.getByTestId("cell-enabled")).toBeChecked();
     expect(screen.getByTestId("interest-topics")).toHaveValue("design");
