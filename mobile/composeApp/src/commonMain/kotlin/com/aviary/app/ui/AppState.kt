@@ -627,7 +627,7 @@ class AppState(val services: PlatformServices) {
         artifactUrl = null
     }
 
-    private fun ensureContentScope() {
+    fun ensureContentScope() {
         val scope = activeKeyForServer
         if (contentScopeKey == scope) return
         contentScopeKey = scope
@@ -913,6 +913,10 @@ class AppState(val services: PlatformServices) {
         drafts = emptyMap()
         pendingFiles = emptyMap()
         contentViewer = null
+        contentTabs = emptyList()
+        activeContentTabId = null
+        contentPanelOpen = false
+        contentScopeKey = null
         foregroundNotice = null
         noticeJob?.cancel()
         resetVoice()
@@ -1488,6 +1492,7 @@ class AppState(val services: PlatformServices) {
         page = MainPage.CONVERSATION
         phoneTree = false
         savePrefs { it.copy(selection = SessionSelection(agentId, runtimeId, sessionId)) }
+        ensureContentScope()
         if (sessionId != null) scope.launch { refreshSelected() }
     }
 
@@ -1498,6 +1503,7 @@ class AppState(val services: PlatformServices) {
         page = MainPage.CONVERSATION
         phoneTree = false
         savePrefs { it.copy(notes = (it.notes ?: com.aviary.app.model.NotesPrefs()).copy(selected = noteId)) }
+        ensureContentScope()
         scope.launch { refreshSelected() }
     }
 
@@ -2044,6 +2050,16 @@ class AppState(val services: PlatformServices) {
         page = MainPage.CONVERSATION
         agentPageId = null
         phoneTree = true
+    }
+
+    fun openContentPanel() {
+        ensureContentScope()
+        if (contentTabs.isNotEmpty()) {
+            val tab = contentTabs.firstOrNull { it.id == activeContentTabId } ?: contentTabs.last()
+            selectContentTab(tab.id)
+            return
+        }
+        if (activeSession?.artifacts?.isNotEmpty() == true) openArtifacts()
     }
 
     fun openArtifacts() {

@@ -13,7 +13,7 @@ the existing signing key and `assetlinks.json`.
   Keystore-backed EncryptedSharedPreferences or the iOS Keychain. The bridge stores only the token's
   SHA-256 in `AVIARY_DEVICES`; see [`docs/MULTI-USER.md`](../docs/MULTI-USER.md) §3.6.
 - **The fleet and conversations.** Rail grouped by agent with search and `#tag` filters, notes to self,
-  pinned sessions, closed/hidden rules, unread counts derived from the shared read-mark rules, attention
+  pinned sessions, pull-to-refresh, closed/hidden rules, unread counts derived from the shared read-mark rules, attention
   markers, session header with status/model, transcript with safe Markdown, grouped tool rows,
   approvals, task progress, failed-turn cards with acknowledgement, steering/turn sending with 409
   fallback, stop, close/reopen, pin, new chat, earlier-page loading, and resumable SSE `/api/events`

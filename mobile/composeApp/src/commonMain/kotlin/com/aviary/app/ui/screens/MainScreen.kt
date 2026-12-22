@@ -23,7 +23,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -138,6 +140,7 @@ fun MainScreen(state: AppState) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RailPane(state: AppState, modifier: Modifier = Modifier) {
     val colors = LocalAviaryColors.current
@@ -240,8 +243,13 @@ private fun RailPane(state: AppState, modifier: Modifier = Modifier) {
                 }
             }
         }
-        LazyColumn(
+        PullToRefreshBox(
+            isRefreshing = state.refreshing,
+            onRefresh = { state.refreshAll() },
             modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 12.dp),
         ) {
             if (state.notesAvailable) {
@@ -326,6 +334,7 @@ private fun RailPane(state: AppState, modifier: Modifier = Modifier) {
                     }
                 }
             }
+        }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.border))
         val user = state.me?.user

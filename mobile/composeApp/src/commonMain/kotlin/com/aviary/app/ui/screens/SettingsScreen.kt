@@ -204,11 +204,17 @@ fun SettingsScreen(state: AppState, onBack: (() -> Unit)?) {
                 // Voice input
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionHeader("voice", AviaryIconKind.MIC)
+                    val preferred = prefs.voiceMode ?: "both"
+                    val effective = when (preferred) {
+                        "transcript" -> "transcript"
+                        "voice" -> "voice"
+                        else -> if (state.supportsVoiceBoth) "both" else "voice"
+                    }
                     ChoiceRow("mic mode") {
-                        ChoiceChip("transcript", (prefs.voiceMode ?: "both") == "transcript") { state.setVoiceMode("transcript") }
-                        ChoiceChip("voice note", prefs.voiceMode == "voice") { state.setVoiceMode("voice") }
+                        ChoiceChip("transcript", effective == "transcript") { state.setVoiceMode("transcript") }
+                        ChoiceChip("voice note", effective == "voice") { state.setVoiceMode("voice") }
                         if (state.supportsVoiceBoth) {
-                            ChoiceChip("both", (prefs.voiceMode ?: "both") == "both") { state.setVoiceMode("both") }
+                            ChoiceChip("both", effective == "both") { state.setVoiceMode("both") }
                         }
                     }
                     Text(

@@ -145,6 +145,7 @@ fun ConversationScreen(state: AppState, wide: Boolean, onBack: (() -> Unit)?) {
     val blocked = if (isNote) null else runtimeBlockReason(runtime) ?: composer.reason ?: if (session.closed == true) "this chat is closed — reopen it to write" else null
     val draft = state.currentDraft(activeKey)
     val pending = state.pendingFilesFor(activeKey)
+    androidx.compose.runtime.LaunchedEffect(activeKey) { state.ensureContentScope() }
     val canAttach = if (isNote) true else runtime?.capabilities?.files == true
 
     val lastContentKey = entries.lastOrNull()?.call?.id ?: session.approvals.lastOrNull()?.id ?: session.progress?.lastOrNull()?.id
@@ -213,8 +214,8 @@ fun ConversationScreen(state: AppState, wide: Boolean, onBack: (() -> Unit)?) {
                     tint = colors.danger,
                 )
             }
-            if (session.artifacts.isNotEmpty()) {
-                AviaryIconButton(AviaryIconKind.FILE, "artifacts", { state.openArtifacts() }, size = 38.dp, iconSize = 17.dp)
+            if (session.artifacts.isNotEmpty() || state.contentTabs.isNotEmpty()) {
+                AviaryIconButton(AviaryIconKind.FILE, "files and artifacts", { state.openContentPanel() }, size = 38.dp, iconSize = 17.dp)
             }
             Box {
                 AviaryIconButton(AviaryIconKind.MORE, "conversation actions", { menuOpen = true }, size = 38.dp, iconSize = 18.dp)
@@ -265,12 +266,12 @@ fun ConversationScreen(state: AppState, wide: Boolean, onBack: (() -> Unit)?) {
                             },
                         )
                     }
-                    if (session.artifacts.isNotEmpty()) {
+                    if (session.artifacts.isNotEmpty() || state.contentTabs.isNotEmpty()) {
                         DropdownMenuItem(
-                            text = { Text("artifacts", style = typography.body, color = colors.text) },
+                            text = { Text("files and artifacts", style = typography.body, color = colors.text) },
                             onClick = {
                                 menuOpen = false
-                                state.openArtifacts()
+                                state.openContentPanel()
                             },
                         )
                     }
