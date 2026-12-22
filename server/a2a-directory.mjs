@@ -16,7 +16,7 @@ function cellSummary(cell) {
  * @param {object} input.policy  createA2APolicy() instance
  * @param {string} input.selfId
  * @param {string} [input.selfName]
- * @param {boolean} [input.serviceAccount] the caller is one, so it may use the administration API
+ * @param {boolean} [input.admin] the caller holds the admin role, so it may use the administration API
  * @param {Array<{id:string,name?:string,profile?:object,interests?:object,online?:boolean}>} input.agents
  * @param {Array<{id:string,name?:string,avatar?:string,email?:string}>} input.humans
  * @param {object} [input.profiles] optional map id -> profile
@@ -28,7 +28,7 @@ export function buildDirectory({
   policy,
   selfId,
   selfName,
-  serviceAccount = false,
+  admin = false,
   agents = [],
   humans = [],
   profiles = {},
@@ -63,7 +63,7 @@ export function buildDirectory({
     profile: profileOf(selfId, profiles[selfId]),
     interests: interestsOf(selfId),
     neverShare,
-    ...(serviceAccount ? { serviceAccount: true } : {}),
+    ...(admin ? { admin: true } : {}),
   };
 
   const outAgents = [];

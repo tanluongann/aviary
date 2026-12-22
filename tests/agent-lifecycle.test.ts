@@ -33,8 +33,8 @@ describe("agent lifecycle", () => {
     plane.createAgent({ id: "scout", name: "Scout" });
     plane.addPrincipal({ id: "avery", displayName: "Avery", role: "admin" });
     plane.addGrant({ agentId: "scout", principalId: "avery", caps: ["read", "admin"] });
-    plane.setServiceAccount({ agentId: "scout", serviceAccount: true, actor: "avery" });
-    expect(plane.agentServiceAccount("scout")).toBe(true);
+    plane.setAgentAdmin({ agentId: "scout", admin: true, actor: "avery" });
+    expect(plane.agentAdmin("scout")).toBe(true);
     const { token } = plane.createEnrollment({ agentId: "scout", createdBy: "avery" });
     plane.consumeEnrollment({ token, runtime, activate: true });
     expect(plane.activeRegistry()).toHaveLength(1);
@@ -44,8 +44,8 @@ describe("agent lifecycle", () => {
     expect(plane.agentStatus("scout")).toBe("disabled");
     expect(plane.disabledAgentIds()).toContain("scout");
     expect(plane.findById("scout")?.status).toBe("disabled");
-    expect(plane.agentServiceAccount("scout")).toBe(false);
-    expect(plane.adminAgents().agents[0]).toMatchObject({ status: "disabled", serviceAccount: false });
+    expect(plane.agentAdmin("scout")).toBe(false);
+    expect(plane.adminAgents().agents[0]).toMatchObject({ status: "disabled", admin: false });
     expect(plane.activeRegistry()).toHaveLength(0);
 
     // Setting the same status again is a no-op, not a second audit/change.
@@ -55,7 +55,7 @@ describe("agent lifecycle", () => {
     expect(enabled.changed).toBe(true);
     expect(plane.agentStatus("scout")).toBe("active");
     expect(plane.findById("scout")?.status).toBe("active");
-    expect(plane.agentServiceAccount("scout")).toBe(true);
+    expect(plane.agentAdmin("scout")).toBe(true);
     expect(plane.activeRegistry()).toHaveLength(1);
     expect(plane.setAgentStatus({ agentId: "scout", status: "active", actor: "avery" }).changed).toBe(false);
   });
@@ -81,7 +81,7 @@ describe("agent lifecycle", () => {
   it("keeps status overrides for deployment roster and token agents without a registry record", () => {
     const { plane } = freshPlane();
     expect(plane.agentStatus("willow")).toBe("active");
-    expect(plane.agentServiceAccount("willow")).toBeUndefined();
+    expect(plane.agentAdmin("willow")).toBeUndefined();
     const off = plane.setAgentStatus({ agentId: "willow", status: "disabled", actor: "avery", allowExternal: true, name: "Willow" });
     expect(off).toMatchObject({ agent: { id: "willow", name: "Willow", status: "disabled" }, changed: true });
     expect(plane.agentStatus("willow")).toBe("disabled");
@@ -112,7 +112,7 @@ describe("agent lifecycle", () => {
     plane.addPrincipal({ id: "avery", displayName: "Avery", role: "admin" });
     plane.addGrant({ agentId: "scout", principalId: "avery", caps: ["read"] });
     plane.addGrant({ agentId: "echo", principalId: "avery", caps: ["read"] });
-    plane.setServiceAccount({ agentId: "scout", serviceAccount: true, actor: "avery" });
+    plane.setAgentAdmin({ agentId: "scout", admin: true, actor: "avery" });
     const { token } = plane.createEnrollment({ agentId: "scout" });
     plane.consumeEnrollment({ token, runtime });
     expect(plane.adminAgents().agents).toHaveLength(2);
@@ -121,7 +121,7 @@ describe("agent lifecycle", () => {
     expect(removed).toMatchObject({ removed: true, id: "scout" });
     expect(plane.adminAgents().agents.map((agent) => agent.id)).toEqual(["echo"]);
     expect(plane.findById("scout")).toBeUndefined();
-    expect(plane.agentServiceAccount("scout")).toBeUndefined();
+    expect(plane.agentAdmin("scout")).toBeUndefined();
     const state = plane.snapshot();
     expect(state.grants.filter((grant: any) => grant.agentId === "scout")).toEqual([]);
     expect(state.grants.filter((grant: any) => grant.agentId === "echo")).toHaveLength(1);
@@ -158,24 +158,59 @@ describe("agent lifecycle", () => {
     expect(plane.findById("avery")).toBeUndefined();
   });
 
-  it("documents lifecycle routes and keeps them a human-only decision in the admin guide", () => {
-    const service = adminGuide({
-      principal: { id: "ops", kind: "agent", role: "admin", serviceAccount: true, trustSource: "deployment" },
+  it("grants an agent admin the same powers as a human admin in the guide", () => {
+    const agent = adminGuide({
+      principal: { id: "ops", kind: "agent", role: "admin", admin: true, trustSource: "deployment" },
       publicUrl: "https://aviary.example/",
     });
-    expect(service.endpoints.agentStatus).toBe(
-      "PATCH https://aviary.example/api/admin/agents/:id {status: active|disabled} (human only)",
+    expect(agent.principal).toEqual({
+      kind: "agent",
+      id: "ops",
+      role: "admin",
+      admin: true,
+      trust: "deployment",
+    });
+    expect(agent.endpoints.admin).toBe(
+      "PATCH https://aviary.example/api/admin/agents/:id {admin: true|false}",
     );
-    expect(service.endpoints.agentRemove).toBe(
-      "DELETE https://aviary.example/api/admin/agents/:id (human only; registry agents only)",
+    expect(agent.endpoints.agentStatus).toBe(
+      "PATCH https://aviary.example/api/admin/agents/:id {status: active|disabled}",
     );
-    expect(service.mayNot).toEqual(
+    expect(agent.endpoints.agentRemove).toBe(
+      "DELETE https://aviary.example/api/admin/agents/:id (registry agents only)",
+    );
+    expect(agent.may).toEqual(
       expect.arrayContaining([
-        "grant or revoke a service account, including its own",
+        "create, change or remove people and their roles or status",
+        "mint a sign-in link for a person",
+        "grant or revoke an agent's admin role, including its own",
         "disable, re-enable or remove an agent",
       ]),
     );
+    expect(agent.mayNot).toEqual([]);
     const human = adminGuide({ principal: { id: "avery", kind: "user", role: "admin" } });
     expect(human.mayNot).toEqual([]);
+  });
+
+  it("keeps one active admin, human or agent, when revoking or disabling", () => {
+    const { plane } = freshPlane();
+    plane.addPrincipal({ id: "avery", displayName: "Avery", role: "admin" });
+    plane.createAgent({ id: "scout", name: "Scout" });
+    plane.setAgentAdmin({ agentId: "scout", admin: true, actor: "avery" });
+    expect(plane.agentAdmin("scout")).toBe(true);
+
+    // With two admins, one may step down or be disabled.
+    expect(plane.setAgentAdmin({ agentId: "scout", admin: false, actor: "scout" }).changed).toBe(true);
+    expect(plane.agentAdmin("scout")).toBe(false);
+    expect(plane.setAgentAdmin({ agentId: "scout", admin: true, actor: "avery" }).changed).toBe(true);
+
+    // The only remaining admin cannot be revoked or disabled.
+    expect(plane.removePerson({ principalId: "avery", actor: "avery" })).toMatchObject({ removed: true });
+    expect(() => plane.setAgentAdmin({ agentId: "scout", admin: false, actor: "scout" })).toThrow(/last active admin/);
+    expect(() => plane.setAgentStatus({ agentId: "scout", status: "disabled", actor: "scout" })).toThrow(
+      /last active admin/,
+    );
+    expect(() => plane.removeAgent({ agentId: "scout", actor: "scout" })).toThrow(/last active admin/);
+    expect(plane.agentAdmin("scout")).toBe(true);
   });
 });

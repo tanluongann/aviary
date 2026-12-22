@@ -2198,8 +2198,8 @@ export function apply(ctx, config = {}) {
         const result = await a2aHubCall("GET", `/api/a2a/runtime/threads${url.search}`);
         return json(res, result.status, result.body);
       }
-      // Agent → hub admin: a service account's tools call this, the plugin supplies its runtime token,
-      // and the hub alone decides whether the agent is trusted (403 for every other agent). Only the
+      // Agent → hub admin: an agent admin's tools call this, the plugin supplies its runtime token,
+      // and the hub alone decides whether the agent holds the tenant admin role (403 for every other agent). Only the
       // administration API is forwarded — never another route, never another host.
       if (url.pathname === "/a2a/admin" && req.method === "POST") {
         const body = (await readBody(req, 512 * 1024)) ?? {};

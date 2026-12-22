@@ -181,7 +181,7 @@ async function main() {
         "       aviary status <request-id> | aviary await <request-id> [--timeout N]",
         "       aviary threads [--limit N] | aviary sessions | aviary cancel <request-id>",
         "       aviary admin                     # the administration guide: who this agent is and what it may set",
-        "       aviary admin <METHOD> /api/admin/… [--data JSON | --body-file FILE]   # a service account only",
+        "       aviary admin <METHOD> /api/admin/… [--data JSON | --body-file FILE]   # an agent admin only",
       ].join("\n") + "\n",
     );
     return;
@@ -322,7 +322,7 @@ async function main() {
   }
   if (command === "admin") {
     // Administration through the plugin: the hub decides, with the runtime token it never sees here,
-    // whether this agent is a service account. Bare `aviary admin` reads the guide.
+    // whether this agent holds the tenant admin role. Bare `aviary admin` reads the guide.
     const [first, second] = positional;
     const method = first && /^[a-z]+$/i.test(first) ? first.toUpperCase() : "GET";
     const path = method === "GET" && second === undefined ? first ?? "/api/admin" : second;
@@ -347,7 +347,7 @@ async function main() {
     const detail = await call("POST", "/a2a/admin", { method, path, ...(body !== undefined ? { body } : {}) });
     if (method === "GET" && path === "/api/admin" && !flags.json) {
       const self = detail.principal ?? {};
-      const who = self.serviceAccount ? `service account (${self.trust ?? "granted"})` : (self.role ?? "?");
+      const who = self.admin ? `agent admin (${self.trust ?? "granted"})` : (self.role ?? "?");
       process.stdout.write(`${self.kind ?? "?"}:${self.id ?? "?"} — ${who}\n`);
       for (const line of detail.may ?? []) process.stdout.write(`may: ${line}\n`);
       for (const line of detail.mayNot ?? []) process.stdout.write(`may not: ${line}\n`);

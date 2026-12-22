@@ -570,9 +570,9 @@ export interface AdminAgentRow {
   avatar?: string;
   status: "active" | "disabled";
   source: "deployment" | "registry";
-  /** True when the agent is a service account: the token it already holds may call the administration API. */
-  serviceAccount?: boolean;
-  /** A deployment token account named by `AVIARY_SERVICE_ACCOUNTS`; it has no runtime. */
+  /** True when the agent holds the tenant admin role: its token may call the administration API. */
+  admin?: boolean;
+  /** A deployment admin token account named by `AVIARY_ADMIN_TOKENS`; it has no runtime. */
   deploymentToken?: boolean;
   /** the directory profile, included here so disabled agents keep it too */
   profile?: AgentProfile;

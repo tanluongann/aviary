@@ -258,7 +258,7 @@ describe("AdminAgents", () => {
     expect(offline.querySelector(".presence")).toHaveClass("dot-off");
   });
 
-  it("manages the service account switch on every agent in the details panel", async () => {
+  it("manages the admin switch on every agent and marks admins on the avatar", async () => {
     const trusted: Record<string, boolean> = { dusk: false, willow: false, ops: true };
     const calls: Array<{ url: string; method: string; body: any }> = [];
     vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
@@ -271,14 +271,14 @@ describe("AdminAgents", () => {
           agents: [
             ...adminAgents().agents.map((agent) => ({
               ...agent,
-              serviceAccount: trusted[agent.id] ?? false,
+              admin: trusted[agent.id] ?? false,
             })),
             {
               id: "ops",
               name: "ops",
               source: "deployment",
               status: "active",
-              serviceAccount: trusted.ops,
+              admin: trusted.ops,
               deploymentToken: true,
               runtimes: [],
             },
@@ -288,56 +288,58 @@ describe("AdminAgents", () => {
       const patch = url.match(/^\/api\/admin\/agents\/([^/]+)$/);
       if (patch && init?.method === "PATCH") {
         const id = decodeURIComponent(patch[1]);
-        trusted[id] = Boolean(body.serviceAccount);
-        return jsonResponse({ agent: { id, serviceAccount: trusted[id] }, changed: true });
+        trusted[id] = Boolean(body.admin);
+        return jsonResponse({ agent: { id, admin: trusted[id] }, changed: true });
       }
       return jsonResponse({});
     });
 
     render(<AdminAgents />);
-    const toggle = await screen.findByTestId("agent-service-account");
+    const toggle = await screen.findByTestId("agent-admin");
     expect(toggle).not.toBeChecked();
     expect(screen.queryByTestId("deployment-service-accounts")).toBeNull();
 
-    // a registry agent can be made a service account and back
+    // a registry agent can be made an admin and back
     fireEvent.click(toggle);
     await waitFor(() =>
       expect(calls.find((call) => call.url === "/api/admin/agents/dusk" && call.method === "PATCH")?.body).toEqual({
-        serviceAccount: true,
+        admin: true,
       }),
     );
-    expect(await screen.findByText("service account granted")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByTestId("agent-service-account")).toBeChecked());
-    expect(screen.getByTestId("agent-row-dusk")).toHaveTextContent("service account");
+    expect(await screen.findByText("agent admin granted")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("agent-admin")).toBeChecked());
+    expect(screen.getByTestId("agent-row-dusk")).toHaveTextContent("admin");
+    await waitFor(() => expect(screen.getByTestId("agent-row-dusk").querySelector(".admin-mark")).not.toBeNull());
 
-    fireEvent.click(screen.getByTestId("agent-service-account"));
+    fireEvent.click(screen.getByTestId("agent-admin"));
     await waitFor(() =>
       expect(calls.filter((call) => call.url === "/api/admin/agents/dusk").at(-1)?.body).toEqual({
-        serviceAccount: false,
+        admin: false,
       }),
     );
-    expect(await screen.findByText("service account revoked")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByTestId("agent-service-account")).not.toBeChecked());
+    expect(await screen.findByText("agent admin revoked")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("agent-admin")).not.toBeChecked());
+    await waitFor(() => expect(screen.getByTestId("agent-row-dusk").querySelector(".admin-mark")).toBeNull());
 
     // a deployment-roster agent has the same switch — no deployment-only message any more
     fireEvent.click(screen.getByTestId("agent-row-willow"));
-    const willowToggle = await screen.findByTestId("agent-service-account");
+    const willowToggle = await screen.findByTestId("agent-admin");
     expect(willowToggle).not.toBeChecked();
     expect(screen.queryByText(/names its trust/)).toBeNull();
     fireEvent.click(willowToggle);
     await waitFor(() =>
       expect(calls.find((call) => call.url === "/api/admin/agents/willow" && call.method === "PATCH")?.body).toEqual({
-        serviceAccount: true,
+        admin: true,
       }),
     );
-    expect(await screen.findByText("service account granted")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByTestId("agent-service-account")).toBeChecked());
-    expect(screen.getByTestId("agent-row-willow")).toHaveTextContent("service account");
+    expect(await screen.findByText("agent admin granted")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("agent-admin")).toBeChecked());
+    expect(screen.getByTestId("agent-row-willow")).toHaveTextContent("admin");
 
     // a deployment token account is a row like any other, not a read-only note in the list footer
     fireEvent.click(screen.getByTestId("agent-row-ops"));
-    expect(await screen.findByTestId("agent-service-account")).toBeChecked();
-    expect(screen.getByTestId("agent-row-ops")).toHaveTextContent("service account");
+    expect(await screen.findByTestId("agent-admin")).toBeChecked();
+    expect(screen.getByTestId("agent-row-ops")).toHaveTextContent("admin");
     expect(screen.queryByTestId("deployment-service-accounts")).toBeNull();
   });
 
@@ -575,7 +577,7 @@ describe("AdminAgents", () => {
     expect(screen.getByTestId("agent-row-dusk").querySelector(".presence")).toHaveClass("dot-off");
     expect(screen.getByTestId("agent-row-dusk")).toHaveTextContent("disabled");
     expect(screen.getByTestId("agent-active-toggle")).not.toBeChecked();
-    expect(screen.getByTestId("agent-service-account")).toBeDisabled();
+    expect(screen.getByTestId("agent-admin")).toBeDisabled();
 
     fireEvent.click(screen.getByTestId("agent-row-echo"));
     expect(await screen.findByTestId("agent-access-empty")).toHaveTextContent(/disabled and not in the access matrix/);

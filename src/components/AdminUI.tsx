@@ -6,7 +6,7 @@
 
 import { useEffect, type ReactNode } from "react";
 import { Avatar } from "../ui/Avatar";
-import type { IconName } from "../ui/Icon";
+import { Icon, type IconName } from "../ui/Icon";
 import { IconButton } from "../ui/primitives";
 import { SearchField } from "../ui/SearchField";
 import { SectionHeader } from "../ui/SectionHeader";
@@ -19,6 +19,8 @@ export interface AdminAvatarSpec {
   image?: string;
   /** the client's presence dot: green when reachable, red when disconnected */
   presence?: "on" | "off";
+  /** the identity holds the tenant admin role: marked on the avatar everywhere in the console */
+  admin?: boolean;
 }
 
 function AdminAvatar({ avatar }: { avatar: AdminAvatarSpec }) {
@@ -31,6 +33,11 @@ function AdminAvatar({ avatar }: { avatar: AdminAvatarSpec }) {
         initials={avatar.initials}
         image={avatar.image}
       />
+      {avatar.admin && (
+        <span className="admin-mark" role="img" aria-label="tenant admin" title="tenant admin">
+          <Icon name="key" size={9} />
+        </span>
+      )}
       {avatar.presence && (
         <span className={`presence ${avatar.presence === "off" ? "dot-off" : "dot-on"}`} aria-hidden="true" />
       )}

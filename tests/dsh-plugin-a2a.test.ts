@@ -306,7 +306,7 @@ describe("the DSH Aviary communication adapter", () => {
         message: { kind: "request", parts: [{ type: "text", text: `from ${sender}` }] },
       });
 
-    // A deployment service account, an agent with a dotted id, and an id that already reads like an escape.
+    // A deployment admin token, an agent with a dotted id, and an id that already reads like an escape.
     for (const [sender, token] of [
       ["aviary-ops", "aviary_2dops"],
       ["builder.x", "builder_2ex"],
@@ -435,14 +435,14 @@ describe("the DSH Aviary communication adapter", () => {
         return { status: 200, body: { policy: { enabled: false } } };
       }
       if (method === "GET" && path === "/api/admin") {
-        return { status: 200, body: { principal: { id: "fennel", serviceAccount: true } } };
+        return { status: 200, body: { principal: { id: "fennel", admin: true } } };
       }
-      return { status: 403, body: { error: "this token does not name a service account" } };
+      return { status: 403, body: { error: "this token does not name an agent admin" } };
     };
     hubCalls.length = 0;
     const guide = await request("POST", "/a2a/admin", { method: "GET", path: "/api/admin" });
     expect(guide.status).toBe(200);
-    expect(guide.body.principal).toMatchObject({ id: "fennel", serviceAccount: true });
+    expect(guide.body.principal).toMatchObject({ id: "fennel", admin: true });
     expect(hubCalls.find((call) => call.path === "/api/admin")?.auth).toBe("Bearer avr_test_token");
 
     const edit = await request("POST", "/a2a/admin", {

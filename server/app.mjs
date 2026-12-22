@@ -40,7 +40,7 @@ import { buildAgentCard, decodeStandardSend, taskOf } from "./a2a-standard.mjs";
 import {
   authenticateToken,
   issueToken,
-  readServiceAccounts,
+  readDeploymentAdmins,
   revokeTokens,
   verifyToken as verifyRuntimeToken,
 } from "./runtime-tokens.mjs";
@@ -105,15 +105,15 @@ if (String(process.env.AVIARY_EMAIL_BACKEND ?? "").trim() && !MAILER.enabled) {
 }
 const AGENT_ONBOARDING_TTL_MS =
   minutesSetting(process.env.AVIARY_AGENT_ONBOARDING_TTL_MINUTES, 60, 5, 24 * 60) * 60 * 1000;
-// Service accounts: the deployment names token accounts by hash in the environment, so nothing in
-// the configuration can authenticate anyone. Every agent's trust switch, including those accounts',
-// lives in the console and is decided by a human administrator.
-const SERVICE_ACCOUNTS = readServiceAccounts();
+// Deployment admin tokens: the deployment names token accounts by hash in the environment (or the
+// legacy AVIARY_SERVICE_ACCOUNTS), so nothing in the configuration can authenticate anyone. Every
+// agent's admin switch, including those accounts', lives in the console.
+const DEPLOYMENT_ADMINS = readDeploymentAdmins();
 
 /**
  * Whether an id already names a real agent or person: a human principal, a registry agent or an agent
- * of the deployment roster. A deployment token account may have its own agent principal (created when
- * a human toggles its trust in the console), which is not a shadowed identity.
+ * of the deployment roster. A deployment admin token may have its own agent principal (created when
+ * an administrator toggles its admin bit in the console), which is not a shadowed identity.
  */
 function realAgentOrPersonId(id) {
   const state = controlPlane.snapshot();
@@ -127,26 +127,26 @@ function realAgentOrPersonId(id) {
   }
 }
 
-/** The deployment token accounts in force; one that would shadow a real agent or person is not one. */
-function deploymentServiceAccounts() {
-  return SERVICE_ACCOUNTS.filter((account) => !realAgentOrPersonId(account.agent)).map(({ agent }) => ({ id: agent }));
+/** The deployment admin token accounts in force; one that would shadow a real agent/person is not one. */
+function deploymentAdminAccounts() {
+  return DEPLOYMENT_ADMINS.filter((account) => !realAgentOrPersonId(account.agent)).map(({ agent }) => ({ id: agent }));
 }
 
-/** Whether a deployment token account is a service account in force (console override wins). */
-function deploymentTokenServiceAccount(id) {
-  return controlPlane.agentServiceAccount(id) ?? true;
+/** Whether a deployment admin token account is an admin in force (console override wins). */
+function deploymentTokenAdmin(id) {
+  return controlPlane.agentAdmin(id) ?? true;
 }
 
 /**
- * The record behind a bearer for the agent-side endpoints: a runtime token, or a deployment service
- * account. Such an account has no runtime, so it must never be able to shadow a real agent — an id
+ * The record behind a bearer for the agent-side endpoints: a runtime token, or a deployment admin
+ * token. Such an account has no runtime, so it must never be able to shadow a real agent — an id
  * that already names an agent or a person authenticates nothing here.
  */
 function runtimeRecordFor(token) {
-  const record = authenticateToken(token, { serviceAccounts: SERVICE_ACCOUNTS });
+  const record = authenticateToken(token, { admins: DEPLOYMENT_ADMINS });
   if (!record) return undefined;
-  if (record.serviceAccount && realAgentOrPersonId(record.agent)) {
-    console.warn(`aviary: service account "${record.agent}" names an existing agent or person — its token is refused`);
+  if (record.admin && realAgentOrPersonId(record.agent)) {
+    console.warn(`aviary: deployment admin token "${record.agent}" names an existing agent or person — its token is refused`);
     return undefined;
   }
   if (controlPlane.agentStatus(record.agent) === "disabled") return undefined;
@@ -154,22 +154,22 @@ function runtimeRecordFor(token) {
 }
 
 /**
- * The administrator behind a bearer, when it is a service account: a deployment token account, or the
- * runtime token of an agent whose principal holds the admin role. Any other bearer names none, so an
- * ordinary agent's token never opens the administration API.
+ * The administrator behind a bearer: a deployment admin token, or the runtime token of an agent
+ * whose principal holds the admin role. Any other bearer names none, so an ordinary agent's token
+ * never opens the administration API. An agent admin has the same powers as a human admin.
  */
-function serviceAccountFor(token) {
+function adminForToken(token) {
   const record = runtimeRecordFor(token);
   if (!record) return undefined;
-  if (record.serviceAccount) {
-    if (!deploymentTokenServiceAccount(record.agent)) return undefined;
+  if (record.admin) {
+    if (!deploymentTokenAdmin(record.agent)) return undefined;
     return {
       id: record.agent,
       kind: "agent",
       displayName: record.agent,
       role: "admin",
       status: "active",
-      serviceAccount: true,
+      admin: true,
       trustSource: "deployment",
     };
   }
@@ -177,7 +177,7 @@ function serviceAccountFor(token) {
   if (!found || found.kind !== "agent" || found.status !== "active" || found.role !== "admin") {
     return undefined;
   }
-  return { ...found, serviceAccount: true, trustSource: "granted" };
+  return { ...found, admin: true, trustSource: "granted" };
 }
 // Web Push is optional at the edge (a read-only data dir should not stop the bridge); without it the
 // push routes answer 501 and turns simply do not notify background devices.
@@ -305,7 +305,7 @@ function a2aAgentRows() {
   }
   // Deployment token accounts are agent principals too: list them in the directory and matrix with
   // no runtime, so their trust and edges are managed in the same console as every other agent.
-  for (const account of deploymentServiceAccounts()) {
+  for (const account of deploymentAdminAccounts()) {
     if (byId.has(account.id)) continue;
     if (controlPlane.agentStatus(account.id) === "disabled") continue;
     byId.set(account.id, { id: account.id, name: account.id, online: a2aAgentOnline(account.id) });
@@ -380,7 +380,7 @@ async function a2aCancel(req, id, viewer) {
   }
 }
 
-async function a2aDirectoryFor(agentId, { serviceAccount = false } = {}) {
+async function a2aDirectoryFor(agentId, { admin = false } = {}) {
   const rows = a2aAgentRows();
   const profiles = a2aProfiles(rows);
   const self = rows.find((agent) => agent.id === agentId);
@@ -389,7 +389,7 @@ async function a2aDirectoryFor(agentId, { serviceAccount = false } = {}) {
     policy: A2A_POLICY,
     selfId: agentId,
     selfName: self?.name,
-    serviceAccount,
+    admin,
     agents: rows.map((agent) => ({
       ...agent,
       profile: profiles[agent.id],
@@ -1772,7 +1772,7 @@ const server = createServer(async (req, res) => {
       if (req.method !== "GET") return json(res, 405, { error: "use GET" });
       const bearer = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization ?? ""));
       const record = bearer?.[1] ? runtimeRecordFor(bearer[1]) : undefined;
-      if (!record || record.serviceAccount) {
+      if (!record || record.admin) {
         return json(res, 401, { error: "a valid runtime token is required" });
       }
       return json(res, 200, readPluginBundle(PLUGIN_DIR));
@@ -1934,7 +1934,7 @@ const server = createServer(async (req, res) => {
 
     // Runtime-token A2A endpoints: the agent's plugin sends, reports state and reads through the hub.
     // The token record binds the caller to one agent; no payload field can claim another agent. A
-    // deployment service account speaks here as its own agent principal, with no runtime behind it —
+    // deployment admin token speaks here as its own agent principal, with no runtime behind it —
     // which is what lets a test harness drive the channel without borrowing a fleet agent's token.
     if (url.pathname.startsWith("/api/a2a/runtime/")) {
       const bearer = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization ?? ""));
@@ -1983,7 +1983,7 @@ const server = createServer(async (req, res) => {
         }
         if (url.pathname === "/api/a2a/runtime/directory" || url.pathname === "/api/a2a/runtime/agents") {
           if (req.method !== "GET") return json(res, 405, { error: "use GET" });
-          return json(res, 200, await a2aDirectoryFor(record.agent, { serviceAccount: Boolean(serviceAccountFor(bearer?.[1])) }));
+          return json(res, 200, await a2aDirectoryFor(record.agent, { admin: Boolean(adminForToken(bearer?.[1])) }));
         }
         if (url.pathname === "/api/a2a/runtime/uploads") {
           if (req.method !== "POST") return json(res, 405, { error: "use POST" });
@@ -2044,14 +2044,14 @@ const server = createServer(async (req, res) => {
 
     // Every remaining /api route and readiness need a principal. `off` is the dev/test door only.
     let principal;
-    // The administration API also opens to a service account: a bearer that names one. A bearer that
+    // The administration API also opens to an agent admin: a bearer that names one. A bearer that
     // names none is refused here rather than quietly falling through to a session cookie, so a stale
     // or mistaken token never borrows a signed-in person's authority.
     if (url.pathname === "/api/admin" || url.pathname.startsWith("/api/admin/")) {
       const bearer = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization ?? ""));
       if (bearer) {
-        principal = serviceAccountFor(bearer[1]);
-        if (!principal) return json(res, 403, { error: "this token does not name a service account" });
+        principal = adminForToken(bearer[1]);
+        if (!principal) return json(res, 403, { error: "this token does not name an agent admin" });
       }
     }
     if (!principal && (url.pathname.startsWith("/api/") || url.pathname === "/health")) {
@@ -2137,25 +2137,14 @@ const server = createServer(async (req, res) => {
       if (principal.role !== "admin") throw Object.assign(new Error("admin only"), { status: 403 });
     };
 
-    /**
-     * Identity and trust are a person's decision. A service account administers configuration; it
-     * cannot create or change people, mint their sign-in links, or decide who is a service account —
-     * so a compromised one can never become a human session or regain trust after being demoted.
-     */
-    const requireHumanAdmin = () => {
-      requireAdmin();
-      if (principal.serviceAccount) {
-        throw Object.assign(new Error("a human administrator must do this"), { status: 403 });
-      }
-    };
-
-    /** Who the audit names: a person by id, a service account as `agent:<id>` so the two never blur. */
-    const adminActor = principal?.serviceAccount ? `agent:${principal.id}` : principal?.id;
+    /** Administrators — human or agent — manage people, agents, access and configuration alike. */
+    /** Who the audit names: a person by id, an agent admin as `agent:<id>` so the two never blur. */
+    const adminActor = principal?.kind === "agent" ? `agent:${principal.id}` : principal?.id;
 
     /** An agent a grant can point at: a deployment roster agent, a deployment token or one created here. */
     const agentExists = (agentId) => {
       if (controlPlane.adminAgents().agents.some((agent) => agent.id === agentId)) return true;
-      if (deploymentServiceAccounts().some((account) => account.id === agentId)) return true;
+      if (deploymentAdminAccounts().some((account) => account.id === agentId)) return true;
       try {
         const roster = fleetAll();
         return [...roster.dsh, ...roster.other].some((agent) => agent.id === agentId);
@@ -2323,8 +2312,8 @@ const server = createServer(async (req, res) => {
       }
     }
 
-    // The administration API, described for whoever is allowed to use it — a person's window or a
-    // service account's first call: what this principal may set, what stays with a human, the routes.
+    // The administration API, described for whoever is allowed to use it — a person's window or an
+    // agent admin's first call: who this principal is, what it may set, and the routes.
     if (url.pathname === "/api/admin") {
       requireAdmin();
       if (req.method !== "GET") return json(res, 405, { error: "use GET" });
@@ -2398,7 +2387,7 @@ const server = createServer(async (req, res) => {
     // The channel policy is deployment configuration: the access matrix and interests the hub
     // evaluates on every submission. Admin-only; validated and audited on write. PUT replaces the
     // whole document; PATCH edits one thing at a time — the channel, never-share, or cells addressed
-    // by their participants — so the window, a service account and a test never rewrite the matrix
+    // by their participants — so the window, an agent admin and a test never rewrite the matrix
     // from a copy that may already be stale.
     if (url.pathname === "/api/admin/a2a/policy") {
       requireAdmin();
@@ -2713,7 +2702,7 @@ const server = createServer(async (req, res) => {
               ...(avatar ? { avatar } : {}),
               source: "deployment",
               status: controlPlane.agentStatus(agent.id),
-              serviceAccount: controlPlane.agentServiceAccount(agent.id) === true,
+              admin: controlPlane.agentAdmin(agent.id) === true,
               profile: profileOf(agent),
               runtimes: [],
             };
@@ -2725,14 +2714,14 @@ const server = createServer(async (req, res) => {
           return { ...agent, profile: profileOf(agent), ...(avatar ? { avatar } : {}) };
         }),
       );
-      const tokenAccounts = deploymentServiceAccounts()
+      const tokenAccounts = deploymentAdminAccounts()
         .filter((account) => !rosterAgents.some((agent) => agent.id === account.id))
         .map((account) => ({
           id: account.id,
           name: account.id,
           source: "deployment",
           status: controlPlane.agentStatus(account.id),
-          serviceAccount: deploymentTokenServiceAccount(account.id),
+          admin: deploymentTokenAdmin(account.id),
           deploymentToken: true,
           profile: profileOf(account),
           runtimes: [],
@@ -2744,7 +2733,7 @@ const server = createServer(async (req, res) => {
       requireAdmin();
       if (req.method === "GET") return json(res, 200, await adminPeople());
       if (req.method === "POST") {
-        requireHumanAdmin();
+        requireAdmin();
         const body = (await readJson(req)) ?? {};
         const id = String(body.id ?? "").trim().toLowerCase();
         const name = String(body.name ?? "").trim();
@@ -2816,7 +2805,7 @@ const server = createServer(async (req, res) => {
 
     const personRoute = url.pathname.match(/^\/api\/admin\/people\/([^/]+)$/);
     if (personRoute) {
-      requireHumanAdmin();
+      requireAdmin();
       if (req.method !== "PATCH" && req.method !== "DELETE") {
         return json(res, 405, { error: "use PATCH or DELETE" });
       }
@@ -2835,8 +2824,13 @@ const server = createServer(async (req, res) => {
       }
       const body = (await readJson(req)) ?? {};
       const state = controlPlane.snapshot();
+      const disabledIds = new Set(controlPlane.disabledAgentIds());
       const activeAdmins = state.principals.filter(
-        (entry) => entry.kind === "user" && entry.role === "admin" && entry.status === "active",
+        (entry) =>
+          (entry.kind === "user" || entry.kind === "agent") &&
+          entry.role === "admin" &&
+          entry.status === "active" &&
+          !(entry.kind === "agent" && disabledIds.has(entry.id)),
       );
       if (
         activeAdmins.length === 1 &&
@@ -2924,12 +2918,12 @@ const server = createServer(async (req, res) => {
       return json(res, 405, { error: "use GET or POST" });
     }
 
-    // Agent lifecycle and trust are a person's decisions: a human administrator grants or revokes the
-    // service-account flag, disables or re-enables an agent, and removes a registry agent. The audit
-    // line names the person, and a disabled agent's token stops working everywhere at once.
+    // Agent lifecycle and admin role are an administrator's decisions (human or agent): grant or
+    // revoke the admin flag, disable or re-enable an agent, and remove a registry agent. A disabled
+    // agent's token stops working everywhere at once.
     const agentTrustRoute = url.pathname.match(/^\/api\/admin\/agents\/([^/]+)$/);
     if (agentTrustRoute) {
-      requireHumanAdmin();
+      requireAdmin();
       const agentId = decodeURIComponent(agentTrustRoute[1]);
       if (!agentExists(agentId)) return json(res, 404, { error: "no such agent" });
       let agentName = agentId;
@@ -2945,7 +2939,7 @@ const server = createServer(async (req, res) => {
         const registryAgent = controlPlane.snapshot().agents.some((agent) => agent.id === agentId);
         if (!registryAgent) {
           return json(res, 409, {
-            error: rosterEntry || deploymentServiceAccounts().some((account) => account.id === agentId)
+            error: rosterEntry || deploymentAdminAccounts().some((account) => account.id === agentId)
               ? "this agent is managed by the deployment; disable it here or remove it from the deployment configuration"
               : "no such registry agent",
           });
@@ -2964,13 +2958,14 @@ const server = createServer(async (req, res) => {
       }
       if (req.method !== "PATCH") return json(res, 405, { error: "use PATCH or DELETE" });
       const body = (await readJson(req, 16 * 1024)) ?? {};
-      const wantsTrust = body.serviceAccount !== undefined;
+      const wantsAdmin = body.admin !== undefined || body.serviceAccount !== undefined;
+      const adminValue = body.admin !== undefined ? body.admin : body.serviceAccount;
       const wantsStatus = body.status !== undefined;
-      if (!wantsTrust && !wantsStatus) {
-        return json(res, 400, { error: "send serviceAccount (true|false) or status (active|disabled)" });
+      if (!wantsAdmin && !wantsStatus) {
+        return json(res, 400, { error: "send admin (true|false) or status (active|disabled)" });
       }
-      if (wantsTrust && typeof body.serviceAccount !== "boolean") {
-        return json(res, 400, { error: "serviceAccount must be true or false" });
+      if (wantsAdmin && typeof adminValue !== "boolean") {
+        return json(res, 400, { error: "admin must be true or false" });
       }
       if (wantsStatus && body.status !== "active" && body.status !== "disabled") {
         return json(res, 400, { error: "status must be active or disabled" });
@@ -2978,15 +2973,15 @@ const server = createServer(async (req, res) => {
       try {
         const summary = { id: agentId, ...(rosterEntry?.name ? { name: rosterEntry.name } : {}) };
         let changed = false;
-        if (wantsTrust) {
-          const result = controlPlane.setServiceAccount({
+        if (wantsAdmin) {
+          const result = controlPlane.setAgentAdmin({
             agentId,
-            serviceAccount: body.serviceAccount,
+            admin: adminValue,
             actor: adminActor,
             allowExternal: true,
             name: agentName,
           });
-          Object.assign(summary, result.agent, { serviceAccount: body.serviceAccount });
+          Object.assign(summary, result.agent, { admin: adminValue });
           changed = changed || result.changed;
         }
         if (wantsStatus) {
@@ -3001,7 +2996,7 @@ const server = createServer(async (req, res) => {
           changed = changed || result.changed;
           if (body.status === "disabled") runtimeChannel.disconnect(agentId, "agent disabled");
           invalidateAgentCaches();
-        } else if (wantsTrust) {
+        } else if (wantsAdmin) {
           invalidateAgentCaches();
         }
         return json(res, 200, { agent: summary, changed });
@@ -3049,7 +3044,7 @@ const server = createServer(async (req, res) => {
     // link is still returned for copy fallback. The link is short-lived and works once.
     const passkeyAdmin = url.pathname.match(/^\/api\/admin\/people\/([^/]+)\/passkey-link$/);
     if (passkeyAdmin) {
-      requireHumanAdmin();
+      requireAdmin();
       if (req.method !== "POST") return json(res, 405, { error: "use POST" });
       const target = controlPlane.findById(decodeURIComponent(passkeyAdmin[1]));
       if (!target || target.kind !== "user") return json(res, 404, { error: "no such person" });

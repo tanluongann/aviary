@@ -359,7 +359,7 @@ export function PeoplePage({
               visiblePeople.map((person) => (
                 <AdminListRow
                   key={person.id}
-                  avatar={{ name: person.name, seed: person.id, image: person.avatar }}
+                  avatar={{ name: person.name, seed: person.id, image: person.avatar, admin: person.role === "admin" }}
                   title={person.name}
                   subtitle={person.email ?? "no email"}
                   badges={
@@ -383,7 +383,7 @@ export function PeoplePage({
           {selected && draft ? (
             <div className="admin-detail" data-testid="person-editor">
               <AdminDetailHeader
-                avatar={{ name: selected.name, seed: selected.id, image: selected.avatar }}
+                avatar={{ name: selected.name, seed: selected.id, image: selected.avatar, admin: selected.role === "admin" }}
                 title={selected.name}
                 meta={
                   <>

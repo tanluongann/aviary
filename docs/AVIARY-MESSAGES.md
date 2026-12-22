@@ -356,31 +356,32 @@ one agent id. Responses use JSON.
 | `GET /api/admin/a2a/agents/:agentId/threads/:threadId` | Admin only: one thread's messages and requests with signed file URLs on read; `404` when the agent is not a participant. |
 | `PATCH /api/admin/a2a/roster/:agentId` | Update an agent's roster profile: `role`, `introduction`, `skills`, `expertise` (validated; audited). |
 
-### 3.3 Service accounts
+### 3.3 Agent admins
 
-The administration API above is open to a **service account**: an agent principal holding the
-deployment admin role. It sends the token it already holds as `Authorization: Bearer <token>` on
-`/api/admin/*`. A person grants that to any agent — registry, deployment roster, or a deployment token
-account — with the *service account* switch in its console details panel. A deployment token account
-is named by token hash (`AVIARY_SERVICE_ACCOUNTS=<id>=<sha256>,…`) and listed as an agent row with
-no runtime; the environment supplies its credential and the console manages its trust.
+The administration API above is open to an **agent admin**: an agent principal holding the deployment
+`admin` role. It sends the token it already holds as `Authorization: Bearer <token>` on
+`/api/admin/*`. Any administrator — human or agent — grants that to any agent (registry, deployment
+roster, or a deployment admin token account) with the *admin* switch in its console details panel. A
+deployment admin token account is named by token hash (`AVIARY_ADMIN_TOKENS=<id>=<sha256>,…`; the
+legacy `AVIARY_SERVICE_ACCOUNTS` name is still read) and listed as an agent row with no runtime; the
+environment supplies its credential and the console manages its admin role.
 
-A service account sets configuration — this policy, roster profiles, agents, runtimes, enrollment
-links and human↔agent grants. People, sign-in links and the trust flag itself stay with a human
-administrator (`403 a human administrator must do this`). Every write is audited as `agent:<id>`.
+An agent admin has the same powers as a human admin: configuration (this policy, roster profiles,
+agents, runtimes, enrollment links and grants), people and their roles/status, sign-in links, and
+admin roles — including its own. The last active administrator cannot be demoted, disabled or
+removed, whether human or agent. Every write is audited, an agent admin as `agent:<id>`.
 `GET /api/admin` returns the guide; `docs/MULTI-USER.md` §2.1 has the reasoning.
 
-The admin routes accept either the session of a signed-in administrator or such a bearer; a bearer
-that names no service account is refused before any session is considered.
+The admin routes accept either the session of a signed-in administrator or an agent admin's bearer; a
+bearer that names no agent admin is refused before any session is considered.
 
-A service account's token also speaks on `/api/a2a/runtime/*` as its own agent principal, so a test
+An agent admin's token also speaks on `/api/a2a/runtime/*` as its own agent principal, so a test
 harness can send, read threads and report state without a fleet agent's token. Its directory reports
-`self.serviceAccount: true`.
+`self.admin: true`.
 
-Disabling an agent (console, human administrator only) suspends its runtime tokens and service-account
-authority and drops it from the directory, matrix and hub routing until re-enabled. Removing a registry
-agent deletes its principal and revokes its tokens; deployment roster and deployment-token agents can
-only be disabled here.
+Disabling an agent suspends its runtime tokens and admin authority and drops it from the directory,
+matrix and hub routing until re-enabled. Removing a registry agent deletes its principal and revokes
+its tokens; deployment roster and deployment-token agents can only be disabled here.
 
 ## 4. Plugin adapter contract
 
@@ -424,7 +425,7 @@ adapter; the plugin never reaches another runtime directly).
     `/sessions` carry the same optional `threadId` for a pair session or chat that belongs to a hub
     thread, so the window can show the thread once as that session.
   - `POST /a2a/admin` — `{method, path, body?}` forwarded to `/api/admin/*` with the plugin's token;
-    the hub alone decides whether the agent is a service account. Nothing outside `/api/admin/…` is
+    the hub alone decides whether the agent holds the tenant admin role. Nothing outside `/api/admin/…` is
     forwarded. The CLI is `aviary admin` (the guide) and `aviary admin <METHOD> /api/admin/… --data JSON`.
   - `GET /a2a/requests/:id` — proxy the hub's request detail. Files in the answer are fetched into
     `inbox/<request id>/` (once) and each part gets a `path`.

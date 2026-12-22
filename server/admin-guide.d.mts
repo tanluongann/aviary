@@ -2,14 +2,14 @@ export interface AdminGuidePrincipal {
   id?: string;
   kind?: string;
   role?: string;
-  serviceAccount?: boolean;
+  admin?: boolean;
   trustSource?: string;
 }
 
 export interface AdminGuide {
   contract: 1;
   kind: "aviary-administration";
-  principal: { kind: string; id?: string; role?: string; serviceAccount?: boolean; trust?: string };
+  principal: { kind: string; id?: string; role?: string; admin?: boolean; trust?: string };
   authentication: string;
   may: string[];
   mayNot: string[];

@@ -63,7 +63,10 @@ describe("PeoplePage", () => {
     vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
 
     render(<PeoplePage onClose={() => undefined} />);
-    expect(await screen.findByTestId("person-avery")).toBeInTheDocument();
+    const avery = await screen.findByTestId("person-avery");
+    // the tenant admin's avatar carries the key mark; an ordinary member's does not
+    expect(avery.querySelector(".admin-mark")).not.toBeNull();
+    expect(screen.getByTestId("person-blair").querySelector(".admin-mark")).toBeNull();
 
     fireEvent.click(screen.getByTestId("person-blair"));
     fireEvent.click(screen.getByTestId("grant-fennel-read"));

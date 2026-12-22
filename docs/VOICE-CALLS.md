@@ -132,7 +132,7 @@ Browser participants     Agent media adapter / native agent participant
 
 1. **Aviary bridge (control plane).**
    - Extends the existing HTTP API and auth. All existing sessions, access
-     matrix, service accounts, and admin console remain the source of truth.
+     matrix, agent admins, and admin console remain the source of truth.
    - Adds a call service: create call/room, invite participants, issue
      participant tokens, handle accept/decline/leave, track presence, accept
      LiveKit webhooks, persist call records/transcripts.

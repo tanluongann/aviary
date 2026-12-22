@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// End-to-end checks against a deployed Aviary, run as a deployment service account.
+// End-to-end checks against a deployed Aviary, run with a deployment admin token.
 //
 //   node e2e/production.mjs                     # everything that touches no agent
 //   node e2e/production.mjs --turns dusk      # also the cases that start a real turn on that agent
@@ -9,12 +9,13 @@
 //     # also reads the second agent's own hub record, so the joke is proven to come from it.
 //   AVIARY_E2E_BASE=https://aviary.example.com node e2e/production.mjs
 //
-// The token comes from AVIARY_SERVICE_ACCOUNT_TOKEN or ~/.config/aviary/service-account.json and is
+// The token comes from AVIARY_ADMIN_TOKEN (or legacy AVIARY_SERVICE_ACCOUNT_TOKEN) or the local
+// ~/.config/aviary/service-account.json and is
 // never printed. Temporary edges — and, for the standard edge, one temporary peer — are removed in
 // `finally`, and the last check proves the policy is exactly what it was before the run.
 //
-// What this cannot cover: anything that needs a signed-in person (the window, the console). A service
-// account is an agent principal by design, so those doors answer 403 here, and that is tested.
+// What this cannot cover: the browser window itself (it needs a signed-in person). The token belongs
+// to an agent admin, so the administration API is opened with it and tested here.
 
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -41,12 +42,12 @@ if (files && (files.length !== 2 || files.some((id) => !SLUG.test(id)) || files[
 }
 const credentialPath = join(homedir(), ".config/aviary/service-account.json");
 const credential = existsSync(credentialPath) ? JSON.parse(readFileSync(credentialPath, "utf8")) : {};
-const token = process.env.AVIARY_SERVICE_ACCOUNT_TOKEN ?? credential.token;
+const token = process.env.AVIARY_ADMIN_TOKEN ?? process.env.AVIARY_SERVICE_ACCOUNT_TOKEN ?? credential.token;
 const BASE = (process.env.AVIARY_E2E_BASE ?? credential.bridge ?? "https://aviary.example.com").replace(/\/$/, "");
 const HUMAN = process.env.AVIARY_E2E_HUMAN ?? "avery";
 const TURN_TIMEOUT = Number(process.env.AVIARY_E2E_TURN_TIMEOUT ?? 180000);
 if (!token) {
-  console.error("no service-account token: set AVIARY_SERVICE_ACCOUNT_TOKEN or create ~/.config/aviary/service-account.json");
+  console.error("no admin token: set AVIARY_ADMIN_TOKEN or create ~/.config/aviary/service-account.json");
   process.exit(2);
 }
 
@@ -216,7 +217,7 @@ const ME = "aviary-ops";
 const PEER = `e2e_peer_${run}`;
 const peerToken = randomBytes(24).toString("hex");
 const BASIS = `e2e ${run}: removed when the run ends`;
-// Every edge the run may add. The peer is the test's own agent; the service account's own edge exists
+// Every edge the run may add. The peer is the test's own agent; the admin token account's own edge exists
 // only for the --turns target, whose case is about that account sending by itself.
 const LIVE_TARGETS = [...new Set([turnAt, relay?.[0], ...(files ?? [])].filter(Boolean))];
 const TEMP_EDITS = () => [
@@ -281,7 +282,7 @@ try {
       check(refused.status === 401, `${path} answered ${refused.status} signed out`);
     }
   });
-  await test("a bearer that names no service account is refused", async () => {
+  await test("a bearer that names no agent admin is refused", async () => {
     const stranger = await call("GET", "/api/admin/a2a/console", { bearer: `avr_${randomBytes(32).toString("hex")}` });
     check(stranger.status === 403, `expected 403, got ${stranger.status}`);
   });
@@ -305,21 +306,21 @@ try {
   });
 
   section(`Administration as ${ME}`);
-  await test("the guide names the caller and its limits", async () => {
+  await test("the guide names the caller and its powers", async () => {
     const guide = await call("GET", "/api/admin");
     check(guide.status === 200, `answered ${guide.status}`);
     const { principal, may, mayNot, endpoints } = guide.json;
-    check(principal?.id === ME && principal.serviceAccount === true, `principal is ${JSON.stringify(principal)}`);
-    check(Array.isArray(may) && may.length > 0 && Array.isArray(mayNot) && mayNot.length > 0, "the guide lists neither powers nor limits");
+    check(principal?.id === ME && principal.admin === true, `principal is ${JSON.stringify(principal)}`);
+    check(Array.isArray(may) && may.length > 0 && Array.isArray(mayNot) && mayNot.length === 0, "the guide lists no powers, or still claims a human-only limit");
     check(endpoints?.policy && endpoints?.console, "the guide names no policy or console endpoint");
-    return `${principal.trust} · may ${may.length} · may not ${mayNot.length}`;
+    return `${principal.trust} · may ${may.length}`;
   });
-  await test("agents, including the deployment service account as a row", async () => {
+  await test("agents, including the deployment admin token as a row", async () => {
     const roster = await call("GET", "/api/admin/agents");
     const listed = roster.json.agents ?? [];
     check(listed.every((agent) => agent.status === "active"), "an agent is not active");
     const self = listed.find((agent) => agent.id === ME);
-    check(self?.serviceAccount === true, `${ME} is not listed as a service account`);
+    check(self?.admin === true, `${ME} is not listed as an admin`);
     return `${listed.length} agent(s) · ${listed.map((agent) => agent.source).filter((s, i, all) => all.indexOf(s) === i).join("/")}`;
   });
   await test("the console reports the channel, the matrix and who is online", async () => {
@@ -365,20 +366,28 @@ try {
     await patchPolicy({ cell: { ...pair, access: false } });
     check(stable(await getPolicy()) === stable(before), "removing the cell did not restore the policy");
   });
-  await test("what is a person's decision stays closed to a service account", async () => {
-    const doors = [
-      ["POST", "/api/admin/people", { id: `e2e-${run}`, name: "e2e" }],
-      ["PATCH", `/api/admin/agents/${agents[0]}`, { serviceAccount: true }],
-      ["PATCH", `/api/admin/agents/${ME}`, { serviceAccount: false }],
-      ["POST", `/api/admin/people/${HUMAN}/passkey-link`, {}],
-    ];
-    const answered = [];
-    for (const [method, path, body] of doors) {
-      const result = await call(method, path, { body });
-      check(result.status === 403, `${method} ${path} answered ${result.status} (expected 403)`);
-      answered.push(result.status);
+  await test("an agent admin manages people and agents, and cleans up after itself", async () => {
+    const madePerson = await call("POST", "/api/admin/people", { body: { id: `e2e-${run}`, name: "e2e" } });
+    check(madePerson.status === 201, `POST people answered ${madePerson.status}: ${clip(madePerson.text, 200)}`);
+    try {
+      const renamed = await call("PATCH", `/api/admin/people/e2e-${run}`, { body: { name: "e2e renamed" } });
+      check(renamed.status === 200 && renamed.json?.person?.name === "e2e renamed", `PATCH person answered ${renamed.status}`);
+    } finally {
+      const removedPerson = await call("DELETE", `/api/admin/people/e2e-${run}`);
+      check(removedPerson.status === 200, `DELETE person answered ${removedPerson.status}`);
     }
-    return `${doors.length} door(s) at 403`;
+    const madeAgent = await call("POST", "/api/admin/agents", { body: { id: `e2e-${run}`, name: "e2e agent" } });
+    check(madeAgent.status === 201, `POST agent answered ${madeAgent.status}: ${clip(madeAgent.text, 200)}`);
+    try {
+      const promoted = await call("PATCH", `/api/admin/agents/e2e-${run}`, { body: { admin: true } });
+      check(promoted.status === 200 && promoted.json?.agent?.admin === true, `PATCH admin answered ${promoted.status}`);
+      const demoted = await call("PATCH", `/api/admin/agents/e2e-${run}`, { body: { admin: false } });
+      check(demoted.status === 200 && demoted.json?.agent?.admin === false, `PATCH admin false answered ${demoted.status}`);
+    } finally {
+      const removedAgent = await call("DELETE", `/api/admin/agents/e2e-${run}`);
+      check(removedAgent.status === 200, `DELETE agent answered ${removedAgent.status}`);
+    }
+    return "person created, renamed, removed; agent admin toggled and removed";
   });
 
   section("The hub, as a principal with no cell of its own");
@@ -390,7 +399,7 @@ try {
   });
   await test("the directory gives every participant a yes or a reason", async () => {
     const directory = await call("GET", "/api/a2a/runtime/directory");
-    check(directory.status === 200 && directory.json?.self?.id === ME && directory.json?.self?.serviceAccount === true, "the directory does not name the caller as a service account");
+    check(directory.status === 200 && directory.json?.self?.id === ME && directory.json?.self?.admin === true, "the directory does not name the caller as an admin");
     for (const agent of directory.json.agents ?? []) check(typeof agent.canMessage === "boolean" && (agent.canMessage || agent.reason), `${agent.id} has neither a yes nor a reason`);
     for (const human of directory.json.humans ?? []) check(typeof human.canMessage === "boolean" && (human.canMessage || human.reason), `${human.id} has neither a yes nor a reason`);
     return `${directory.json.agents.length} agent(s), ${directory.json.humans.length} human(s)`;
@@ -497,7 +506,7 @@ try {
     { enabled: Boolean(turnAt), needs: "--turns <agent>" },
   );
   await test(
-    "the service account's own send reaches the agent",
+    "the admin account's own send reaches the agent",
     async () => {
       const sent = await call("POST", "/api/a2a/runtime/messages", { body: { to: turnAt, text: ask(), purpose: `e2e-${run}`, clientId: `e2e-${run}-ops` } });
       check(sent.status === 202, `expected 202, got ${sent.status} ${clip(sent.text, 200)}`);
@@ -516,7 +525,7 @@ try {
     },
   );
 
-  /** Upload a file as the service account and return the object reference a message carries. */
+  /** Upload a file as the deployment admin account and return the object reference a message carries. */
   const upload = async (name, text) => {
     const bytes = Buffer.from(text);
     const ticket = await call("POST", "/api/a2a/runtime/uploads", { body: { name, mime: "text/plain", size: bytes.length, sha256: sha256(text) } });
@@ -575,7 +584,7 @@ try {
     {
       enabled: Boolean(turnAt),
       needs: "--turns <agent>",
-      // The sender here is the service account, whose id carries a hyphen that an older fleet plugin refuses.
+      // The sender here is the admin account, whose id carries a hyphen that an older fleet plugin refuses.
       known: (error) => /unsupported sender id/.test(String(error?.message)),
     },
   );

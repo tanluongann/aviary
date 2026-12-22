@@ -9,12 +9,12 @@ export interface RuntimeTokenRecord {
   revokedAt: string | null;
 }
 
-/** A deployment token account: no runtime, named by its token hash; its trust is console-managed. */
-export interface ServiceAccountRecord {
+/** A deployment admin token: an agent principal with the admin role and no runtime. */
+export interface DeploymentAdminRecord {
   agent: string;
-  runtime: "service";
+  runtime: "admin";
   hash: string;
-  serviceAccount: true;
+  admin: true;
 }
 
 export function tokensPath(): string;
@@ -26,10 +26,10 @@ export function issueToken(options: {
   now?: Date;
 }): { token: string; record: RuntimeTokenRecord };
 export function verifyToken(token: string | undefined, path?: string): RuntimeTokenRecord | undefined;
-export function readServiceAccounts(raw?: string | undefined): ServiceAccountRecord[];
+export function readDeploymentAdmins(raw?: string | undefined): DeploymentAdminRecord[];
 export function authenticateToken(
   token: string | undefined,
-  options?: { path?: string; serviceAccounts?: ServiceAccountRecord[] },
-): RuntimeTokenRecord | ServiceAccountRecord | undefined;
+  options?: { path?: string; admins?: DeploymentAdminRecord[] },
+): RuntimeTokenRecord | DeploymentAdminRecord | undefined;
 export function revokeTokens(agent: string, path?: string, now?: Date): number;
 export function listTokens(path?: string): Array<Omit<RuntimeTokenRecord, "hash">>;

@@ -19,7 +19,7 @@ import {
   getA2AConsole,
   listAgents,
   removeAgent,
-  setAgentServiceAccount,
+  setAgentAdmin,
   setAgentStatus,
   updateAgentProfile,
 } from "../lib/admin";
@@ -59,7 +59,7 @@ interface RosterRow {
   status: "active" | "disabled";
   runtimes: AdminRuntime[];
   enrollment?: AdminEnrollmentState;
-  serviceAccount?: boolean;
+  admin?: boolean;
   deploymentToken?: boolean;
   online?: boolean;
   profile?: AgentProfile;
@@ -196,7 +196,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
         status: agent.status,
         runtimes: agent.runtimes,
         ...(agent.enrollment ? { enrollment: agent.enrollment } : {}),
-        ...(agent.serviceAccount ? { serviceAccount: true } : {}),
+        ...(agent.admin ? { admin: true } : {}),
         ...(agent.deploymentToken ? { deploymentToken: true } : {}),
         ...(agent.profile ? { profile: agent.profile } : {}),
         ...(fleetEntry ? { online: fleetEntry.online, ...(fleetEntry.profile ? { profile: fleetEntry.profile } : {}) } : {}),
@@ -344,10 +344,10 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
     }
   };
 
-  const setTrust = (serviceAccount: boolean) =>
+  const setAdmin = (admin: boolean) =>
     run(async () => {
-      if (selected) await setAgentServiceAccount(selected.id, serviceAccount);
-    }, serviceAccount ? "service account granted" : "service account revoked");
+      if (selected) await setAgentAdmin(selected.id, admin);
+    }, admin ? "agent admin granted" : "agent admin revoked");
 
   const setActive = (active: boolean) =>
     run(async () => {
@@ -481,12 +481,13 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                       hue: row.hue,
                       image: row.avatar,
                       presence: presenceOf(row),
+                      admin: row.admin,
                     }}
                     title={row.name}
                     subtitle={`${row.id}${row.profile?.role ? ` · ${row.profile.role}` : ""}`}
                     badges={
                       <>
-                        {row.serviceAccount && <AdminBadge tone="accent">service account</AdminBadge>}
+                        {row.admin && <AdminBadge tone="accent">admin</AdminBadge>}
                         <AdminBadge tone={state.tone}>{state.text}</AdminBadge>
                       </>
                     }
@@ -512,6 +513,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                   hue: selected.hue,
                   image: selected.avatar,
                   presence: presenceOf(selected),
+                  admin: selected.admin,
                 }}
                 title={selected.name}
                 meta={
@@ -530,7 +532,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                 badges={
                   <>
                     <AdminBadge tone={runtimeLabel(selected).tone}>{runtimeLabel(selected).text}</AdminBadge>
-                    {selected.serviceAccount && <AdminBadge tone="accent">service account</AdminBadge>}
+                    {selected.admin && <AdminBadge tone="accent">tenant admin</AdminBadge>}
                   </>
                 }
               />
@@ -614,7 +616,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                 icon="cpu"
                 description={
                   selected.deploymentToken
-                    ? "This account is named by the deployment's service-account token. It has no runtime."
+                    ? "This account is named by the deployment's admin token. It has no runtime."
                     : selected.source === "deployment"
                       ? "This agent is declared in the deployment roster; its runtime is managed by the deployment."
                       : "The harness plugin dials out and keeps one runtime channel to Aviary."
@@ -677,7 +679,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                 ) : (
                   <p className="settings-hint">
                     {selected.deploymentToken
-                      ? "Trust for this account is the service account switch below."
+                      ? "Admin access for this account is the admin switch below."
                       : "Runtime status is shown on its avatar and badges."}
                   </p>
                 )}
@@ -742,17 +744,17 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
               )}
 
               <AdminSection
-                title="service account"
+                title="admin access"
                 icon="key"
-                description="A trusted agent administers Aviary through the admin API with the token it already holds: it sets access & interests, profiles, agents and grants. People, sign-in links and this trust switch stay with human administrators."
+                description="An agent admin holds the tenant admin role and manages Aviary through the console or the admin API with the token it already holds: people, agents, access & interests, profiles and grants. Human and agent admins have the same powers."
               >
                 <SwitchRow
-                  label={`${selected.name} is a service account`}
-                  checked={Boolean(selected.serviceAccount)}
+                  label={`${selected.name} is an admin`}
+                  checked={Boolean(selected.admin)}
                   disabled={busy || selected.status === "disabled"}
-                  onChange={(next) => void setTrust(next)}
-                  ariaLabel={`${selected.name} is a service account`}
-                  testId="agent-service-account"
+                  onChange={(next) => void setAdmin(next)}
+                  ariaLabel={`${selected.name} is an admin`}
+                  testId="agent-admin"
                 />
               </AdminSection>
 
@@ -811,7 +813,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                 ) : (
                   <p className="settings-hint">
                     {selected.deploymentToken
-                      ? "This account comes from the deployment's service-account token. Disable it here, or remove it from the deployment configuration."
+                      ? "This account comes from the deployment's admin token. Disable it here, or remove it from the deployment configuration."
                       : "This agent comes from the deployment roster. Disable it here, or remove it from the deployment roster."}
                   </p>
                 )}

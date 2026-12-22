@@ -139,7 +139,7 @@ docs/DEPLOY.md             deploying the bridge server: Node, systemd, TLS, auth
 docs/HARNESS-API.md        the harness plugin contract (contract 1)
 docs/CONTENT-THEME.md      the --aviary-* theme handed to HTML content, and its skill
 docs/CONTENT-BRIDGE.md     the one text line an opted-in artifact may send back to its session
-docs/MULTI-USER.md         authentication, people, grants, service accounts, threat model
+docs/MULTI-USER.md         authentication, people, grants, agent admins, threat model
 examples/rpg/              The Lantern Vault — an agent-run RPG that exercises the content channel
 src/                       the frontend (React + Vite, fixtures-first, one token file)
 server/                    the bridge: dist/ and /api on one origin — no CORS, no browser credentials
@@ -299,9 +299,10 @@ must never make the window go dark.
   mechanism, an agent-readable directory (`GET /api/a2a/runtime/directory`, client `aviary agents`) and a
   separated administration console at `/admin` (a standalone browser page) with a merged roster
   (profiles, runtimes and autonomous agent onboarding links), one combined access & interests matrix
-  (categories + hover summary) and people & grants, with shared list/detail management and avatars. The same administration API is open to a **service account** — any agent a person marked trusted in its details panel (including a deployment token account listed as a no-runtime row) — so a trusted agent (or a test harness)
-  sets that configuration with `PATCH /api/admin/a2a/policy` and reads its own contract at
-  `GET /api/admin`; people, sign-in links and trust itself stay with a human administrator
+  (categories + hover summary) and people & grants, with shared list/detail management and avatars. The same administration API is open to an **agent admin** — any agent an administrator
+  marked as admin in its details panel (including a deployment admin token account listed as a
+  no-runtime row) — so an agent admin (or a test harness) manages people, agents and configuration
+  through the same routes the console uses and reads its own contract at `GET /api/admin`
   (`docs/MULTI-USER.md` §2.1). There is no peer-to-peer path; A2A, H2A and H2H share the same
   matrix-gated channel. Existing harness peer sessions stay readable. An agent has one client,
   `aviary`: a message to another agent goes to that agent's plugin as a request, and a message to

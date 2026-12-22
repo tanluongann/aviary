@@ -18,7 +18,7 @@ Usage:
   aviary threads [--limit N] | aviary cancel <request-id>
   aviary sessions [--json]           # this agent's conversations: with agents by sender and purpose
   aviary admin                       # the administration guide: who this agent is and what it may set
-  aviary admin <METHOD> /api/admin/… [--data JSON | --body-file FILE]   # a service account only
+  aviary admin <METHOD> /api/admin/… [--data JSON | --body-file FILE]   # an agent admin only
 
 Exit codes, which callers rely on: 0 done (a send is accepted, a wait ended in `completed`); 2
 accepted but not finished when `--timeout` ran out; 3 ended without an answer (a 403/409 answer, a
@@ -259,7 +259,7 @@ def main() -> None:
     p = sub.add_parser("cancel", help="withdraw a request you sent, or give up one you received")
     p.add_argument("requestId")
 
-    p = sub.add_parser("admin", help="the administration API (a service account only)")
+    p = sub.add_parser("admin", help="the administration API (an agent admin only)")
     p.add_argument("method", nargs="?", default=None, help="GET (default), POST, PUT, PATCH or DELETE")
     p.add_argument("path", nargs="?", default=None, help="an /api/admin/… path; the guide when omitted")
     p.add_argument("--data", default=None, help="the JSON body of the request")
@@ -444,8 +444,8 @@ def main() -> None:
             print_request(request_json("POST", f"/a2a/requests/{args.requestId}/cancel", {}, url))
             return
         if args.cmd == "admin":
-            # The hub decides, with the runtime token this client never sees, whether the agent is a
-            # service account. Bare `admin` reads the guide; otherwise a method and an /api/admin path.
+            # The hub decides, with the runtime token this client never sees, whether the agent holds
+            # the tenant admin role. Bare `admin` reads the guide; otherwise a method and an /api/admin path.
             methods = ("GET", "POST", "PUT", "PATCH", "DELETE")
             method = (args.method or "GET").upper()
             if method not in methods:
@@ -470,7 +470,7 @@ def main() -> None:
             payload = request_json("POST", "/a2a/admin", request, url)
             if method == "GET" and path == "/api/admin" and not args.json:
                 who = payload.get("principal") if isinstance(payload.get("principal"), dict) else {}
-                trust = f"service account ({who.get('trust', 'granted')})" if who.get("serviceAccount") else who.get("role", "?")
+                trust = f"agent admin ({who.get('trust', 'granted')})" if who.get("admin") else who.get("role", "?")
                 print(f"{who.get('kind', '?')}:{who.get('id', '?')} — {trust}")
                 for line in payload.get("may") or []:
                     print(f"may: {line}")

@@ -95,7 +95,7 @@ export interface AdminAgent {
   hue?: number;
   status: "active" | "disabled";
   source: "registry";
-  serviceAccount?: boolean;
+  admin?: boolean;
   runtimes: PublicRuntime[];
   enrollment?: AdminEnrollmentState;
 }
@@ -167,14 +167,14 @@ export interface ControlPlane {
   }): Grant | undefined;
   removeGrant(input: { agentId: string; principalId: string; grantedBy?: string }): boolean;
   createAgent(input: { id: string; name: string; hue?: number; createdBy?: string }): AgentRecord;
-  setServiceAccount(input: {
+  setAgentAdmin(input: {
     agentId: string;
-    serviceAccount: boolean;
+    admin: boolean;
     actor?: string;
     allowExternal?: boolean;
     name?: string;
-  }): { agent: Partial<AgentRecord> & { id: string; serviceAccount: boolean }; changed: boolean };
-  agentServiceAccount(agentId: string): boolean | undefined;
+  }): { agent: Partial<AgentRecord> & { id: string; admin: boolean }; changed: boolean };
+  agentAdmin(agentId: string): boolean | undefined;
   agentStatus(agentId: string): "active" | "disabled";
   disabledAgentIds(): string[];
   setAgentStatus(input: {

@@ -2,7 +2,7 @@
 // a yes/no edge — switching it on is the admin's approval — and interests are the topics the row expects
 // from the column for proactive sharing. Edits apply automatically (the toggle immediately, text
 // fields after a short pause or on blur). Each one is a targeted PATCH the server applies to the
-// stored policy, so the window holds no cell logic of its own — a service account edits the same
+// stored policy, so the window holds no cell logic of its own — an agent admin edits the same
 // edge through the same code. Hovering a cell shows its full summary.
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type { A2AConsole, A2APolicy, A2APolicyPatch, A2ASharingCell } from "../types";

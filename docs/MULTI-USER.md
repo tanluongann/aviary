@@ -75,12 +75,12 @@ and command for the profile it installed into. The agent's console row now carri
 presence dot (green reachable / red disconnected), and the agents page scrolls its list and detail
 pane independently.
 
-**2026-12-22: agent lifecycle and onboarding UI.** A human administrator can disable or re-enable
-any agent from its console details panel (`PATCH /api/admin/agents/:id {status}`, human-only).
+**2026-12-22: agent lifecycle and onboarding UI.** An administrator (human or agent) can disable or
+re-enable any agent from its console details panel (`PATCH /api/admin/agents/:id {status}`).
 A disabled agent stays in the console with its identity and grants but disappears from the client
 tree, readiness, directory and matrix; its runtime channel socket closes, its runtime tokens are
-refused, and its service-account authority is suspended until re-enabled. Removing
-(`DELETE /api/admin/agents/:id`, human-only) is for registry agents only: it deletes the registry
+refused, and its admin authority is suspended until re-enabled. Removing
+(`DELETE /api/admin/agents/:id`) is for registry agents only: it deletes the registry
 identity, principal, grants, runtimes, enrollment links and roster profile and revokes runtime
 tokens. Deployment roster and deployment token agents are disable-only because the deployment owns
 their definitions. The onboarding card is separate from runtime, shows a visible phase checklist
@@ -92,7 +92,7 @@ may message it and what each peer expects from it), including channel-off and re
 an action to open the full matrix. The Users section mirrors the same grammar: a person's details
 carry the same from/to matrix slices, a link-style sign-in card (with copy-link fallback), agent
 access grants, and a status & removal card — active/disabled via a switch and removal with inline
-confirmation (`PATCH`/`DELETE /api/admin/people/:id`, human-admin only). Removing a person deletes
+confirmation (`PATCH`/`DELETE /api/admin/people/:id`). Removing a person deletes
 their grants, sign-in sessions and notes; the last active admin cannot be disabled or removed.
 
 **2026-12-10: identity moved into Aviary (Better Auth).** The primary human provider is now
@@ -253,56 +253,58 @@ only if Aviary is offered to a second fleet.
 This adds one axis to SPEC §2.7: deployment administration (`role`) is separate from per-agent
 administration (`admin` cap). The grant vocabulary itself is unchanged.
 
-### 2.1 Service accounts: the administration API is open to trusted agents
+### 2.1 Agent admins: one admin role, human or agent
 
-**2026-12-18.** *"We need the admin to be controllable by agent (service accounts); trusted agents
-will be setting the config. That would help with testing too."* The administration API is not only a
-person's console any more. A **service account** is an agent principal that holds the deployment
-`admin` role; it authenticates with the token it already has and calls `/api/admin/*` with
-`Authorization: Bearer <token>`. There is no second auth system — it is the same principal, the same
-role and the same `requireAdmin()` the console uses.
+**2026-12-18; merged 2026-12-22.** *"We need the admin to be controllable by agent (service accounts);
+trusted agents will be setting the config. That would help with testing too."* Then: *"Actually we WANT
+that admins (agent or human) are able to manage users and agents.... Not all agents will be admins,
+likely only one. But it can be toggled in the console without the need for a service account
+separately, right?"* There is one deployment `admin` role, not two concepts. A human holding it signs
+in to the console; an agent holding it is an **agent admin** — it authenticates with the token it
+already has and calls `/api/admin/*` with `Authorization: Bearer <token>`. There is no second auth
+system: it is the same principal, the same role and the same `requireAdmin()` the console uses, with
+the same powers.
 
-**One trust switch, in the agent's details panel, for every agent.** A human administrator ticks
-*service account* on any agent row — a registry agent created in the console, an agent declared by the
-deployment roster, or a deployment token account. The switch sets that agent principal's `admin` role
-(creating the principal on first toggle for an agent that has no registry record). The audit line
-names the person (`agent.service_account.grant` / `.revoke`).
+**One admin switch, in the agent's details panel, for every agent.** Any administrator — human or
+agent — ticks *admin* on any agent row: a registry agent created in the console, an agent declared by
+the deployment roster, or a deployment admin token account. The switch sets that agent principal's
+`admin` role (creating the principal on first toggle for an agent that has no registry record). The
+audit line names the actor (`agent.admin.grant` / `.revoke`). The console also marks an admin
+visually: a small key badge on the avatar, a `tenant admin`/`admin` badge beside the name, and the
+same mark on a human admin in the Users list.
 
-A **deployment token account** is still named by **token hash** in the environment
-(`AVIARY_SERVICE_ACCOUNTS=<id>=<sha256>,…`) — it has no runtime and no harness, the shape for an ops
-agent or a test harness — but it appears in the console as an agent row like any other and its trust
-is toggled there too. The environment supplies the credential hash; revoking through the console
-records that decision in the control plane so the token stops opening `/api/admin/*` without editing
-the deployment. The token of a deployment account never appears in configuration, a repository or an
-audit line: only its SHA-256 does, exactly like runtime tokens and external peers. An id that already
-names a real agent or a person is refused outright, so a deployment account can never shadow one. A
-malformed list names no account and is reported at startup — it fails closed.
+A **deployment admin token account** is still named by **token hash** in the environment
+(`AVIARY_ADMIN_TOKENS=<id>=<sha256>,…`; the legacy `AVIARY_SERVICE_ACCOUNTS` name is still read) — it
+has no runtime and no harness, the shape for an ops agent or a test harness — but it appears in the
+console as an agent row like any other and its admin role is toggled there too. The environment
+supplies the credential hash; revoking through the console records that decision in the control plane
+so the token stops opening `/api/admin/*` without editing the deployment. The token never appears in
+configuration, a repository or an audit line: only its SHA-256 does, exactly like runtime tokens and
+external peers. An id that already names a real agent or a person is refused outright, so a deployment
+account can never shadow one. A malformed list names no account and is reported at startup — it fails
+closed.
 
-**What a service account may set** is configuration: the access & interests matrix (the channel, the
-never-share topics, cells addressed by their participants), roster profiles, agents, enrollment links,
-runtimes and the grants that say which people may open, message, approve or manage each agent.
+**What an admin may do — human or agent — is the same.** Configuration: the access & interests matrix
+(the channel, the never-share topics, cells addressed by their participants), roster profiles, agents
+(create, enroll, accept/dismiss/disable runtimes, disable/re-enable, remove registry agents), and the
+grants that say which people may open, message, approve or manage each agent. Identity and people:
+create, change or remove people and their roles or status, and mint one-time sign-in links. Roles:
+grant or revoke any agent's admin role, including its own. The one safeguard is the last active
+admin: it cannot be demoted, disabled or removed, whether that admin is a person or an agent.
 
-**What stays with a human administrator** is identity and trust: creating people or changing a
-person's role or status, minting a sign-in link, and granting or revoking a service account —
-*including its own*. The reason is concrete: `POST /api/admin/people/:id/passkey-link` returns a
-one-time sign-in link, so a service account that could call it could become a human session and act
-under that person's name in the audit; and one that could change its own role could regain trust right
-after being demoted. A refused call is `403 a human administrator must do this`.
-
-Every administration write is audited, and a service account is named as `agent:<id>` so a person's
+Every administration write is audited, and an agent admin is named as `agent:<id>` so a person's
 actions and an agent's never blur.
 
 The same design is what makes it useful for tests: a test harness creates a registry agent, is granted
-trust (or is named in the environment), and configures the deployment through the same API an
+the admin role (or is named in the environment), and manages the deployment through the same API an
 operator's window uses. On the agent side the token also speaks on `/api/a2a/runtime/*` as its own
 principal, so a harness can drive the channel without borrowing a fleet agent's token.
 
-**Reading the contract.** `GET /api/admin` answers with the guide: who the caller is, what it may and
-may not set, and every route. An agent's directory carries `self.serviceAccount: true` when it is one.
-Through the harness plugin the same is one hop away: `POST /a2a/admin {method, path, body}` forwards
-to `/api/admin/*` only, with the plugin's token; the client is `aviary admin` (the guide) and
-`aviary admin <METHOD> /api/admin/… --data JSON`.
-
+**Reading the contract.** `GET /api/admin` answers with the guide: who the caller is (`principal.admin:
+true` and `trust` for an agent admin), every power, and every route. An agent's directory carries
+`self.admin: true` when it holds the role. Through the harness plugin the same is one hop away:
+`POST /a2a/admin {method, path, body}` forwards to `/api/admin/*` only, with the plugin's token; the
+client is `aviary admin` (the guide) and `aviary admin <METHOD> /api/admin/… --data JSON`.
 ---
 
 ## 3. Human authentication
@@ -511,16 +513,14 @@ Notes:
 | `POST /api/approvals/:id` | session | `decide` |
 | `GET/POST /api/members`, invites, disable | session | role `admin` |
 | `GET /api/audit` | session | role `admin` |
-| `GET /api/admin` | session, or a service account's bearer | role `admin` — the guide |
-| `GET/PUT/PATCH /api/admin/a2a/policy`, `/api/admin/a2a/roster…`, `/api/admin/a2a/console` | session, or bearer | role `admin` — configuration |
-| `GET/POST /api/admin/agents`, `…/enrollments`, `POST /api/admin/runtimes/:id/…` | session, or bearer | role `admin` — configuration |
-| `GET /api/admin/people`, `PUT/DELETE /api/admin/agents/:id/grants/:principalId` | session, or bearer | role `admin` — configuration |
-| `POST/PATCH /api/admin/people…`, `…/passkey-link` | **session only** | role `admin`, a person: identity |
-| `PATCH /api/admin/agents/:id {serviceAccount}` | **session only** | role `admin`, a person: trust |
+| `GET /api/admin` | session, or an agent admin's bearer | role `admin` — the guide |
+| `GET/PUT/PATCH /api/admin/a2a/policy`, `/api/admin/a2a/roster…`, `/api/admin/a2a/console` | session, or agent admin bearer | role `admin` — configuration |
+| `GET/POST /api/admin/agents`, `…/enrollments`, `POST /api/admin/runtimes/:id/…`, `PATCH|DELETE /api/admin/agents/:id` | session, or agent admin bearer | role `admin` — agents |
+| `GET/POST/PATCH/DELETE /api/admin/people…`, `…/passkey-link`, `PUT/DELETE /api/admin/agents/:id/grants/:principalId` | session, or agent admin bearer | role `admin` — people and grants |
 | `POST /api/enroll`, `POST /api/runtimes/:id/renew` | mTLS + runtime secret | runtime |
 
-On `/api/admin/*` a bearer that names no service account is `403` before any session is considered, so
-a stale token never borrows a signed-in person's authority. A bearer on any other `/api/*` route is
+On `/api/admin/*` a bearer that names no agent admin is `403` before any session is considered, so a
+stale token never borrows a signed-in person's authority. A bearer on any other `/api/*` route is
 still a session-less request.
 
 - No session → `401` JSON for `/api/*`; an HTML navigation gets a 302 to login.

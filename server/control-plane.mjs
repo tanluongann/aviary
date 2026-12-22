@@ -274,17 +274,29 @@ export function createControlPlane({
     return principal;
   };
 
+  /** Active tenant admins, human or agent (a disabled agent is suspended and does not count). */
+  const activeAdminCount = (state) => {
+    const disabled = new Set([
+      ...state.agents.filter((agent) => agent.status === "disabled").map((agent) => agent.id),
+      ...Object.entries(state.agentStates ?? {})
+        .filter(([, entry]) => entry?.status === "disabled")
+        .map(([id]) => id),
+    ]);
+    return state.principals.filter((entry) => {
+      if (entry.role !== "admin" || entry.status !== "active") return false;
+      if (entry.kind === "user") return true;
+      return entry.kind === "agent" && !disabled.has(entry.id);
+    }).length;
+  };
+
   /** Delete a person, their grants and their sessions; the last active admin cannot be removed. */
   const removePerson = ({ principalId, actor = "admin" }) => {
     const state = read();
     const index = state.principals.findIndex((entry) => entry.id === principalId && entry.kind === "user");
     if (index < 0) throw Object.assign(new Error("no such person"), { status: 404 });
     const person = state.principals[index];
-    if (person.role === "admin" && person.status === "active") {
-      const activeAdmins = state.principals.filter(
-        (entry) => entry.kind === "user" && entry.role === "admin" && entry.status === "active",
-      );
-      if (activeAdmins.length <= 1) throw Object.assign(new Error("this is the last active admin"), { status: 400 });
+    if (person.role === "admin" && person.status === "active" && activeAdminCount(state) <= 1) {
+      throw Object.assign(new Error("this is the last active admin"), { status: 400 });
     }
     state.principals.splice(index, 1);
     state.grants = state.grants.filter((grant) => grant.principalId !== principalId);
@@ -402,31 +414,33 @@ export function createControlPlane({
   };
 
   /**
-   * A service account is an agent principal that holds the deployment administrator role: its runtime
-   * token may call the administration API. Every agent can carry the flag — a registry agent created
-   * in the console or an agent declared by the deployment roster. A deployment agent has no registry
-   * record here, so a principal is created the first time a human decides its trust; the deployment
-   * roster stays untouched.
+   * An admin agent is an agent principal holding the deployment `admin` role — the same role a human
+   * administrator holds, with the same powers. Every agent can carry it: a registry agent created in
+   * the console, an agent declared by the deployment roster, or a deployment admin token account. A
+   * deployment agent has no registry record here, so its principal is created the first time an
+   * administrator toggles the bit; the deployment roster stays untouched.
    */
-  const isServiceAccount = (state, agentId) => {
+  const isAgentAdmin = (state, agentId) => {
     const principal = state.principals.find((entry) => entry.id === agentId && entry.kind === "agent");
-    return principal?.status === "active" && principal.role === "admin";
+    return agentStatusIn(state, agentId) === "active" && principal?.status === "active" && principal.role === "admin";
   };
 
-  /** The console's trust bit, or undefined when this id has never had a principal recorded here. */
-  const agentServiceAccount = (agentId) => {
+  /** The console's admin bit, or undefined when this id has never had a principal recorded here. */
+  const agentAdmin = (agentId) => {
     const state = read();
     const principal = state.principals.find((entry) => entry.id === agentId && entry.kind === "agent");
-    return principal ? principal.status === "active" && principal.role === "admin" : undefined;
+    return principal
+      ? agentStatusIn(state, agentId) === "active" && principal.status === "active" && principal.role === "admin"
+      : undefined;
   };
 
-  /** Grant or revoke an agent's service account; the audit line names who decided. */
-  const setServiceAccount = ({ agentId, serviceAccount, actor = "admin", allowExternal = false, name }) => {
+  /** Grant or revoke an agent's admin role; the audit line names who decided. */
+  const setAgentAdmin = ({ agentId, admin, actor = "admin", allowExternal = false, name }) => {
     const state = read();
     const agent = state.agents.find((entry) => entry.id === agentId);
     if (!agent && !allowExternal) throw Object.assign(new Error("no such agent"), { status: 404 });
     let principal = state.principals.find((entry) => entry.id === agentId && entry.kind === "agent");
-    const next = serviceAccount === true;
+    const next = admin === true;
     if (!principal) {
       principal = {
         id: agentId,
@@ -438,17 +452,27 @@ export function createControlPlane({
       };
       state.principals.push(principal);
       write(state);
-      audit(next ? "agent.service_account.grant" : "agent.service_account.revoke", String(actor), agentId, {});
-      const summary = agent ? { ...agent, serviceAccount: next } : { id: agentId, ...(name ? { name } : {}), serviceAccount: next };
+      audit(next ? "agent.admin.grant" : "agent.admin.revoke", String(actor), agentId, {});
+      const summary = agent ? { ...agent, admin: next } : { id: agentId, ...(name ? { name } : {}), admin: next };
       return { agent: summary, changed: true };
     }
     const changed = (principal.role === "admin") !== next;
+    if (
+      changed &&
+      !next &&
+      principal.role === "admin" &&
+      principal.status === "active" &&
+      agentStatusIn(state, agentId) === "active" &&
+      activeAdminCount(state) <= 1
+    ) {
+      throw Object.assign(new Error("this is the last active admin"), { status: 400 });
+    }
     if (changed) {
       principal.role = next ? "admin" : "member";
       write(state);
-      audit(next ? "agent.service_account.grant" : "agent.service_account.revoke", String(actor), agentId, {});
+      audit(next ? "agent.admin.grant" : "agent.admin.revoke", String(actor), agentId, {});
     }
-    const summary = agent ? { ...agent, serviceAccount: next } : { id: agentId, ...(name ? { name } : {}), serviceAccount: next };
+    const summary = agent ? { ...agent, admin: next } : { id: agentId, ...(name ? { name } : {}), admin: next };
     return { agent: summary, changed };
   };
 
@@ -476,6 +500,12 @@ export function createControlPlane({
     const next = status === "disabled" ? "disabled" : "active";
     const agent = state.agents.find((entry) => entry.id === agentId);
     if (!agent && !allowExternal) throw Object.assign(new Error("no such agent"), { status: 404 });
+    if (next === "disabled" && agentStatusIn(state, agentId) === "active") {
+      const principal = state.principals.find((entry) => entry.id === agentId && entry.kind === "agent");
+      if (principal?.role === "admin" && principal.status === "active" && activeAdminCount(state) <= 1) {
+        throw Object.assign(new Error("this is the last active admin"), { status: 400 });
+      }
+    }
     if (agent) {
       const changed = agent.status !== next;
       if (changed) {
@@ -510,6 +540,14 @@ export function createControlPlane({
     const state = read();
     const index = state.agents.findIndex((entry) => entry.id === agentId);
     if (index < 0) throw Object.assign(new Error("no such registry agent"), { status: 404 });
+    const principal = state.principals.find((entry) => entry.id === agentId && entry.kind === "agent");
+    if (
+      principal?.role === "admin" &&
+      principal.status === "active" &&
+      activeAdminCount(state) <= 1
+    ) {
+      throw Object.assign(new Error("this is the last active admin"), { status: 400 });
+    }
     const [agent] = state.agents.splice(index, 1);
     state.principals = state.principals.filter((entry) => !(entry.id === agentId && entry.kind === "agent"));
     state.grants = state.grants.filter((grant) => grant.agentId !== agentId);
@@ -562,7 +600,7 @@ export function createControlPlane({
           ...(agent.hue !== undefined ? { hue: agent.hue } : {}),
           status: agent.status,
           source: "registry",
-          serviceAccount: isServiceAccount(state, agent.id),
+          admin: isAgentAdmin(state, agent.id),
           runtimes: state.runtimes.filter((runtime) => runtime.agentId === agent.id).map(publicRuntime),
           ...(enrollment ? { enrollment } : {}),
         };
@@ -851,8 +889,8 @@ export function createControlPlane({
     setGrant,
     removeGrant,
     createAgent,
-    setServiceAccount,
-    agentServiceAccount,
+    setAgentAdmin,
+    agentAdmin,
     agentStatus,
     disabledAgentIds,
     setAgentStatus,

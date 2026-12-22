@@ -10,7 +10,7 @@ import {
   hashToken,
   issueToken,
   listTokens,
-  readServiceAccounts,
+  readDeploymentAdmins,
   revokeTokens,
   verifyToken,
 } from "../server/runtime-tokens.mjs";
@@ -77,53 +77,57 @@ describe("the runtime token store", () => {
   });
 });
 
-describe("deployment service accounts", () => {
+describe("deployment admin tokens", () => {
   it("reads <id>=<sha256> pairs and keeps only the hash, never a usable secret", () => {
     const token = `avr_${"a".repeat(43)}`;
     const hash = hashToken(token);
-    const accounts = readServiceAccounts(`ops=${hash}, tests=${hashToken("avr_other")}`);
+    const accounts = readDeploymentAdmins(`ops=${hash}, tests=${hashToken("avr_other")}`);
     expect(accounts).toEqual([
-      { agent: "ops", runtime: "service", hash, serviceAccount: true },
-      expect.objectContaining({ agent: "tests", runtime: "service", serviceAccount: true }),
+      { agent: "ops", runtime: "admin", hash, admin: true },
+      expect.objectContaining({ agent: "tests", runtime: "admin", admin: true }),
     ]);
     expect(JSON.stringify(accounts)).not.toContain(token);
-    expect(readServiceAccounts("")).toEqual([]);
-    // a deployment names its accounts in the environment, so that is where the default reads; the
-    // machine running the tests may carry its own list, which must not decide this assertion
+    expect(readDeploymentAdmins("")).toEqual([]);
+    // the environment names deployment admins; the test machine's own list must not decide this
+    vi.stubEnv("AVIARY_ADMIN_TOKENS", "");
     vi.stubEnv("AVIARY_SERVICE_ACCOUNTS", "");
-    expect(readServiceAccounts()).toEqual([]);
+    expect(readDeploymentAdmins()).toEqual([]);
+    vi.stubEnv("AVIARY_ADMIN_TOKENS", `ops=${hash}`);
+    expect(readDeploymentAdmins()).toEqual([{ agent: "ops", runtime: "admin", hash, admin: true }]);
+    // the legacy env name still works
+    vi.stubEnv("AVIARY_ADMIN_TOKENS", "");
     vi.stubEnv("AVIARY_SERVICE_ACCOUNTS", `ops=${hash}`);
-    expect(readServiceAccounts()).toEqual([{ agent: "ops", runtime: "service", hash, serviceAccount: true }]);
+    expect(readDeploymentAdmins()).toEqual([{ agent: "ops", runtime: "admin", hash, admin: true }]);
   });
 
   it("fails closed: one malformed entry names no account, and it says so", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
       const hash = hashToken("avr_x");
-      expect(readServiceAccounts(`ops=${hash},Broken Entry`)).toEqual([]);
-      expect(readServiceAccounts(hash)).toEqual([]);
-      expect(readServiceAccounts(`ops=${hash.slice(0, 40)}`)).toEqual([]);
-      expect(readServiceAccounts("ops")).toEqual([]);
-      expect(readServiceAccounts(`__proto__=${hash}`)).toEqual([]);
+      expect(readDeploymentAdmins(`ops=${hash},Broken Entry`)).toEqual([]);
+      expect(readDeploymentAdmins(hash)).toEqual([]);
+      expect(readDeploymentAdmins(`ops=${hash.slice(0, 40)}`)).toEqual([]);
+      expect(readDeploymentAdmins("ops")).toEqual([]);
+      expect(readDeploymentAdmins(`__proto__=${hash}`)).toEqual([]);
       expect(warn).toHaveBeenCalled();
     } finally {
       warn.mockRestore();
     }
   });
 
-  it("authenticates a runtime token or a listed service account by hash, and nothing else", () => {
+  it("authenticates a runtime token or a deployment admin token by hash, and nothing else", () => {
     const path = temp();
     const { token } = issueToken({ agent: "fennel", runtime: "dsh-fennel", path });
     const ops = `avr_${"b".repeat(43)}`;
-    const serviceAccounts = readServiceAccounts(`ops=${hashToken(ops)}`);
-    expect(authenticateToken(token, { path, serviceAccounts })).toMatchObject({ agent: "fennel" });
-    expect(authenticateToken(ops, { path, serviceAccounts })).toMatchObject({ agent: "ops", serviceAccount: true });
-    expect(authenticateToken(`${ops}x`, { path, serviceAccounts })).toBeUndefined();
-    expect(authenticateToken("not-a-token", { path, serviceAccounts })).toBeUndefined();
-    expect(authenticateToken(undefined, { path, serviceAccounts })).toBeUndefined();
-    // a revoked runtime token is not revived by the store, and no service account is either
+    const admins = readDeploymentAdmins(`ops=${hashToken(ops)}`);
+    expect(authenticateToken(token, { path, admins })).toMatchObject({ agent: "fennel" });
+    expect(authenticateToken(ops, { path, admins })).toMatchObject({ agent: "ops", admin: true });
+    expect(authenticateToken(`${ops}x`, { path, admins })).toBeUndefined();
+    expect(authenticateToken("not-a-token", { path, admins })).toBeUndefined();
+    expect(authenticateToken(undefined, { path, admins })).toBeUndefined();
+    // a revoked runtime token is not revived by the store, and no admin token is either
     revokeTokens("fennel", path);
-    expect(authenticateToken(token, { path, serviceAccounts })).toBeUndefined();
+    expect(authenticateToken(token, { path, admins })).toBeUndefined();
   });
 });
 

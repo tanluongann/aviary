@@ -1,6 +1,6 @@
 // The admin API: people and their agent grants, agents, and the communication policy. This is a
-// control-plane surface, not a harness connector — the administration console is its human client,
-// a service account is its agent client, and the admin CLI writes the same stores.
+// control-plane surface, not a harness connector — the administration console is the human client,
+// an agent holding the admin role is the agent client, and the admin CLI writes the same stores.
 
 import type {
   AdminAgents,
@@ -85,11 +85,11 @@ export const createAgent = (input: { id: string; name: string; hue?: number }) =
     body: JSON.stringify(input),
   });
 
-/** Trust is a person's decision: turn an agent into a service account, or take it back. */
-export const setAgentServiceAccount = (agentId: string, serviceAccount: boolean) =>
-  request<{ agent: { id: string; serviceAccount: boolean }; changed: boolean }>(
+/** Grant or revoke an agent's tenant admin role. Agent admins hold the same powers as human admins. */
+export const setAgentAdmin = (agentId: string, admin: boolean) =>
+  request<{ agent: { id: string; admin: boolean }; changed: boolean }>(
     `/api/admin/agents/${encodeURIComponent(agentId)}`,
-    { method: "PATCH", body: JSON.stringify({ serviceAccount }) },
+    { method: "PATCH", body: JSON.stringify({ admin }) },
   );
 
 /** Disable or re-enable an agent without deleting its identity. */
@@ -136,8 +136,8 @@ export const updateA2APolicy = (policy: A2APolicy) =>
 
 /**
  * Edit one thing in the policy — the channel, the never-share topics, or cells addressed by their
- * participants — and get the stored document back. The server owns the cell logic, so the window, a
- * service account and a test all change the same edge the same way.
+ * participants — and get the stored document back. The server owns the cell logic, so the window, an
+ * agent admin and a test all change the same edge the same way.
  */
 export const patchA2APolicy = (patch: A2APolicyPatch) =>
   request<{ policy: A2APolicy }>("/api/admin/a2a/policy", {

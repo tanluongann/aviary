@@ -90,7 +90,7 @@ describe("the Aviary communication hub through the bridge", () => {
       }),
     );
     const tokensPath = join(root, "tokens.json");
-    // Deployment service accounts: the environment names token hashes, never the tokens. The second
+    // Deployment admin tokens: the environment names token hashes, never the tokens. The second
     // one tries to take the id of a real agent, which must get it nowhere.
     const opsToken = `avr_${randomBytes(24).toString("base64url")}`;
     const shadowToken = `avr_${randomBytes(24).toString("base64url")}`;
@@ -142,7 +142,7 @@ describe("the Aviary communication hub through the bridge", () => {
         AVIARY_A2A_DB: join(root, "a2a.db"),
         AVIARY_A2A_POLICY: policyPath,
         AVIARY_RUNTIME_TOKENS: tokensPath,
-        AVIARY_SERVICE_ACCOUNTS: `ops=${sha256(opsToken)},dusk=${sha256(shadowToken)}`,
+        AVIARY_ADMIN_TOKENS: `ops=${sha256(opsToken)},dusk=${sha256(shadowToken)}`,
         AVIARY_OBJECTS_DB: join(root, "objects.db"),
         AVIARY_OBJECTS_DIR: join(root, "objects"),
         AVIARY_PREFS: join(root, "preferences.json"),
@@ -720,38 +720,38 @@ describe("the Aviary communication hub through the bridge", () => {
       const allowed = await api("POST", "/api/a2a/runtime/messages", { to: { kind: "human", id: "dana" }, text: "hello dana" }, dusk.token);
       expect(allowed.status).toBe(202);
       expect(allowed.body.request.state).toBe("queued");
-      // Service accounts: a trusted agent administers through the admin API with the token it already
-      // holds. An ordinary agent's token is refused there — and so is a deployment account whose id
-      // would be a real agent's.
+      // Agent admins: an agent holding the tenant admin role administers through the admin API with the
+      // token it already holds. An ordinary agent's token is refused there — and so is a deployment
+      // admin token whose id would be a real agent's.
       const untrusted = await api("GET", "/api/admin/a2a/policy", undefined, dusk.token);
       expect(untrusted.status).toBe(403);
-      expect(untrusted.body.error).toMatch(/service account/);
+      expect(untrusted.body.error).toMatch(/agent admin/);
       expect((await api("GET", "/api/admin/a2a/policy", undefined, shadowToken)).status).toBe(403);
       expect((await api("GET", "/api/a2a/runtime/threads", undefined, shadowToken)).status).toBe(401);
 
-      // A person grants trust; the agent's existing token then opens the administration API.
+      // An administrator grants the admin role; the agent's existing token then opens the administration API.
       expect((await api("POST", "/api/admin/agents", { id: "scout", name: "Scout" })).status).toBe(201);
       const scout = issueToken({ agent: "scout", runtime: "dsh-scout", path: tokensPath });
       expect((await api("GET", "/api/admin/a2a/policy", undefined, scout.token)).status).toBe(403);
-      const grant = await api("PATCH", "/api/admin/agents/scout", { serviceAccount: true });
+      const grant = await api("PATCH", "/api/admin/agents/scout", { admin: true });
       expect(grant.status).toBe(200);
-      expect(grant.body).toMatchObject({ agent: { id: "scout", serviceAccount: true }, changed: true });
+      expect(grant.body).toMatchObject({ agent: { id: "scout", admin: true }, changed: true });
       const guide = await api("GET", "/api/admin", undefined, scout.token);
       expect(guide.status).toBe(200);
       expect(guide.body.principal).toEqual({
         kind: "agent",
         id: "scout",
         role: "admin",
-        serviceAccount: true,
+        admin: true,
         trust: "granted",
       });
       expect(guide.body.endpoints.policy).toContain("PATCH");
       const agentList = await api("GET", "/api/admin/agents");
-      expect(agentList.body.agents.find((row: any) => row.id === "scout").serviceAccount).toBe(true);
+      expect(agentList.body.agents.find((row: any) => row.id === "scout").admin).toBe(true);
       // deployment token accounts are rows in the same list, with their trust managed here too
       expect(agentList.body.agents.find((row: any) => row.id === "ops")).toMatchObject({
         id: "ops",
-        serviceAccount: true,
+        admin: true,
         deploymentToken: true,
       });
       // the account that tried to be a real agent is not in force, so it is not listed either
@@ -777,68 +777,80 @@ describe("the Aviary communication hub through the bridge", () => {
       ).toBe(200);
       expect((await api("PATCH", "/api/admin/a2a/policy", { cells: "nope" }, scout.token)).status).toBe(400);
 
-      // …but never people, their sign-in links, or trust — not even its own.
-      expect((await api("POST", "/api/admin/people", { id: "intruder", name: "Intruder" }, scout.token)).status).toBe(403);
-      expect((await api("PATCH", "/api/admin/people/avery", { role: "member" }, scout.token)).status).toBe(403);
-      expect((await api("POST", "/api/admin/people/avery/passkey-link", {}, scout.token)).status).toBe(403);
-      expect((await api("PATCH", "/api/admin/agents/scout", { serviceAccount: false }, scout.token)).status).toBe(403);
-      expect((await api("PATCH", "/api/admin/agents/scout", { serviceAccount: true }, scout.token)).status).toBe(403);
+      // An agent admin has the same powers as a human admin: people, sign-in links, agents and admin roles.
+      expect((await api("POST", "/api/admin/people", { id: "intruder", name: "Intruder" }, scout.token)).status).toBe(201);
+      expect((await api("PATCH", "/api/admin/people/intruder", { role: "admin" }, scout.token)).status).toBe(200);
+      expect((await api("PATCH", "/api/admin/people/intruder", { role: "member" }, scout.token)).status).toBe(200);
+      // an admin-only route passes the bearer check (400 for a person without an email, not 403)
+      expect((await api("POST", "/api/admin/people/intruder/passkey-link", {}, scout.token)).status).toBe(400);
+      expect((await api("DELETE", "/api/admin/people/intruder", undefined, scout.token)).status).toBe(200);
+      // it can grant or revoke an admin role, including its own — and cannot grant itself back once revoked
+      expect((await api("PATCH", "/api/admin/agents/scout", { admin: false }, scout.token)).status).toBe(200);
+      expect((await api("GET", "/api/admin/a2a/policy", undefined, scout.token)).status).toBe(403);
+      expect((await api("PATCH", "/api/admin/agents/scout", { admin: true }, scout.token)).status).toBe(403);
+      expect((await api("PATCH", "/api/admin/agents/scout", { admin: true })).status).toBe(200);
+      expect((await api("GET", "/api/admin/a2a/policy", undefined, scout.token)).status).toBe(200);
       // a deployment-roster agent is trusted in the console too: its existing token opens the admin API
-      const willowGrant = await api("PATCH", "/api/admin/agents/willow", { serviceAccount: true });
+      const willowGrant = await api("PATCH", "/api/admin/agents/willow", { admin: true });
       expect(willowGrant.status, logs).toBe(200);
-      expect(willowGrant.body).toMatchObject({ agent: { id: "willow", serviceAccount: true }, changed: true });
+      expect(willowGrant.body).toMatchObject({ agent: { id: "willow", admin: true }, changed: true });
       expect((await api("GET", "/api/admin", undefined, willow.token)).status).toBe(200);
       expect((await api("GET", "/api/admin", undefined, willow.token)).body.principal).toMatchObject({
         id: "willow",
-        serviceAccount: true,
+        admin: true,
         trust: "granted",
       });
-      expect((await api("PATCH", "/api/admin/agents/willow", { serviceAccount: false })).status).toBe(200);
+      expect((await api("PATCH", "/api/admin/agents/willow", { admin: false })).status).toBe(200);
       expect((await api("GET", "/api/admin", undefined, willow.token)).status).toBe(403);
 
       // Its directory says what it is, and it speaks on the channel as its own principal.
       const scoutDirectory = await api("GET", "/api/a2a/runtime/directory", undefined, scout.token);
-      expect(scoutDirectory.body.self).toMatchObject({ id: "scout", serviceAccount: true });
+      expect(scoutDirectory.body.self).toMatchObject({ id: "scout", admin: true });
       expect(
         (await api("GET", "/api/a2a/runtime/directory", undefined, dusk.token)).body.self,
-      ).not.toHaveProperty("serviceAccount");
+      ).not.toHaveProperty("admin");
       const scoutSend = await api(
         "POST",
         "/api/a2a/runtime/messages",
-        { to: "willow", text: "from the service account", clientId: "scout-1" },
+        { to: "willow", text: "from the agent admin", clientId: "scout-1" },
         scout.token,
       );
       expect(scoutSend.status, logs).toBe(202);
       for (let attempt = 0; attempt < 40; attempt += 1) {
-        if (received.some((payload) => payload.message?.parts?.[0]?.text === "from the service account")) break;
+        if (received.some((payload) => payload.message?.parts?.[0]?.text === "from the agent admin")) break;
         await wait(100);
       }
-      expect(received.some((payload) => payload.message?.parts?.[0]?.text === "from the service account")).toBe(true);
+      expect(received.some((payload) => payload.message?.parts?.[0]?.text === "from the agent admin")).toBe(true);
 
-      // A deployment service account needs no runtime, and a person manages its trust here like any
-      // other agent's — revoking it closes the admin API without revoking the deployment's token.
+      // A deployment admin token needs no runtime, and an administrator manages its admin role here like
+      // any other agent's — revoking it closes the admin API without revoking the deployment's token.
       const opsGuide = await api("GET", "/api/admin", undefined, opsToken);
-      expect(opsGuide.body.principal).toMatchObject({ id: "ops", serviceAccount: true, trust: "deployment" });
+      expect(opsGuide.body.principal).toMatchObject({ id: "ops", admin: true, trust: "deployment" });
       expect((await api("GET", "/api/admin/a2a/console", undefined, opsToken)).status).toBe(200);
-      expect((await api("PATCH", "/api/admin/agents/scout", { serviceAccount: false }, opsToken)).status).toBe(403);
+      // an agent admin manages agents too: ops can take scout's admin bit away and give it back
+      expect((await api("PATCH", "/api/admin/agents/scout", { admin: false }, opsToken)).status, logs).toBe(200);
+      expect((await api("GET", "/api/admin", undefined, scout.token)).status).toBe(403);
+      expect((await api("PATCH", "/api/admin/agents/scout", { admin: true }, opsToken)).status, logs).toBe(200);
+      expect((await api("GET", "/api/admin", undefined, scout.token)).status).toBe(200);
       const opsDirectory = await api("GET", "/api/a2a/runtime/directory", undefined, opsToken);
       expect(opsDirectory.status).toBe(200);
-      expect(opsDirectory.body.self).toMatchObject({ id: "ops", serviceAccount: true });
-      const opsRevoked = await api("PATCH", "/api/admin/agents/ops", { serviceAccount: false });
+      expect(opsDirectory.body.self).toMatchObject({ id: "ops", admin: true });
+      const opsRevoked = await api("PATCH", "/api/admin/agents/ops", { admin: false });
       expect(opsRevoked.status).toBe(200);
-      expect(opsRevoked.body).toMatchObject({ agent: { id: "ops", serviceAccount: false }, changed: true });
+      expect(opsRevoked.body).toMatchObject({ agent: { id: "ops", admin: false }, changed: true });
       expect((await api("GET", "/api/admin", undefined, opsToken)).status).toBe(403);
       expect(
-        (await api("GET", "/api/admin/agents")).body.agents.find((row: any) => row.id === "ops").serviceAccount,
+        (await api("GET", "/api/admin/agents")).body.agents.find((row: any) => row.id === "ops").admin,
       ).toBe(false);
-      const opsRestored = await api("PATCH", "/api/admin/agents/ops", { serviceAccount: true });
-      expect(opsRestored.body).toMatchObject({ agent: { id: "ops", serviceAccount: true }, changed: true });
+      const opsRestored = await api("PATCH", "/api/admin/agents/ops", { admin: true });
+      expect(opsRestored.body).toMatchObject({ agent: { id: "ops", admin: true }, changed: true });
       expect((await api("GET", "/api/admin", undefined, opsToken)).status).toBe(200);
-      // People remain a human's decision: a service account cannot remove a person.
-      expect((await api("DELETE", "/api/admin/people/avery", undefined, opsToken)).status).toBe(403);
+      // An agent admin manages people and their sign-in links like a human admin.
+      expect((await api("POST", "/api/admin/people", { id: "agentmade", name: "Agent Made" }, opsToken)).status).toBe(201);
+      expect((await api("PATCH", "/api/admin/people/agentmade", { name: "Agent Made 2" }, opsToken)).status).toBe(200);
+      expect((await api("DELETE", "/api/admin/people/agentmade", undefined, opsToken)).status).toBe(200);
 
-      // A human administrator can remove a person; the last active admin is protected.
-      expect((await api("DELETE", "/api/admin/people/avery")).status).toBe(400);
+      // A human administrator can remove a person like any other administrator.
       expect((await api("POST", "/api/admin/people", { id: "tempuser", name: "Temp User" })).status).toBe(201);
       const removedPerson = await api("DELETE", "/api/admin/people/tempuser");
       expect(removedPerson.status, logs).toBe(200);
@@ -846,39 +858,41 @@ describe("the Aviary communication hub through the bridge", () => {
       expect((await api("GET", "/api/admin/people")).body.people.some((person: any) => person.id === "tempuser")).toBe(false);
       expect((await api("DELETE", "/api/admin/people/tempuser")).status).toBe(404);
 
-      // The audit names the agent, so a person's actions and a service account's never blur.
+      // The audit names the agent, so a person's actions and an agent admin's never blur.
       const audit = readFileSync(join(root, "audit.jsonl"), "utf8")
         .split("\n")
         .filter(Boolean)
         .map((line) => JSON.parse(line));
       const byScout = audit.filter((entry: any) => entry.actor === "agent:scout").map((entry: any) => entry.action);
       expect(byScout).toEqual(expect.arrayContaining(["a2a.policy.patch", "a2a.roster.update"]));
-      expect(audit.find((entry: any) => entry.action === "agent.service_account.grant")).toMatchObject({
+      expect(audit.find((entry: any) => entry.action === "agent.admin.grant")).toMatchObject({
         actor: "avery",
         target: "scout",
       });
       expect(audit.filter((entry: any) => entry.actor === "avery").some((entry: any) => entry.action === "a2a.policy.patch")).toBe(false);
 
-      // A person takes trust back, and the same token is an ordinary agent's again.
-      const revoked = await api("PATCH", "/api/admin/agents/scout", { serviceAccount: false });
-      expect(revoked.body).toMatchObject({ agent: { serviceAccount: false }, changed: true });
+      // An administrator takes the admin role back, and the same token is an ordinary agent's again.
+      const revoked = await api("PATCH", "/api/admin/agents/scout", { admin: false });
+      expect(revoked.body).toMatchObject({ agent: { admin: false }, changed: true });
       expect((await api("GET", "/api/admin/a2a/policy", undefined, scout.token)).status).toBe(403);
       expect((await api("GET", "/api/admin/a2a/policy", undefined, scout.token)).body).not.toHaveProperty("policy");
 
-      // Lifecycle input and authorization checks: bad bodies are 400, unknown ids 404, and a
-      // service account cannot disable, re-enable or remove anything (human-only trust).
+      // Lifecycle input and authorization checks: bad bodies are 400, unknown ids 404, and an
+      // agent admin can disable, re-enable and remove agents like a human admin.
       expect((await api("PATCH", "/api/admin/agents/willow", {})).status).toBe(400);
       expect((await api("PATCH", "/api/admin/agents/willow", { status: "paused" })).status).toBe(400);
-      expect((await api("PATCH", "/api/admin/agents/willow", { serviceAccount: "yes" })).status).toBe(400);
+      expect((await api("PATCH", "/api/admin/agents/willow", { admin: "yes" })).status).toBe(400);
       expect((await api("PATCH", "/api/admin/agents/nobody", { status: "disabled" })).status).toBe(404);
       expect((await api("DELETE", "/api/admin/agents/nobody")).status).toBe(404);
-      expect((await api("PATCH", "/api/admin/agents/scout", { serviceAccount: true })).status).toBe(200);
-      expect((await api("PATCH", "/api/admin/agents/willow", { status: "disabled" }, scout.token)).status).toBe(403);
-      expect((await api("DELETE", "/api/admin/agents/scout", undefined, scout.token)).status).toBe(403);
+      expect((await api("PATCH", "/api/admin/agents/scout", { admin: true })).status).toBe(200);
+      expect((await api("PATCH", "/api/admin/agents/willow", { status: "disabled" }, scout.token)).status).toBe(200);
+      expect((await api("PATCH", "/api/admin/agents/willow", { status: "active" }, scout.token)).status).toBe(200);
+      expect((await api("POST", "/api/admin/agents", { id: "scoutmade", name: "Scout Made" }, scout.token)).status).toBe(201);
+      expect((await api("DELETE", "/api/admin/agents/scoutmade", undefined, scout.token)).status).toBe(200);
 
       // Disabling suspends an agent without deleting it: its runtime token stops being accepted,
       // the client roster hides it and the admin console still lists the row as disabled; enabling
-      // restores it. A disabled service account also loses its admin authority.
+      // restores it. A disabled admin agent also loses its admin authority until re-enabled.
       expect((await api("GET", "/api/a2a/runtime/directory", undefined, willow.token)).status).toBe(200);
       const disabled = await api("PATCH", "/api/admin/agents/willow", { status: "disabled" });
       expect(disabled.status, logs).toBe(200);
@@ -908,8 +922,10 @@ describe("the Aviary communication hub through the bridge", () => {
       expect(scoutDisabled.status, logs).toBe(200);
       expect((await api("GET", "/api/admin", undefined, scout.token)).status).toBe(403);
       expect((await api("GET", "/api/a2a/runtime/directory", undefined, scout.token)).status).toBe(401);
+      expect((await api("GET", "/api/admin/agents")).body.agents.find((row: any) => row.id === "scout").admin).toBe(false);
       expect((await api("PATCH", "/api/admin/agents/scout", { status: "active" })).status).toBe(200);
       expect((await api("GET", "/api/admin", undefined, scout.token)).status).toBe(200);
+      expect((await api("GET", "/api/admin/agents")).body.agents.find((row: any) => row.id === "scout").admin).toBe(true);
 
       // Removing is for registry identities; deployment roster agents stay disable-only.
       expect((await api("DELETE", "/api/admin/agents/willow")).status).toBe(409);
@@ -928,7 +944,7 @@ describe("the Aviary communication hub through the bridge", () => {
       const claimedTemp = await api("POST", "/api/onboard", { token: tempOnboarding, host: "agent-host" });
       expect(claimedTemp.status, logs).toBe(200);
       const tempToken = String(claimedTemp.body.runtime.token);
-      expect((await api("PATCH", "/api/admin/agents/temp", { serviceAccount: true })).status).toBe(200);
+      expect((await api("PATCH", "/api/admin/agents/temp", { admin: true })).status).toBe(200);
       expect((await api("GET", "/api/admin", undefined, tempToken)).status).toBe(200);
       expect(
         (await api("GET", "/api/admin/agents")).body.agents.find((row: any) => row.id === "temp").runtimes,
