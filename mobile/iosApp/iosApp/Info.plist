@@ -39,6 +39,10 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Aviary uses the microphone for voice notes and dictation when you tap the mic.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Aviary uses on-device speech recognition to turn your dictation into message text.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

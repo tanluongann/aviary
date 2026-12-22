@@ -1,5 +1,6 @@
 package com.aviary.app
 
+import android.Manifest
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -22,7 +23,9 @@ import kotlin.coroutines.resume
 
 class MainActivity : ComponentActivity() {
     private lateinit var pickLauncher: ActivityResultLauncher<Array<String>>
+    private lateinit var permissionLauncher: ActivityResultLauncher<String>
     private var pickContinuation: CancellableContinuation<List<PickedFile>>? = null
+    private var permissionContinuation: CancellableContinuation<Boolean>? = null
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,7 +48,21 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val continuation = permissionContinuation
+            permissionContinuation = null
+            if (continuation != null && continuation.isActive) continuation.resume(granted)
+        }
         val services = AndroidPlatformServices(this)
+        services.permissionRequester = { permission ->
+            suspendCancellableCoroutine { continuation ->
+                val previous = permissionContinuation
+                permissionContinuation = continuation
+                continuation.invokeOnCancellation { if (permissionContinuation === continuation) permissionContinuation = null }
+                if (previous != null && previous.isActive) previous.resume(false)
+                permissionLauncher.launch(permission)
+            }
+        }
         services.filePicker = {
             suspendCancellableCoroutine { continuation ->
                 val previous = pickContinuation

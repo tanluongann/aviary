@@ -1,6 +1,8 @@
 package com.aviary.app.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -48,6 +51,43 @@ fun ContentViewerDialog(state: AppState, viewer: ContentViewerState) {
                     .background(colors.surface1)
                     .border(1.dp, colors.borderStrong, RoundedCornerShape(14.dp)),
             ) {
+                if (state.contentTabs.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, top = 7.dp, bottom = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        for (tab in state.contentTabs) {
+                            val active = tab.id == state.activeContentTabId
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (active) colors.fillSelected else colors.surface2)
+                                    .clickable { state.selectContentTab(tab.id) }
+                                    .padding(start = 8.dp, end = 1.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    tab.title,
+                                    style = typography.meta,
+                                    color = if (active) colors.text else colors.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 140.dp),
+                                )
+                                AviaryIconButton(
+                                    AviaryIconKind.CLOSE,
+                                    "close ${tab.title}",
+                                    { state.closeContentTab(tab.id) },
+                                    size = 22.dp,
+                                    iconSize = 10.dp,
+                                )
+                            }
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(colors.border))
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -94,6 +134,16 @@ fun ContentViewerDialog(state: AppState, viewer: ContentViewerState) {
                         }
                         "pdf" -> viewer.bytes?.let {
                             PdfViewer(it, Modifier.fillMaxWidth().height(620.dp))
+                        }
+                        "url" -> Column(
+                            modifier = Modifier.fillMaxWidth().padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            AviaryIcon(AviaryIconKind.EXTERNAL, size = 26.dp, tint = colors.textFaint)
+                            Text("This tab opens an external page.", style = typography.secondary, color = colors.textMuted)
+                            viewer.url?.let { Text(it, style = typography.monoSmall, color = colors.textFaint) }
+                            AviaryButton("open in browser", { state.openCurrentTabExternally() }, kind = AviaryIconKind.EXTERNAL)
                         }
                         "html" -> {
                             val html = viewer.html ?: viewer.text.orEmpty()

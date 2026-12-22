@@ -201,6 +201,29 @@ fun SettingsScreen(state: AppState, onBack: (() -> Unit)?) {
 
                 DividerLine()
 
+                // Voice input
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SectionHeader("voice", AviaryIconKind.MIC)
+                    ChoiceRow("mic mode") {
+                        ChoiceChip("transcript", (prefs.voiceMode ?: "both") == "transcript") { state.setVoiceMode("transcript") }
+                        ChoiceChip("voice note", prefs.voiceMode == "voice") { state.setVoiceMode("voice") }
+                        if (state.supportsVoiceBoth) {
+                            ChoiceChip("both", (prefs.voiceMode ?: "both") == "both") { state.setVoiceMode("both") }
+                        }
+                    }
+                    Text(
+                        if (state.supportsVoiceBoth) {
+                            "transcript types what you say; voice note sends a recording; both sends the recording with its words."
+                        } else {
+                            "transcript types what you say; voice note sends a recording. Simultaneous audio and words is not available on this platform."
+                        },
+                        style = typography.meta,
+                        color = colors.textFaint,
+                    )
+                }
+
+                DividerLine()
+
                 // Agents in the rail
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader("agents in the left panel", AviaryIconKind.SIDEBAR)

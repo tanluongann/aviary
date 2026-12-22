@@ -342,6 +342,19 @@ data class SelfMessageBody(
 data class SignedUrlResponse(val url: String = "")
 
 @Serializable
+data class ContentTab(
+    val id: String,
+    val title: String,
+    val kind: String,
+    val mime: String? = null,
+    val url: String? = null,
+    val html: String? = null,
+)
+
+@Serializable
+data class ContentTabStore(val tabs: List<ContentTab> = emptyList(), val activeId: String? = null)
+
+@Serializable
 data class MessageBody(
     val text: String,
     val mode: String,

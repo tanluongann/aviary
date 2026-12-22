@@ -8,14 +8,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.aviary.app.data.ApiException
 import com.aviary.app.data.AviaryApi
+import com.aviary.app.data.AudioCapture
 import com.aviary.app.data.PickedFile
 import com.aviary.app.data.PlatformServices
+import com.aviary.app.data.VoiceSession
+import com.aviary.app.data.encodeBase64
 import com.aviary.app.data.normalizeBridgeUrl
+import com.aviary.app.data.percentEncode
 import com.aviary.app.data.SseFrame
 import com.aviary.app.model.AcksBody
 import com.aviary.app.model.Agent
 import com.aviary.app.model.Artifact
 import com.aviary.app.model.Attachment
+import com.aviary.app.model.AudioPayload
+import com.aviary.app.model.ContentTab
+import com.aviary.app.model.ContentTabStore
 import com.aviary.app.model.AviaryJson
 import com.aviary.app.model.ClosedEvent
 import com.aviary.app.model.CurrentUser
@@ -75,6 +82,14 @@ import kotlin.math.max
 enum class EntryPhase { LOADING, CONNECT, AUTHORIZING, MAIN }
 enum class MainPage { CONVERSATION, SETTINGS, AGENT, YOU }
 
+private data class VoiceTarget(
+    val key: String,
+    val noteId: String? = null,
+    val agentId: String? = null,
+    val runtimeId: String? = null,
+    val sessionId: String? = null,
+)
+
 data class ForegroundNotice(
     val text: String,
     val agentId: String,
@@ -118,7 +133,19 @@ class AppState(val services: PlatformServices) {
     var drafts by mutableStateOf<Map<String, String>>(emptyMap())
     var pendingFiles by mutableStateOf<Map<String, List<PickedFile>>>(emptyMap())
     var contentViewer by mutableStateOf<ContentViewerState?>(null)
+    var contentTabs by mutableStateOf<List<ContentTab>>(emptyList())
+    var activeContentTabId by mutableStateOf<String?>(null)
+    var contentPanelOpen by mutableStateOf(false)
+    private var contentScopeKey: String? = null
+    var mediaRevision by mutableStateOf(0)
     var foregroundNotice by mutableStateOf<ForegroundNotice?>(null)
+    var voiceActive by mutableStateOf(false)
+    var voicePartial by mutableStateOf("")
+    var voiceKind by mutableStateOf<String?>(null)
+    private var voiceSession: VoiceSession? = null
+    private var voiceTarget: VoiceTarget? = null
+    private var voiceBaseDraft: String = ""
+    private var voiceGeneration = 0
     private var noticeJob: Job? = null
     private val mediaCache = mutableMapOf<String, ByteArray>()
 
@@ -191,6 +218,284 @@ class AppState(val services: PlatformServices) {
     }
 
     fun pendingFilesFor(key: String = activeKeyForServer): List<PickedFile> = pendingFiles[key].orEmpty()
+
+    val supportsVoiceBoth: Boolean get() = services.supportsVoiceBoth
+
+    fun setVoiceMode(mode: String) = savePrefs { it.copy(voiceMode = mode) }
+
+    private fun resetVoice() {
+        voiceGeneration += 1
+        voiceSession = null
+        voiceTarget = null
+        voiceActive = false
+        voicePartial = ""
+        voiceKind = null
+    }
+
+    fun cancelVoice() {
+        val session = voiceSession
+        resetVoice()
+        runCatching { session?.cancel() }
+    }
+
+    private fun combineDraft(base: String, spoken: String): String {
+        val clean = spoken.trim()
+        return when {
+            base.isBlank() -> clean
+            clean.isEmpty() -> base
+            base.endsWith(" ") || base.endsWith("\n") -> base + clean
+            else -> base + " " + clean
+        }
+    }
+
+    fun toggleVoice() {
+        if (voiceActive) {
+            runCatching { voiceSession?.stop() }
+            return
+        }
+        if (sending) return
+        val key = activeKeyForServer
+        val noteId = selectedNoteId
+        val target = if (noteId != null) {
+            VoiceTarget(key = key, noteId = noteId)
+        } else {
+            val agentId = selectedAgentId ?: return
+            val runtimeId = selectedRuntimeId ?: return
+            val sessionId = selectedSessionId ?: return
+            VoiceTarget(key = key, agentId = agentId, runtimeId = runtimeId, sessionId = sessionId)
+        }
+        val runtime = if (target.noteId != null) null else activeAgent?.runtimes?.firstOrNull { it.id == target.runtimeId }
+        val canAudio = target.noteId != null || runtime?.capabilities?.audioInput == true || runtime?.capabilities?.files == true
+        val preferred = preferences.voiceMode ?: "both"
+        val kind = when (preferred) {
+            "transcript" -> "transcript"
+            "voice" -> if (canAudio) "voice" else "transcript"
+            else -> when {
+                services.supportsVoiceBoth && canAudio -> "both"
+                canAudio -> "voice"
+                else -> "transcript"
+            }
+        }
+        voiceTarget = target
+        voiceBaseDraft = currentDraft(key)
+        voicePartial = ""
+        voiceKind = kind
+        val generation = ++voiceGeneration
+        fun current(): Boolean = generation == voiceGeneration && voiceActive
+
+        fun failed(message: String) {
+            if (generation != voiceGeneration) return
+            resetVoice()
+            errorBanner = message
+        }
+
+        if (kind == "transcript") {
+            var started = false
+            val session = services.startDictation(
+                onPartial = { text ->
+                    if (current()) {
+                        voicePartial = text
+                        updateDraft(combineDraft(voiceBaseDraft, text), key)
+                    }
+                },
+                onFinal = { text ->
+                    if (current()) {
+                        updateDraft(combineDraft(voiceBaseDraft, text), key)
+                        resetVoice()
+                    }
+                },
+                onError = { message -> failed(message) },
+            )
+            if (session == null) {
+                resetVoice()
+                errorBanner = "dictation is not available on this device"
+                return
+            }
+            started = true
+            voiceSession = session
+            voiceActive = true
+            if (!started) resetVoice()
+            return
+        }
+        if (kind == "voice") {
+            val session = services.startRecording(
+                onFinished = { capture ->
+                    if (generation != voiceGeneration) return@startRecording
+                    val currentTarget = voiceTarget
+                    resetVoice()
+                    if (currentTarget != null) {
+                        val text = currentDraft(currentTarget.key).takeIf { it.isNotBlank() } ?: ""
+                        sendVoiceCapture(currentTarget, capture, text, clearDraft = text.isNotEmpty())
+                    }
+                },
+                onError = { message -> failed(message) },
+            )
+            if (session == null) {
+                resetVoice()
+                errorBanner = "voice recording is not available on this device"
+                return
+            }
+            voiceSession = session
+            voiceActive = true
+            return
+        }
+        // both: audio + words together
+        val session = services.startVoiceBoth(
+            onPartial = { text ->
+                if (current()) {
+                    voicePartial = text
+                    updateDraft(combineDraft(voiceBaseDraft, text), key)
+                }
+            },
+            onFinished = { capture, transcript ->
+                if (generation != voiceGeneration) return@startVoiceBoth
+                val currentTarget = voiceTarget
+                val full = combineDraft(voiceBaseDraft, transcript)
+                resetVoice()
+                if (currentTarget != null) {
+                    if (full.isNotBlank()) updateDraft(full, currentTarget.key)
+                    sendVoiceCapture(currentTarget, capture, full, clearDraft = true)
+                }
+            },
+            onError = { message -> failed(message) },
+        )
+        if (session == null) {
+            resetVoice()
+            errorBanner = "voice capture is not available on this device"
+            return
+        }
+        voiceSession = session
+        voiceActive = true
+    }
+
+    private fun sendVoiceCapture(target: VoiceTarget, capture: AudioCapture, transcript: String, clearDraft: Boolean) {
+        if (target.key != activeKeyForServer) {
+            errorBanner = "the conversation changed — the recording was discarded"
+            return
+        }
+        val sender = me?.user?.let { user ->
+            com.aviary.app.model.SessionParty(
+                "human",
+                user.id,
+                user.name,
+                user.avatar?.let { image -> com.aviary.app.model.AvatarTheme(image = image) },
+            )
+        }
+        val localId = "local-${nowMillis()}-${localCounter++}"
+        val localAttachment = Attachment(
+            id = "$localId-audio",
+            kind = "audio",
+            url = "",
+            mime = capture.mime,
+            title = "voice note",
+            durationMs = capture.durationMs,
+            size = capture.bytes.size.toLong(),
+        )
+        val localItem = SessionItem(
+            id = localId,
+            role = "user",
+            sender = sender,
+            text = transcript,
+            at = IsoTime.format(nowMillis()),
+            attachments = listOf(localAttachment),
+        )
+        val payload = AudioPayload(capture.mime, encodeBase64(capture.bytes), capture.durationMs.takeIf { it > 0 })
+        val noteId = target.noteId
+        if (noteId != null) {
+            val current = noteDetails[noteId] ?: return
+            noteDetails = noteDetails + (noteId to current.copy(
+                focusing = true,
+                items = mergeTranscript(current.items, listOf(localItem)),
+            ))
+            val previousDraft = currentDraft(target.key)
+            if (clearDraft) updateDraft("", target.key)
+            sending = true
+            scope.launch {
+                try {
+                    val updated = api.sendSelfMessage(noteId, transcript, audio = payload)
+                    val prev = noteDetails[noteId]
+                    noteDetails = noteDetails + (noteId to mergeDetail(prev, updated).copy(focusing = false))
+                    notes = notes.map { if (it.id == noteId) summaryOf(updated) else it }
+                } catch (cause: CancellationException) {
+                    throw cause
+                } catch (cause: Throwable) {
+                    if (clearDraft && currentDraft(target.key).isEmpty()) updateDraft(previousDraft, target.key)
+                    val cur = noteDetails[noteId]
+                    if (cur != null) {
+                        noteDetails = noteDetails + (noteId to cur.copy(
+                            focusing = false,
+                            items = cur.items.map { if (it.id == localId) it.copy(undelivered = true) else it },
+                        ))
+                    }
+                    errorBanner = "could not save the voice note — ${logError(cause)}"
+                } finally {
+                    sending = false
+                }
+            }
+            return
+        }
+        val agentId = target.agentId ?: return
+        val runtimeId = target.runtimeId ?: return
+        val sessionId = target.sessionId ?: return
+        val runtime = agents.firstOrNull { it.id == agentId }?.runtimes?.firstOrNull { it.id == runtimeId } ?: return
+        val audioInput = runtime.capabilities.audioInput == true
+        val filesInput = runtime.capabilities.files == true
+        if (!audioInput && !filesInput) {
+            errorBanner = "this harness cannot accept voice notes — use transcript mode or type instead"
+            return
+        }
+        val scopeKey = readKey(agentId, runtimeId, sessionId)
+        val current = details[scopeKey] ?: return
+        details = details + (scopeKey to current.copy(
+            focusing = true,
+            items = mergeTranscript(current.items, listOf(localItem)),
+        ))
+        val previousDraft = currentDraft(target.key)
+        if (clearDraft) updateDraft("", target.key)
+        val mode = if (sessionStatusOf(current).label == "thinking") "steer" else "turn"
+        sending = true
+        scope.launch {
+            try {
+                val sent = if (audioInput) {
+                    api.sendMessage(agentId, sessionId, transcript, mode, audio = payload)
+                } else {
+                    val ext = capture.mime.substringAfter('/', "m4a").substringBefore(';').takeIf { it.isNotBlank() } ?: "m4a"
+                    val uploaded = api.uploadFile(agentId, sessionId, "voice-note.$ext", capture.mime, capture.bytes)
+                    api.sendMessage(agentId, sessionId, transcript, mode, uploaded = listOf(uploaded))
+                }
+                if (sent == null) {
+                    if (clearDraft && currentDraft(target.key).isEmpty()) updateDraft(previousDraft, target.key)
+                    val cur = details[scopeKey]
+                    if (cur != null) {
+                        details = details + (scopeKey to cur.copy(
+                            focusing = false,
+                            items = cur.items.map { if (it.id == localId) it.copy(undelivered = true) else it },
+                        ))
+                    }
+                    errorBanner = "the voice note was not delivered"
+                } else {
+                    val cur = details[scopeKey]
+                    if (cur != null) details = details + (scopeKey to cur.copy(focusing = false))
+                    refreshSelected(silent = true)
+                    refreshListsOnly(agentId)
+                }
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Throwable) {
+                if (clearDraft && currentDraft(target.key).isEmpty()) updateDraft(previousDraft, target.key)
+                val cur = details[scopeKey]
+                if (cur != null) {
+                    details = details + (scopeKey to cur.copy(
+                        focusing = false,
+                        items = cur.items.map { if (it.id == localId) it.copy(undelivered = true) else it },
+                    ))
+                }
+                errorBanner = "the voice note was not delivered — ${logError(cause)}"
+            } finally {
+                sending = false
+            }
+        }
+    }
 
     fun attachFiles() {
         val key = activeKeyForServer
@@ -268,15 +573,35 @@ class AppState(val services: PlatformServices) {
         }
     }
 
-    fun openAttachment(attachment: Attachment) {
-        val mime = attachment.mime.orEmpty().lowercase()
-        val title = attachment.title ?: attachment.alt ?: when (attachment.kind) {
-            "audio" -> "voice note"
-            "image" -> "image"
-            "video" -> "video"
-            else -> "attachment"
+    fun cachedMedia(url: String): ByteArray? {
+        mediaRevision // observe cache updates
+        return mediaCache[url]
+    }
+
+    fun prefetchMedia(url: String) {
+        if (url.isBlank() || mediaCache.containsKey(url)) return
+        mediaCache[url] = ByteArray(0)
+        scope.launch {
+            try {
+                val bytes = api.bytes(url)
+                if (bytes.size > 50 * 1024 * 1024) {
+                    mediaCache.remove(url)
+                    return@launch
+                }
+                mediaCache[url] = bytes
+                mediaRevision += 1
+            } catch (cause: CancellationException) {
+                mediaCache.remove(url)
+                throw cause
+            } catch (_: Throwable) {
+                mediaCache.remove(url)
+            }
         }
-        val kind = when {
+    }
+
+    private fun contentKind(attachment: Attachment): String {
+        val mime = attachment.mime.orEmpty().lowercase()
+        return when {
             attachment.html != null || attachment.kind == "ui" -> "html"
             mime == "application/pdf" || attachment.title?.endsWith(".pdf", ignoreCase = true) == true -> "pdf"
             attachment.kind == "image" || mime.startsWith("image/") -> "image"
@@ -287,62 +612,209 @@ class AppState(val services: PlatformServices) {
             mime.startsWith("text/") || mime == "application/json" || mime == "application/xml" -> "text"
             else -> "binary"
         }
-        val initial = ContentViewerState(
-            title = title,
-            kind = kind,
-            mime = attachment.mime,
-            url = attachment.url,
-            html = attachment.html,
-            loading = attachment.html == null,
-        )
-        if (attachment.html != null) {
-            contentViewer = initial
-            return
+    }
+
+    private fun leaveContentScope() {
+        saveContentTabs()
+        contentScopeKey = null
+        contentTabs = emptyList()
+        activeContentTabId = null
+        contentPanelOpen = false
+        contentViewer = null
+        activeArtifacts = null
+        artifactTitle = null
+        artifactHtml = null
+        artifactUrl = null
+    }
+
+    private fun ensureContentScope() {
+        val scope = activeKeyForServer
+        if (contentScopeKey == scope) return
+        contentScopeKey = scope
+        val raw = services.settings.getStringOrNull("content.tabs.$userId.$scope")
+        val store = raw?.let { runCatching { AviaryJson.decodeFromString(ContentTabStore.serializer(), it) }.getOrNull() }
+        contentTabs = store?.tabs.orEmpty().takeLast(12)
+        activeContentTabId = store?.activeId?.takeIf { id -> contentTabs.any { it.id == id } }
+        contentViewer = null
+        contentPanelOpen = false
+    }
+
+    private fun saveContentTabs() {
+        val scope = contentScopeKey ?: return
+        if (userId == "anon") return
+        val key = "content.tabs.$userId.$scope"
+        if (contentTabs.isEmpty()) {
+            services.settings.remove(key)
+        } else {
+            services.settings.putString(
+                key,
+                AviaryJson.encodeToString(ContentTabStore.serializer(), ContentTabStore(contentTabs, activeContentTabId)),
+            )
         }
-        if (attachment.kind == "ui") {
-            contentViewer = initial.copy(loading = false, error = "this inline view has no markup")
-            return
-        }
-        val url = attachment.url
-        if (url.isBlank()) {
-            contentViewer = initial.copy(loading = false, error = "this attachment has no downloadable bytes yet")
-            return
-        }
-        val cached = mediaCache[url]
-        if (cached != null) {
-            contentViewer = initial.copy(
+    }
+
+    private fun addOrSelectTab(tab: ContentTab) {
+        ensureContentScope()
+        val next = contentTabs.filterNot { it.id == tab.id } + tab
+        contentTabs = next.takeLast(12)
+        activeContentTabId = tab.id
+        saveContentTabs()
+        showContentTab(tab)
+    }
+
+    private fun showContentTab(tab: ContentTab) {
+        contentPanelOpen = true
+        activeContentTabId = tab.id
+        if (tab.kind == "url") {
+            contentViewer = ContentViewerState(
+                title = tab.title,
+                kind = "url",
+                mime = null,
+                url = tab.url,
+                html = null,
                 loading = false,
-                bytes = cached,
-                text = if (kind in setOf("html", "markdown", "text")) cached.decodeToString() else null,
             )
             return
         }
-        contentViewer = initial
+        if (tab.html != null) {
+            contentViewer = ContentViewerState(
+                title = tab.title,
+                kind = "html",
+                mime = tab.mime,
+                url = tab.url,
+                html = tab.html,
+                loading = false,
+            )
+            return
+        }
+        val url = tab.url
+        val base = ContentViewerState(
+            title = tab.title,
+            kind = tab.kind,
+            mime = tab.mime,
+            url = url,
+            loading = true,
+        )
+        if (url.isNullOrBlank()) {
+            contentViewer = base.copy(loading = false, error = "this tab has no downloadable bytes")
+            return
+        }
+        val cached = mediaCache[url]?.takeIf { it.isNotEmpty() }
+        if (cached != null) {
+            contentViewer = base.copy(
+                loading = false,
+                bytes = cached,
+                text = if (tab.kind in setOf("html", "markdown", "text")) cached.decodeToString() else null,
+            )
+            return
+        }
+        contentViewer = base
+        val scopeSnapshot = contentScopeKey
         scope.launch {
             try {
                 val bytes = api.bytes(url)
                 if (bytes.size > 50 * 1024 * 1024) throw IllegalStateException("attachment is too large to preview")
                 mediaCache[url] = bytes
-                if (contentViewer?.url == url) {
+                mediaRevision += 1
+                if (contentPanelOpen && activeContentTabId == tab.id && contentScopeKey == scopeSnapshot) {
                     contentViewer = contentViewer?.copy(
                         loading = false,
                         bytes = bytes,
-                        text = if (kind in setOf("html", "markdown", "text")) bytes.decodeToString() else null,
+                        text = if (tab.kind in setOf("html", "markdown", "text")) bytes.decodeToString() else null,
                         error = null,
                     )
                 }
             } catch (cause: CancellationException) {
                 throw cause
             } catch (cause: Throwable) {
-                if (contentViewer?.url == url) {
+                if (contentPanelOpen && activeContentTabId == tab.id && contentScopeKey == scopeSnapshot) {
                     contentViewer = contentViewer?.copy(loading = false, error = logError(cause))
                 }
             }
         }
     }
 
+    fun selectContentTab(id: String) {
+        ensureContentScope()
+        val tab = contentTabs.firstOrNull { it.id == id } ?: return
+        activeContentTabId = id
+        saveContentTabs()
+        showContentTab(tab)
+    }
+
+    fun closeContentTab(id: String) {
+        ensureContentScope()
+        val index = contentTabs.indexOfFirst { it.id == id }
+        if (index < 0) return
+        val next = contentTabs.filterNot { it.id == id }
+        contentTabs = next
+        if (activeContentTabId == id) {
+            val replacement = next.getOrNull(index.coerceAtMost(next.lastIndex))
+            if (replacement != null) {
+                activeContentTabId = replacement.id
+                showContentTab(replacement)
+            } else {
+                activeContentTabId = null
+                contentViewer = null
+                contentPanelOpen = false
+            }
+        }
+        saveContentTabs()
+    }
+
+    fun openCurrentTabExternally() {
+        val viewer = contentViewer ?: return
+        val target = viewer.url
+        if (target.isNullOrBlank()) return
+        val absolute = if (target.startsWith("http://") || target.startsWith("https://")) target else "$baseUrl${if (target.startsWith("/")) target else "/$target"}"
+        services.openUrl(absolute)
+    }
+
+    fun openAttachment(attachment: Attachment) {
+        val mime = attachment.mime.orEmpty().lowercase()
+        val title = attachment.title ?: attachment.alt ?: when (attachment.kind) {
+            "audio" -> "voice note"
+            "image" -> "image"
+            "video" -> "video"
+            else -> "attachment"
+        }
+        val kind = contentKind(attachment)
+        if (attachment.html != null) {
+            addOrSelectTab(
+                ContentTab(
+                    id = "attachment:${attachment.id}",
+                    title = title,
+                    kind = "html",
+                    mime = attachment.mime,
+                    html = attachment.html,
+                ),
+            )
+            return
+        }
+        if (attachment.kind == "ui") {
+            errorBanner = "this inline view has no markup"
+            return
+        }
+        if (attachment.url.isBlank()) {
+            errorBanner = "this attachment has no downloadable bytes yet"
+            return
+        }
+        addOrSelectTab(
+            ContentTab(
+                id = "attachment:${attachment.id}",
+                title = title,
+                kind = kind,
+                mime = attachment.mime,
+                url = attachment.url,
+            ),
+        )
+    }
+
     fun closeContentViewer() {
+        contentPanelOpen = false
         contentViewer = null
+        activeContentTabId = null
+        saveContentTabs()
     }
 
     fun shareViewerContent() {
@@ -443,6 +915,7 @@ class AppState(val services: PlatformServices) {
         contentViewer = null
         foregroundNotice = null
         noticeJob?.cancel()
+        resetVoice()
         mediaCache.clear()
         selectedAgentId = null
         selectedRuntimeId = null
@@ -1006,6 +1479,8 @@ class AppState(val services: PlatformServices) {
     }
 
     fun selectSession(agentId: String, runtimeId: String, sessionId: String?) {
+        cancelVoice()
+        leaveContentScope()
         selectedNoteId = null
         selectedAgentId = agentId
         selectedRuntimeId = runtimeId
@@ -1017,6 +1492,8 @@ class AppState(val services: PlatformServices) {
     }
 
     fun selectNote(noteId: String) {
+        cancelVoice()
+        leaveContentScope()
         selectedNoteId = noteId
         page = MainPage.CONVERSATION
         phoneTree = false
@@ -1533,6 +2010,7 @@ class AppState(val services: PlatformServices) {
     }
 
     fun openSettings() {
+        cancelVoice()
         page = MainPage.SETTINGS
         phoneTree = false
         loadDevices()
@@ -1562,6 +2040,7 @@ class AppState(val services: PlatformServices) {
     }
 
     fun showTree() {
+        cancelVoice()
         page = MainPage.CONVERSATION
         agentPageId = null
         phoneTree = true
@@ -1593,45 +2072,45 @@ class AppState(val services: PlatformServices) {
     }
 
     fun openArtifact(artifact: Artifact) {
-        artifactTitle = artifact.title
-        artifactUrl = artifact.url
-        artifactHtml = null
-        val noteId = selectedNoteId
-        if (noteId == null) {
-            val agent = selectedAgentId ?: return
-            val sessionId = selectedSessionId ?: return
-            if (artifact.html != null) {
-                artifactHtml = artifact.html
+        ensureContentScope()
+        if (artifact.kind == "url") {
+            val target = artifact.url
+            if (target.isNullOrBlank()) {
+                errorBanner = "this link has no address"
                 return
             }
-            if (artifact.kind == "html") {
-                artifactLoading = true
-                scope.launch {
-                    try {
-                        artifactHtml = api.artifactHtml(agent, sessionId, artifact.id)
-                    } catch (cause: Throwable) {
-                        errorBanner = "could not load the artifact — ${logError(cause)}"
-                    } finally {
-                        artifactLoading = false
-                    }
-                }
-            } else {
-                val target = artifact.url
-                if (!target.isNullOrBlank()) {
-                    val absolute = if (target.startsWith("http://") || target.startsWith("https://")) target else "$baseUrl${if (target.startsWith("/")) target else "/$target"}"
-                    services.openUrl(absolute)
-                    closeArtifacts()
-                }
-            }
-        } else {
-            val html = artifact.html
-            if (html != null) artifactHtml = html
-            else artifact.url?.let { target ->
-                val absolute = if (target.startsWith("http://") || target.startsWith("https://")) target else "$baseUrl${if (target.startsWith("/")) target else "/$target"}"
-                services.openUrl(absolute)
-                closeArtifacts()
+            activeArtifacts = null
+            addOrSelectTab(
+                ContentTab(
+                    id = "url:${artifact.id}",
+                    title = artifact.title.ifBlank { artifact.id },
+                    kind = "url",
+                    url = target,
+                ),
+            )
+            return
+        }
+        val noteId = selectedNoteId
+        val url = when {
+            artifact.html != null -> null
+            noteId != null -> "/api/notes/${percentEncode(noteId)}/artifacts/${percentEncode(artifact.id)}"
+            else -> {
+                val agent = selectedAgentId ?: return
+                val sessionId = selectedSessionId ?: return
+                "/api/sessions/${percentEncode(sessionId)}/artifacts/${percentEncode(artifact.id)}?agent=${percentEncode(agent)}"
             }
         }
+        activeArtifacts = null
+        addOrSelectTab(
+            ContentTab(
+                id = "artifact:${artifact.id}",
+                title = artifact.title.ifBlank { artifact.id },
+                kind = "html",
+                mime = "text/html",
+                url = url,
+                html = artifact.html,
+            ),
+        )
     }
 
     fun dismissError() {

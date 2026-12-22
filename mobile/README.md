@@ -12,25 +12,41 @@ the existing signing key and `assetlinks.json`.
   person approves. The app receives its own revocable bearer (`avd_…`) and stores it in Android
   Keystore-backed EncryptedSharedPreferences or the iOS Keychain. The bridge stores only the token's
   SHA-256 in `AVIARY_DEVICES`; see [`docs/MULTI-USER.md`](../docs/MULTI-USER.md) §3.6.
-- **The fleet and conversations.** Rail grouped by agent, notes to self, unread counts derived from the
-  shared read-mark rules, attention markers, session header with status/model, transcript with safe
-  Markdown, grouped tool rows, approvals, task progress, failed-turn cards with acknowledgement,
-  steering/turn sending with 409 fallback, stop, close/reopen, new chat, earlier-page loading, artifacts
-  sheet (Android HTML artifacts render in a locked-down WebView with an `aviary-input` bridge), and
-  resumable SSE `/api/events` with reconnect reconciliation and polling fallback.
+- **The fleet and conversations.** Rail grouped by agent with search and `#tag` filters, notes to self,
+  pinned sessions, closed/hidden rules, unread counts derived from the shared read-mark rules, attention
+  markers, session header with status/model, transcript with safe Markdown, grouped tool rows,
+  approvals, task progress, failed-turn cards with acknowledgement, steering/turn sending with 409
+  fallback, stop, close/reopen, pin, new chat, earlier-page loading, and resumable SSE `/api/events`
+  with reconnect reconciliation, foreground in-app notices and polling fallback.
+- **Composer and media.** Drafts, failed-send recovery, paperclip file picker with bridge upload tickets
+  (or inline base64 for notes), inline image/audio previews, and a persisted per-conversation content
+  panel with tabs for artifacts and attachments: images, audio, video, PDF, Markdown, text and HTML.
+  HTML runs in a locked-down platform WebView with no external network loads and the narrow
+  `aviary-input` bridge. Attachments share/save through the Android Sharesheet or iOS share sheet.
+  Voice input supports transcript (dictation into the draft), voice note (record and send) and, on
+  iOS, both together (recording plus its words). It respects harness capabilities (`audioInput` vs a
+  files-only fallback) and a 120-second cap.
+- **Notes to self.** Full CRUD: create, open, send text/files/voice, rename, edit tags (including
+  `nsfw`/`intimate` for public-mode privacy), delete with confirmation, per-note colour, and artifact
+  tabs. A note is the same session-shaped object as a chat, private to its owner.
+- **Agent and user pages.** Agent overview with presence, runtimes, attention/open/closed counts, tag
+  editing (where the harness allows it), search, and closed/system/attention filters. User overview
+  with display-name editing, facts, search, and every human conversation across the fleet. The admin
+  console remains browser-only and opens from Settings.
 - **Settings.** Account, display name, native device list/revoke, sign-out (revokes this device),
-  appearance (system/light/dark, text size, accent hue), agents in the rail, privacy mode, downloads and
-  the web administration console link. The administration console is intentionally browser-only.
+  appearance (system/light/dark, text size, accent hue), voice mode, agents in the rail, privacy mode,
+  downloads and the web administration console link.
 - **Design system.** Graphite surfaces, semantic mint/amber/rose plus the private magenta cue, OKLCH accent
   generation, Inter + Geist Mono (OFL, licences in `mobile/licenses/`), custom authored stroke icons, a
   phone tree ↔ conversation layout and an adaptive two-pane tablet layout.
 
-**Current staging.** Core chat, notes, settings, privacy, device sign-in and Android HTML artifacts are
-implemented. Still landing from the full parity plan: file picker/voice capture, inline media/PDF/video
-viewers, full notes editing (rename/tags/delete/colour/private attachments), agent/user overview pages,
-an iOS WKWebView artifact viewer and ASWebAuthenticationSession, and background push (foreground live
-updates only). iOS is simulator/dev-first; device signing and TestFlight are deferred until Apple
-Developer Program access is available.
+**Platform notes.** Android uses Chrome Custom Tabs for device approval, SpeechRecognizer/MediaRecorder
+for voice, and a sandboxed WebView for HTML. iOS hosts a small Swift bridge (`HostBridge.swift`) for
+UIDocumentPicker, UIActivityViewController, SFSpeechRecognizer/AVAudioEngine/AVAudioRecorder, AVPlayer,
+PDFKit and WKWebView; device approval opens in the system browser and returns to the app. iOS is
+simulator/dev-first; device signing and TestFlight are deferred until Apple Developer Program access
+is available. Background push (FCM/APNs) is deferred by design (foreground SSE updates only); the
+agent page does not yet list hub-only A2A threads (those stay in the admin web console).
 
 ## Build
 

@@ -70,7 +70,9 @@ import com.aviary.app.ui.components.AviaryButton
 import com.aviary.app.ui.components.AviaryIcon
 import com.aviary.app.ui.components.AviaryIconButton
 import com.aviary.app.ui.components.AviaryIconKind
+import com.aviary.app.ui.components.AudioPlayerView
 import com.aviary.app.ui.components.ContentViewerDialog
+import com.aviary.app.ui.components.ImageViewer
 import com.aviary.app.ui.components.ConfirmDialog
 import com.aviary.app.ui.components.HuePickerDialog
 import com.aviary.app.ui.components.Avatar
@@ -366,6 +368,34 @@ fun ConversationScreen(state: AppState, wide: Boolean, onBack: (() -> Unit)?) {
             }
         } else {
             Column(Modifier.fillMaxWidth().background(colors.surface1).padding(horizontal = 10.dp, vertical = 8.dp)) {
+                if (state.voiceActive) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(colors.danger))
+                        Text(
+                            when (state.voiceKind) {
+                                "voice" -> "recording voice note — tap stop to send"
+                                "both" -> "recording and listening — tap stop to send"
+                                else -> "listening — tap stop when done"
+                            },
+                            style = typography.meta,
+                            color = colors.textMuted,
+                        )
+                        if (state.voicePartial.isNotBlank() && state.voiceKind != "voice") {
+                            Text(
+                                "· ${state.voicePartial}",
+                                style = typography.meta,
+                                color = colors.textFaint,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
                 if (pending.isNotEmpty()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp),
@@ -439,7 +469,16 @@ fun ConversationScreen(state: AppState, wide: Boolean, onBack: (() -> Unit)?) {
                             },
                         )
                     }
-                    val canSend = (draft.isNotBlank() || pending.isNotEmpty()) && !state.sending
+                    AviaryIconButton(
+                        if (state.voiceActive) AviaryIconKind.STOP else AviaryIconKind.MIC,
+                        if (state.voiceActive) "stop voice input" else "voice input",
+                        { state.toggleVoice() },
+                        enabled = !state.sending,
+                        size = 40.dp,
+                        iconSize = 17.dp,
+                        tint = if (state.voiceActive) colors.danger else colors.textMuted,
+                    )
+                    val canSend = (draft.isNotBlank() || pending.isNotEmpty()) && !state.sending && !state.voiceActive
                     Box(
                         modifier = Modifier
                             .size(40.dp)
@@ -551,7 +590,7 @@ private fun MessageRow(state: AppState, item: SessionItem, hue: Int?, isNote: Bo
     val attachmentBlock: @Composable () -> Unit = {
         if (!item.attachments.isNullOrEmpty()) {
             Spacer(Modifier.height(6.dp))
-            AttachmentsRow(item.attachments, onOpen = { state.openAttachment(it) })
+            AttachmentsRow(state, item.attachments, onOpen = { state.openAttachment(it) })
         }
     }
     if (isUser) {
@@ -590,11 +629,38 @@ private fun MessageRow(state: AppState, item: SessionItem, hue: Int?, isNote: Bo
 }
 
 @Composable
-private fun AttachmentsRow(attachments: List<Attachment>, onOpen: ((Attachment) -> Unit)? = null) {
+private fun AttachmentsRow(
+    state: AppState,
+    attachments: List<Attachment>,
+    onOpen: ((Attachment) -> Unit)? = null,
+) {
     val colors = LocalAviaryColors.current
     val typography = LocalAviaryTypography.current
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         for (attachment in attachments) {
+            if (attachment.kind == "image" && attachment.url.isNotBlank() && onOpen != null) {
+                val bytes = state.cachedMedia(attachment.url)
+                if (bytes != null && bytes.isNotEmpty()) {
+                    ImageViewer(
+                        bytes = bytes,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 240.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onOpen(attachment) },
+                    )
+                    continue
+                }
+                androidx.compose.runtime.LaunchedEffect(attachment.url) { state.prefetchMedia(attachment.url) }
+            }
+            if (attachment.kind == "audio" && attachment.url.isNotBlank() && !attachment.id.startsWith("local-")) {
+                val bytes = state.cachedMedia(attachment.url)
+                if (bytes != null && bytes.isNotEmpty()) {
+                    AudioPlayerView(bytes, attachment.mime, Modifier.fillMaxWidth().padding(vertical = 2.dp))
+                    continue
+                }
+                androidx.compose.runtime.LaunchedEffect(attachment.url) { state.prefetchMedia(attachment.url) }
+            }
             val icon = when (attachment.kind) {
                 "audio" -> AviaryIconKind.MIC
                 "image" -> AviaryIconKind.WINDOW
