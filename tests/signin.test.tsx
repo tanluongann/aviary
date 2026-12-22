@@ -44,6 +44,10 @@ describe("SignIn", () => {
     expect(screen.getByTestId("signin-github")).toBeInTheDocument();
     expect(screen.getByTestId("signin-google")).toBeInTheDocument();
     expect(screen.queryByTestId("signin-email")).toBeNull();
+    const download = screen.getByTestId("signin-download");
+    expect(download).toHaveAttribute("href", "/downloads.html");
+    expect(download).toHaveAttribute("target", "_blank");
+    expect(download).toHaveAccessibleName(/Download apps.*Android APK.*macOS DMG/);
   });
 
   it("says when this browser cannot use a passkey instead of waiting forever", async () => {

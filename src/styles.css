@@ -595,6 +595,7 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 .settings-user-role { color: var(--text-faint); font-size: var(--text-xs); text-transform: lowercase; }
 .settings-link { display: inline-flex; align-items: center; gap: var(--space-2); margin-left: auto; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); color: var(--text-muted); font-size: var(--text-sm); text-decoration: none; }
 @media (hover: hover) { .settings-link:hover { background: var(--fill-hover); color: var(--text); } }
+.settings-link-meta { color: var(--text-faint); font-size: var(--text-xs); }
 .settings-admin-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 
 /* People and grants: a list of humans, their fields, and one row per agent with the four capabilities. */
@@ -1723,6 +1724,12 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 .signin-link { padding: 0; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: var(--text-xs); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 @media (hover: hover) { .signin-link:hover { color: var(--text); } }
 .signin-link:disabled { opacity: 0.5; cursor: default; }
+.signin-download { display: flex; align-items: center; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border); color: var(--text-muted); font-size: var(--text-sm); text-decoration: none; }
+.signin-download-text { display: grid; gap: 1px; flex: 1 1 auto; min-width: 0; }
+.signin-download-title { color: var(--text); font-weight: 500; }
+.signin-download-meta { color: var(--text-faint); font-size: var(--text-xs); }
+.signin-download > svg { flex: 0 0 auto; }
+@media (hover: hover) { .signin-download:hover { color: var(--text); } }
 
 /* ---------- notes to self: the signed-in person's own group in the tree ----------
    The list opens with the user's avatar: name, notes-to-self meta, a + for a new note and a caret; the

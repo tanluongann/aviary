@@ -280,6 +280,15 @@ export function SignIn() {
             {error}
           </p>
         )}
+
+        <a className="signin-download" href="/downloads.html" target="_blank" rel="noreferrer" data-testid="signin-download">
+          <Icon name="download" size={15} />
+          <span className="signin-download-text">
+            <span className="signin-download-title">Download apps</span>
+            <span className="signin-download-meta">Android APK · macOS DMG</span>
+          </span>
+          <Icon name="external" size={13} />
+        </a>
       </section>
     </main>
   );

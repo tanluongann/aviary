@@ -335,8 +335,17 @@ export function Settings({
               <Icon name="external" size={13} />
             </a>
           )}
-          <a className="settings-link" href="/downloads.html" target="_blank" rel="noreferrer" data-testid="downloads-link">
+          <a
+            className="settings-link"
+            href="/downloads.html"
+            target="_blank"
+            rel="noreferrer"
+            title="Download the Android APK and macOS DMG"
+            data-testid="downloads-link"
+          >
+            <Icon name="download" size={14} />
             download apps
+            <span className="settings-link-meta">APK · DMG</span>
             <Icon name="external" size={13} />
           </a>
         </section>
