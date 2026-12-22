@@ -606,6 +606,10 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 .inline-notice.is-success { color: var(--text-new); }
 .inline-notice.is-warn { color: var(--warn); }
 .inline-notice.is-danger { color: var(--danger); }
+/* Admin page feedback floats like a toast, so a save message never reflows the page. */
+.admin-toast-layer { position: fixed; left: 50%; bottom: var(--space-5); z-index: 95; display: grid; gap: var(--space-2); justify-items: center; width: max-content; max-width: min(32rem, calc(100vw - 32px)); transform: translateX(-50%); pointer-events: none; }
+.admin-toast-layer .inline-notice { margin: 0; padding: var(--space-2) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--surface-2); box-shadow: var(--shadow-pop); text-align: center; }
+.admin-toast-layer .inline-notice.is-info { color: var(--text-muted); }
 .loading-state { margin: 0; color: var(--text-faint); font-size: var(--text-sm); }
 .people-layout { display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); gap: var(--space-5); align-items: start; }
 .people-list { display: grid; gap: 1px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--border); }

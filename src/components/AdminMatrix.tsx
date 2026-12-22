@@ -187,8 +187,12 @@ export function AdminMatrix() {
         title="access & interests"
         subtitle="access and expected topics"
       />
-      {error && <InlineNotice tone="danger">{error}</InlineNotice>}
-      {notice && <InlineNotice tone="info">{notice}</InlineNotice>}
+      {(error || notice) && (
+        <div className="admin-toast-layer">
+          {error && <InlineNotice tone="danger">{error}</InlineNotice>}
+          {notice && <InlineNotice tone="info">{notice}</InlineNotice>}
+        </div>
+      )}
 
       {!data ? (
         <LoadingState>reading the roster and policy…</LoadingState>

@@ -63,7 +63,9 @@ export function AdminOverview({ onSection }: { onSection: (section: AdminSection
     <div className="admin-page" data-testid="admin-overview">
       <AdminPageHead title="overview" subtitle="fleet, people and channel" />
       {error ? (
-        <InlineNotice tone="danger">{error}</InlineNotice>
+        <div className="admin-toast-layer">
+          <InlineNotice tone="danger">{error}</InlineNotice>
+        </div>
       ) : !consoleData || !adminData || !people ? (
         <LoadingState>reading the console…</LoadingState>
       ) : (

@@ -428,8 +428,12 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
         }
       />
 
-      {error && <InlineNotice tone="danger">{error}</InlineNotice>}
-      {notice && <InlineNotice tone="info">{notice}</InlineNotice>}
+      {(error || notice) && (
+        <div className="admin-toast-layer">
+          {error && <InlineNotice tone="danger">{error}</InlineNotice>}
+          {notice && <InlineNotice tone="info">{notice}</InlineNotice>}
+        </div>
+      )}
 
       {loading ? (
         <LoadingState>reading the roster…</LoadingState>

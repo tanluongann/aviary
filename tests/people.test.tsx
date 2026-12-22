@@ -91,6 +91,8 @@ describe("PeoplePage", () => {
     expect(JSON.parse(String(patch?.init?.body))).toMatchObject({
       email: "blair@new.example.com",
     });
+    // the saved notice is a floating toast layer, outside the page's layout flow
+    expect((await screen.findByText("saved")).closest(".admin-toast-layer")).not.toBeNull();
 
     fireEvent.click(screen.getByTestId("person-passkey-link"));
     expect(await screen.findByTestId("passkey-link")).toHaveValue(
