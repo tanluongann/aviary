@@ -4,7 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -21,17 +24,21 @@ import com.aviary.app.ui.screens.MainScreen
 import com.aviary.app.ui.theme.AviaryTheme
 import com.aviary.app.ui.theme.LocalAviaryColors
 import com.aviary.app.ui.theme.LocalAviaryTypography
+import com.aviary.app.ui.theme.PlatformSystemBars
 
 @Composable
 fun AviaryApp(services: PlatformServices) {
     val state = remember { AppState(services) }
     val prefs = state.preferences
     AviaryTheme(scheme = prefs.scheme, accentHue = prefs.accentHue, typeScale = prefs.typeScale) {
+        PlatformSystemBars(LocalAviaryColors.current.dark)
         Surface(modifier = Modifier.fillMaxSize(), color = LocalAviaryColors.current.surface0) {
-            when (state.phase) {
-                EntryPhase.LOADING -> LoadingScreen()
-                EntryPhase.CONNECT, EntryPhase.AUTHORIZING -> ConnectScreen(state)
-                EntryPhase.MAIN -> MainScreen(state)
+            Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                when (state.phase) {
+                    EntryPhase.LOADING -> LoadingScreen()
+                    EntryPhase.CONNECT, EntryPhase.AUTHORIZING -> ConnectScreen(state)
+                    EntryPhase.MAIN -> MainScreen(state)
+                }
             }
         }
     }

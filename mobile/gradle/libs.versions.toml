@@ -29,6 +29,7 @@ androidx-security-crypto = { module = "androidx.security:security-crypto", versi
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 multiplatform-settings = { module = "com.russhwolf:multiplatform-settings", version.ref = "settings" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
+compose-backhandler = { module = "org.jetbrains.compose.ui:ui-backhandler", version.ref = "compose" }
 coil-network-ktor3 = { module = "io.coil-kt.coil3:coil-network-ktor3", version.ref = "coil" }
 
 [plugins]

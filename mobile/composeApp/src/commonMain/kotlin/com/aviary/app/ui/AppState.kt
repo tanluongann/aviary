@@ -1410,7 +1410,7 @@ class AppState(val services: PlatformServices) {
                 }
             }
         }
-        if (selectedNoteId == null) {
+        if (selectedNoteId == null && selectedSessionId == null) {
             val savedNote = preferences.notes?.selected
             if (savedNote != null && notes.any { it.id == savedNote }) selectedNoteId = savedNote
         }
@@ -1491,7 +1491,12 @@ class AppState(val services: PlatformServices) {
         selectedSessionId = sessionId
         page = MainPage.CONVERSATION
         phoneTree = false
-        savePrefs { it.copy(selection = SessionSelection(agentId, runtimeId, sessionId)) }
+        savePrefs {
+            it.copy(
+                selection = SessionSelection(agentId, runtimeId, sessionId),
+                notes = (it.notes ?: com.aviary.app.model.NotesPrefs()).copy(selected = null),
+            )
+        }
         ensureContentScope()
         if (sessionId != null) scope.launch { refreshSelected() }
     }

@@ -27,7 +27,7 @@ mobile/iosApp/iosApp.xcodeproj/xcuserdata/
 .zcode/
 
 # aviary stores the agent portraits it ingests
-data/
+/data/
 
 # the deployment owns the roster; the repo ships an example
 server/fleet.json

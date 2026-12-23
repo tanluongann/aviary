@@ -32,6 +32,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -67,12 +69,21 @@ import com.aviary.app.ui.components.toneColor
 import com.aviary.app.ui.theme.LocalAviaryColors
 import com.aviary.app.ui.theme.LocalAviaryTypography
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun MainScreen(state: AppState) {
     val colors = LocalAviaryColors.current
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.surface0)) {
         val wide = maxWidth >= 760.dp
         androidx.compose.runtime.LaunchedEffect(wide) { state.wideLayout = wide }
+        val backEnabled = state.page != MainPage.CONVERSATION || (!wide && !state.phoneTree)
+        BackHandler(enabled = backEnabled) {
+            when (state.page) {
+                MainPage.SETTINGS -> state.closeSettings()
+                MainPage.AGENT, MainPage.YOU -> state.closePage()
+                MainPage.CONVERSATION -> state.showTree()
+            }
+        }
         if (wide) {
             Row(Modifier.fillMaxSize()) {
                 RailPane(state, Modifier.width(330.dp).fillMaxHeight())
