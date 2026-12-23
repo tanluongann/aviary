@@ -1,7 +1,7 @@
 {
   "name": "aviary-desktop",
   "productName": "Aviary",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "private": true,
   "description": "Aviary's macOS shell: the bridge in a window, not a second backend.",
   "author": "Aviary contributors",
