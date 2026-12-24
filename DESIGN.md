@@ -783,11 +783,12 @@ above a header.
 
 The state is **one inline group in the meta**: the status and *needs a decision* share the line, what it
 waits on can take the room it needs, and the whole block moves with the model and meter. The band has a
-**minimum** height, not a fixed one — the floor is its two rows and the meta controls (the stop pill is
-22 px), not a line of type; the content toggle is `flex: 0 0 auto; margin-left: auto`, so a taller
-session block grows the band downwards rather than moving the control. Each column keeps its own
-header height: the chat header wraps and grows on its own, the rail has no header, and the content
-panel's header stays at its fixed `--head-h` (no measured-height coupling — 2026-12-17).
+**minimum** height of `--detail-head-h` — room for the title and two wrapped meta rows — so a narrow
+middle column fits three lines without resizing the header or jumping the transcript; a still taller
+blocked/waiting state can grow downwards. The content toggle is `flex: 0 0 auto; margin-left: auto`,
+so it never moves with the meta. Each column keeps its own header height: the rail has no header,
+the content panel's header stays at its fixed `--head-h`, and the chat header reserves its taller
+`--detail-head-h` (no measured-height coupling — 2026-12-17).
 
 **One word of debt is allowed on the identity line**: when a harness is not answering its own contract,
 its meta says `via log` or `via cli`. A plugin read says nothing — silence is the good path, and a

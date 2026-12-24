@@ -146,11 +146,13 @@
   --shadow-push: -18px 0 40px -22px rgb(0 0 0 / 0.62);
 
   /* ---- the chat header: one line of type and one of meta, shared by both halves ---- */
-  /* The three headers share one height, so their bottom rules land on the same line at any text size.
-     The floor is the chat header's real content height at the default scale — two rows plus the meta
-     controls (the stop pill is 22 px), not a single line of type, which left the rail and content
-     headers 2 px short. A larger text size still raises all three together. */
+  /* The rail strip, content header, agent header and settings header share --head-h, so their bottom
+     rules land on the same line at any text size. The chat header alone reserves --detail-head-h:
+     enough for its title and two wrapped meta rows, so a narrow middle column fits three lines
+     without changing the band's height (and the transcript below never jumps when the meta wraps).
+     The floor is the measured three-row header at the default scale; a larger text size raises it. */
   --head-h: max(58px, calc(56px * var(--scale)));
+  --detail-head-h: max(78px, calc(76px * var(--scale)));
   --head-line: 20px;
   --head-sub: 16px;
 

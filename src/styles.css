@@ -793,9 +793,10 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 
 /* the header is a band: a tone of the conversation's own colour, edge to edge, with the two blocks on
    one baseline grid so their second lines line up instead of floating a pixel or two apart */
-/* min-height, not height: at 900 px the context meter wraps onto a second row, and a fixed height
-   drew that row outside the band, over the transcript (2026-12-04) */
-.detail-head { display: flex; align-items: center; gap: var(--space-2) var(--space-5); flex: 0 0 auto; flex-wrap: nowrap; min-height: var(--head-h); padding: var(--space-2) var(--space-5); background: var(--chat-head, var(--surface-0)); border-bottom: 1px solid var(--border); }
+/* min-height, not height: the band reserves room for a title and two meta rows (--detail-head-h)
+   so the meta wrapping in a narrow middle column fits without resizing the header; a still taller
+   blocked/waiting state can grow rather than clip (2026-12-04). */
+.detail-head { display: flex; align-items: center; gap: var(--space-2) var(--space-5); flex: 0 0 auto; flex-wrap: nowrap; min-height: var(--detail-head-h); padding: var(--space-2) var(--space-5); background: var(--chat-head, var(--surface-0)); border-bottom: 1px solid var(--border); }
 .detail-back { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: var(--tap); height: var(--tap); margin-left: calc(-1 * var(--space-1)); border-radius: var(--radius-md); color: var(--text-muted); }
 .detail-session { flex: 1 1 auto; min-width: 0; display: grid; grid-template-rows: auto auto; align-content: start; row-gap: 2px; }
 /* the fixed two-row template clipped a third line (the context meter) when the meta wrapped on a phone:

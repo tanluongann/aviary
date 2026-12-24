@@ -179,7 +179,7 @@ describe("Layout contract", () => {
     // content panel keeps its own height instead of following the chat band.
     expect(css).not.toContain("chat-head-h");
     expect(css).not.toMatch(/\.pane-head\s*\{/);
-    expect(css).toMatch(/\.detail-head\s*\{[^}]*min-height:\s*var\(--head-h\)/);
+    expect(css).toMatch(/\.detail-head\s*\{[^}]*min-height:\s*var\(--detail-head-h\)/);
     expect(css).toMatch(/\.content-head\s*\{[^}]*height:\s*var\(--head-h\)/);
     // the macOS shell still reserves a top strip for the traffic lights and the rail toggle
     expect(css).toMatch(/html\.is-desktop \.rail-top\s*\{[^}]*-webkit-app-region:\s*drag/);
