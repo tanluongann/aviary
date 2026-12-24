@@ -75,9 +75,10 @@ body { caret-color: var(--accent); scrollbar-color: var(--scroll-thumb) transpar
 .right { display: flex; flex-direction: column; overflow: hidden; }
 
 /* The top strip reserves the fixed top-left rail-toggle seat (on macOS also the traffic-light gap
-   and window drag handle); the toggle itself sits above every pane so one seat serves both states
+   and window drag handle); the rail has no header band, so it only clears the 28 px toggle rather
+   than matching `--head-h`. The toggle itself sits above every pane so one seat serves both states
    and its clicks are never inside another pane's drag region. */
-.rail-top { flex: 0 0 var(--head-h); }
+.rail-top { flex: 0 0 calc(var(--head-h) - var(--space-5)); }
 .rail-toggle { position: absolute; top: calc((var(--head-h) - 28px) / 2); left: var(--space-2); z-index: 45; }
 /* ---------- collapsed rail: agents as avatars only ---------- */
 .rail-collapsed-account { display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: var(--radius-md); color: var(--text-faint); }
