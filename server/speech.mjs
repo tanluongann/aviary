@@ -173,6 +173,10 @@ export function createSpeech({ env = process.env, fetchImpl = fetch, now = Date.
     if (voice) {
       if (!VOICE_ID_RE.test(voice)) throw new SpeechError("unknown voice", 400, "bad-voice");
       if (allowedVoices && !allowedVoices.has(voice)) throw new SpeechError("unknown voice", 400, "bad-voice");
+    } else if (allowedVoices && !allowedVoices.has(defaultVoiceId)) {
+      const listed = await listVoices();
+      voice = listed.defaultVoiceId ?? "";
+      if (!voice) throw new SpeechError("no voice is available", 400, "bad-voice");
     } else {
       voice = defaultVoiceId;
     }

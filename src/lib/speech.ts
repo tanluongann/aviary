@@ -257,6 +257,11 @@ export function speakableText(input: string): string {
     .trim();
 }
 
+/** System voices do not understand ElevenLabs' bracketed audio tags; drop them for the fallback. */
+function withoutAudioTags(text: string): string {
+  return text.replace(/\[[a-z][a-z _-]{1,30}\]/gi, " ").replace(/\s+/g, " ").trim();
+}
+
 /** Split a long spoken reply at sentence/paragraph boundaries so every request stays under the cap. */
 export function chunkSpeechText(text: string, max = SPEECH_CHUNK_CHARS): string[] {
   const clean = String(text ?? "").trim();
@@ -478,7 +483,12 @@ export async function speakItem(
   }
 
   try {
-    for (const chunk of chunks) {
+    const systemText = withoutAudioTags(spoken);
+    if (!systemText) {
+      publish({ status: "idle", itemId, error: "read aloud has no words to speak" });
+      return;
+    }
+    for (const chunk of chunkSpeechText(systemText)) {
       if (token !== generation) return;
       publish({ status: "speaking", itemId, provider: "system" });
       await speakTextSystem(chunk, lang, token);

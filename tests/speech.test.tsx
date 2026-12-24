@@ -204,7 +204,7 @@ describe("speakItem", () => {
 
   it("falls back to the device voices when the provider is not configured", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonBody({ enabled: false, voices: [] })));
-    const reading = speakItem("item-3", "Hello from the fallback", { userId: "avery" });
+    const reading = speakItem("item-3", "[excited] Hello from the fallback", { userId: "avery" });
     await waitFor(() => expect(synth.speak).toHaveBeenCalledTimes(1));
     expect(utterances[0].text).toBe("Hello from the fallback");
     expect(utterances[0].lang).toMatch(/^en/i);
@@ -222,7 +222,7 @@ describe("speakItem", () => {
         return { ok: false, status: 502, blob: async () => new Blob([]) };
       }),
     );
-    const reading = speakItem("item-4", "Still read this", { voiceId: "voice-calm" });
+    const reading = speakItem("item-4", "[whispers] Still read this", { voiceId: "voice-calm" });
     await waitFor(() => expect(synth.speak).toHaveBeenCalledTimes(1));
     expect(utterances[0].text).toBe("Still read this");
     utterances[0].onend?.();
