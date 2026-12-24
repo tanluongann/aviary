@@ -70,7 +70,7 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0"
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew :composeApp:testDebugUnitTest :composeApp:assembleDebug --no-daemon -PaviaryHost=aviary.example.com
+      - run: ./gradlew :composeApp:testDebugUnitTest :androidApp:assembleDebug --no-daemon -PaviaryHost=aviary.example.com
 
   ios:
     runs-on: macos-15

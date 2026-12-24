@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Aviary"
 include(":composeApp")
+include(":androidApp")

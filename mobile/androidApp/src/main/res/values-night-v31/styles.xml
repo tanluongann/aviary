@@ -1,0 +1,10 @@
+<resources>
+  <style name="Theme.Aviary" parent="android:Theme.Material.NoActionBar">
+    <item name="android:windowBackground">@color/aviary_page</item>
+    <item name="android:statusBarColor">@android:color/transparent</item>
+    <item name="android:navigationBarColor">@android:color/transparent</item>
+    <item name="android:windowLightStatusBar">false</item>
+    <item name="android:windowLightNavigationBar">false</item>
+    <item name="android:windowSplashScreenBackground">@color/aviary_page</item>
+  </style>
+</resources>

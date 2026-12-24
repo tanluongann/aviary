@@ -94,11 +94,12 @@ Installers are published from version tags (`v0.3.4`, …) or a manual version b
   `https://<origin>/downloads/latest.json` — the update manifest (version, relative links, SHA-256
   checksums) the macOS shell polls; `SHA256SUMS` sits beside it.
 
-The web UI loads live from the origin, so its content updates on deploy. The **Android app** is now a
-native Compose Multiplatform client (see [`mobile/README.md`](mobile/README.md)): it signs in with a
-browser-approved device code and a revocable hashed bearer, and is updated by installing the newer APK
-from `/downloads.html` (same package and signing key, so it upgrades in place). An iOS simulator host is
-in the same `mobile/` project; device signing/TestFlight is deferred. Deploying a hosted instance is a
+The web UI loads live from the origin, so its content updates on deploy. The **Android app** is a native
+WebView shell around that same web client (see [`mobile/README.md`](mobile/README.md)): it keeps every
+web feature and deploy while adding native safe areas, themed bars, Back handling, file uploads,
+downloads, sharing and a bridge-address screen; it keeps the same package and signing key, so it upgrades
+in place. **iOS** in the same `mobile/` project remains the native Compose Multiplatform client with
+browser-approved device sign-in; device signing/TestFlight is deferred. Deploying a hosted instance is a
 separate private CD; it is not part of this repository. The macOS shell has a built-in self-hosted
 updater: it checks `<origin>/downloads/latest.json` on launch and every 6 hours, downloads and
 SHA-256/codesign-verifies the new zip, stages it, and offers **Restart to Update**; a normal quit or the

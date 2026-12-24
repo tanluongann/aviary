@@ -129,8 +129,8 @@ jobs:
           print(parts[0] * 10000 + parts[1] * 100 + parts[2])
           PY
           )
-          ./gradlew :composeApp:testDebugUnitTest :composeApp:assembleRelease --no-daemon -PaviaryVersion="$VERSION" -PaviaryVersionCode="$code" -PaviaryHost="${AVIARY_DOMAIN:-aviary.example.com}"
-          APK="$(find composeApp/build/outputs/apk/release -name '*.apk' | head -1)"
+          ./gradlew :composeApp:testDebugUnitTest :androidApp:assembleRelease --no-daemon -PaviaryVersion="$VERSION" -PaviaryVersionCode="$code" -PaviaryHost="${AVIARY_DOMAIN:-aviary.example.com}"
+          APK="$(find androidApp/build/outputs/apk/release -name '*.apk' | head -1)"
           test -n "$APK"
           cp "$APK" "aviary-android-$VERSION.apk"
 

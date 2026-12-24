@@ -1,8 +1,8 @@
 name: android
 
-# A manual smoke build of the signed native Android APK: the signing key is in repository secrets
-# and the artifact is attached to the run (no Play Store upload). Versioned releases are built and
-# published by release.yml from the same mobile/ project.
+# A manual smoke build of the signed Android APK (the WebView shell from mobile/androidApp): the
+# signing key is in repository secrets and the artifact is attached to the run (no Play Store upload).
+# Versioned releases are built and published by release.yml from the same mobile/ project.
 on:
   workflow_dispatch:
 
@@ -53,11 +53,11 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew :composeApp:testDebugUnitTest :composeApp:assembleRelease --no-daemon -PaviaryHost="${AVIARY_DOMAIN:-aviary.example.com}"
+        run: ./gradlew :composeApp:testDebugUnitTest :androidApp:assembleRelease --no-daemon -PaviaryHost="${AVIARY_DOMAIN:-aviary.example.com}"
 
       - name: Verify the signature
         run: |
-          APK="$(find composeApp/build/outputs/apk/release -name '*.apk' | head -1)"
+          APK="$(find androidApp/build/outputs/apk/release -name '*.apk' | head -1)"
           test -n "$APK"
           ls -lh "$APK"
           "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" verify --print-certs "$APK" | head -8
@@ -65,5 +65,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: aviary-android-apk
-          path: mobile/composeApp/build/outputs/apk/release/*.apk
+          path: mobile/androidApp/build/outputs/apk/release/*.apk
           if-no-files-found: error
