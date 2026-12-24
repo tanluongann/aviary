@@ -1173,6 +1173,14 @@ class NativeVoiceSession {
     } catch {
       /* no socket */
     }
+    if (this.dir) {
+      try {
+        rmSync(this.dir, { recursive: true, force: true });
+      } catch {
+        /* already cleaned up */
+      }
+      this.dir = undefined;
+    }
   }
 }
 

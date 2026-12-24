@@ -828,7 +828,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       {(note || bargeListening) && (
         <p className={`composer-note${bargeListening ? " is-listening" : ""}`} role="status">
           {bargeListening
-            ? mode === "transcript"
+            ? (effectiveMode ?? mode) === "transcript"
               ? "listening — pause to finish"
               : "listening — pause to send"
             : note}

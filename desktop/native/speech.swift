@@ -174,18 +174,54 @@ func bufferDuration(_ buffers: [AVAudioPCMBuffer]) -> Double {
 }
 
 func rms(_ buffer: AVAudioPCMBuffer) -> Float {
-  guard let channels = buffer.floatChannelData, buffer.frameLength > 0 else { return 0 }
-  let count = Int(buffer.frameLength)
+  let frames = Int(buffer.frameLength)
+  guard frames > 0 else { return 0 }
+  let format = buffer.format
+  let channels = Int(format.channelCount)
+  guard channels > 0 else { return 0 }
   var sum: Double = 0
-  for channel in 0..<Int(buffer.format.channelCount) {
-    let samples = channels[channel]
-    for frame in 0..<count {
-      let value = Double(samples[frame])
-      sum += value * value
+  var samples = 0
+  if format.commonFormat == .pcmFormatFloat32 {
+    if let data = buffer.floatChannelData {
+      if format.isInterleaved {
+        let values = data[0]
+        for index in 0..<(frames * channels) {
+          let value = Double(values[index])
+          sum += value * value
+        }
+        samples = frames * channels
+      } else {
+        for channel in 0..<channels {
+          let values = data[channel]
+          for index in 0..<frames {
+            let value = Double(values[index])
+            sum += value * value
+          }
+        }
+        samples = frames * channels
+      }
+    }
+  } else if format.commonFormat == .pcmFormatInt16, let data = buffer.int16ChannelData {
+    if format.isInterleaved {
+      let values = data[0]
+      for index in 0..<(frames * channels) {
+        let value = Double(values[index]) / 32768.0
+        sum += value * value
+      }
+      samples = frames * channels
+    } else {
+      for channel in 0..<channels {
+        let values = data[channel]
+        for index in 0..<frames {
+          let value = Double(values[index]) / 32768.0
+          sum += value * value
+        }
+      }
+      samples = frames * channels
     }
   }
-  let total = Double(count * Int(buffer.format.channelCount))
-  return total > 0 ? Float(sqrt(sum / total)) : 0
+  guard samples > 0 else { return 0 }
+  return Float(sqrt(sum / Double(samples)))
 }
 
 /** Convert collected input buffers (the tap format) to 16 kHz mono 16-bit WAV data. */
@@ -332,7 +368,30 @@ final class VoiceSession {
     self.pendingLanguage = language
   }
 
+  private func requestSessionPermissions() {
+    DispatchQueue.main.async { [weak self] in
+      if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+        self?.queue.async { self?.micPromptRequested = true }
+        AVCaptureDevice.requestAccess(for: .audio) { granted in
+          self?.queue.async {
+            logError("microphone permission \(granted ? "granted" : "denied")")
+            if granted {
+              self?.voiceProcessingTried = false
+              self?.micPromptRequested = false
+            }
+          }
+        }
+      }
+      if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+        SFSpeechRecognizer.requestAuthorization { status in
+          logError("speech recognition authorization \(status.rawValue)")
+        }
+      }
+    }
+  }
+
   func run() -> Never {
+    requestSessionPermissions()
     unlink(socketPath)
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else {
@@ -468,12 +527,14 @@ final class VoiceSession {
         // is pending, and a later reply uses voice processing once the person allows the microphone.
         if !micPromptRequested {
           micPromptRequested = true
-          AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
-            self?.queue.async {
-              logError("microphone permission \(granted ? "granted" : "denied")")
-              if granted {
-                self?.voiceProcessingTried = false
-                self?.micPromptRequested = false
+          DispatchQueue.main.async { [weak self] in
+            AVCaptureDevice.requestAccess(for: .audio) { granted in
+              self?.queue.async {
+                logError("microphone permission \(granted ? "granted" : "denied")")
+                if granted {
+                  self?.voiceProcessingTried = false
+                  self?.micPromptRequested = false
+                }
               }
             }
           }
@@ -567,6 +628,9 @@ final class VoiceSession {
     let lang = normalizedLocale(command["lang"] as? String ?? pendingLanguage)
     pendingLanguage = lang
     // A new reply supersedes any old playback and any still-listening barge-in.
+    if let previous = playingId {
+      send(["event": "stopped", "id": previous])
+    }
     cancelListening(emitCancelled: true)
     playSerial += 1
     let serial = playSerial
@@ -687,14 +751,16 @@ final class VoiceSession {
       return
     }
     if status == .notDetermined {
-      SFSpeechRecognizer.requestAuthorization { [weak self] next in
-        self?.queue.async {
-          guard let self = self, self.listeningId == id else { return }
-          if let (message, _) = authorizationMessage(next) {
-            self.failListening(id: id, message: message)
-            return
+      DispatchQueue.main.async { [weak self] in
+        SFSpeechRecognizer.requestAuthorization { next in
+          self?.queue.async {
+            guard let self = self, self.listeningId == id else { return }
+            if let (message, _) = authorizationMessage(next) {
+              self.failListening(id: id, message: message)
+              return
+            }
+            self.beginRecognition(id: id, recognizer: recognizer, captureFile: captureFile)
           }
-          self.beginRecognition(id: id, recognizer: recognizer, captureFile: captureFile)
         }
       }
       return

@@ -602,6 +602,11 @@ export function Settings({
                 ? "ElevenLabs voices are generated in the cloud only when you press read aloud on a reply. Automatic picks the ElevenLabs default; system voice uses this device's own voices."
                 : "ElevenLabs is not configured on this bridge; read aloud uses this device's system voices."}
           </p>
+          <p className="settings-hint">
+            on the Mac app, speaking while a reply is being read stops the reading and turns your words
+            into the next message. macOS asks for Microphone and Speech Recognition permission for
+            Aviary Speech the first time.
+          </p>
         </section>
 
         <section className="settings-section" aria-label="agents in the left panel">

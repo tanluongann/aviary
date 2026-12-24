@@ -87,6 +87,18 @@ The session persists in Electron, so this is a one-time bootstrap per install.
   prefers it), the audio never leaves the Mac; Aviary hosts no transcription backend. The browser/PWA
   keeps Web Speech. The first dictation asks for Speech Recognition
   permission (System Settings → Privacy & Security → Speech Recognition).
+- native macOS read-aloud and hands-free barge-in: `AviarySpeech.app` also runs as a long-lived
+  session over a per-process Unix socket (`--session <socket>`). The desktop main process writes
+  ElevenLabs audio bytes to a temp file and sends `speak`; the helper plays them through
+  `AVAudioEngine` with voice processing enabled (macOS acoustic echo cancellation), so the
+  microphone does not hear Aviary's own voice. While speaking it listens for the system speech
+  activity event (macOS 14+; an energy VAD fallback on 13), stops the reply when the human starts
+  talking, and streams the microphone into `SFSpeechRecognizer` (`SFSpeechAudioBufferRecognitionRequest`,
+  on-device when supported). Partial words stream to the composer; the final pause sends the words
+  plus a 16 kHz mono WAV voice note (or leaves them in the field in `transcript` mode); a bare
+  "stop"/"cancel" only interrupts the reading. The helper requests Microphone and Speech Recognition
+  permission together when its session starts. The browser/PWA keeps HTML audio + system voices and
+  push-to-interrupt.
 - optional **Open at Login** in the tray menu
 - **Check for Updates… / Restart to Update** in the app and tray menus; a staged shell update installs
   when Aviary quits (see *Updates and releases* below)
@@ -109,7 +121,7 @@ store), the app keeps its own durable cache under `~/Library/Application Support
   now; only explicit app data removal clears it.
 
 The renderer stays sandboxed: `preload.cjs` exposes the kv methods, the two media cache methods and
-the narrow `saveFile`/`share`/`speech.transcribe` invokes; all SQLite and file access is in
+the narrow `saveFile`/`share`/`speech.transcribe`/`speech.play`/`speech.stop`/`speech.onEvent` invokes; all SQLite and file access is in
 `local-store.mjs` and the transfer helpers in `main.mjs` (save dialog, share temp files, the temporary
 16 kHz WAV and result JSON for speech). The `AviarySpeech.app` helper bundle has its own Info.plist and
 is signed ad hoc with the app.
@@ -125,7 +137,7 @@ The build is arm64 for this laptop. Electron 45.7, electron-builder 26, macOS 13
 
 `npm start`, `pack` and `dist` first run `scripts/build-speech.cjs` (requires Xcode Command Line Tools /
 `swiftc`): it compiles `native/speech.swift` into the arm64 `AviarySpeech.app` helper, copies
-`native/Info.plist` (including `NSSpeechRecognitionUsageDescription`), ad-hoc signs it and embeds the
+`native/Info.plist` (including `NSSpeechRecognitionUsageDescription` and `NSMicrophoneUsageDescription`), ad-hoc signs it and embeds the
 bundle at `Contents/Resources/native/AviarySpeech.app` (`native/bin/` is gitignored build output). The
 app's own Info.plist declares the speech and microphone usage strings; the helper bundle carries its
 own copy. `scripts/after-pack.cjs` re-signs the helper bundle and then the app ad hoc. Without it the
