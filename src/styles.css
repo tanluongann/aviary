@@ -65,17 +65,13 @@ body { caret-color: var(--accent); scrollbar-color: var(--scroll-thumb) transpar
   .app.is-rail-animating .pane-resizer.is-rail { transition: none; }
 }
 .pane-resizer::after { content: ""; position: absolute; inset: 0 2px; background: var(--guide); opacity: 0; transition: opacity 120ms ease-out; }
-/* The rail seam starts below the header band; its grab guide must not draw through the connected top. */
-.pane-resizer.is-rail::after { top: var(--head-h); }
 @media (hover: hover) { .pane-resizer:hover::after { opacity: 1; } }
 .pane-resizer:focus-visible { box-shadow: none; }
 .pane-resizer:focus-visible::after { opacity: 1; background: var(--accent); }
-/* One seam rule on both sides: the content panel has a left hairline, so the rail has a right one.
-   Without it the panel's edge was the only vertical line in the window (2026-12-08). The rail and the
-   right header share the card tone, so the seam starts below the header band and the top reads as one
-   connected surface. */
+/* One seam rule on both sides: the content panel has a left hairline, so the rail has a right one,
+   running the full height of the window from the top edge to the bottom. */
 .rail { position: relative; background: var(--surface-rail); display: flex; flex-direction: column; min-height: 0; border-right: 0; }
-.rail::after { content: ""; position: absolute; top: var(--head-h); right: 0; bottom: 0; width: 1px; background: var(--border); pointer-events: none; }
+.rail::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 1px; background: var(--border); pointer-events: none; }
 .right { display: flex; flex-direction: column; overflow: hidden; }
 
 /* The top strip reserves the fixed top-left rail-toggle seat (on macOS also the traffic-light gap
@@ -1200,7 +1196,9 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 .content-url-input::placeholder { color: var(--text-faint); }
 .content-url-error { margin: var(--space-2) 0 0; color: var(--danger); font-size: var(--text-xs); }
 
-.content-body { flex: 1 1 auto; min-height: 0; display: flex; background: var(--surface-0); }
+/* The whole content panel — header and body — shares the rail's card tone, so the right column
+   reads as one surface beside the reading pane instead of a dark box with a lighter tab band. */
+.content-body { flex: 1 1 auto; min-height: 0; display: flex; background: var(--surface-1); }
 .content-tabpanel { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .content-tabpanel:focus-visible { box-shadow: none; }
 .content-tabpanel > * { flex: 1 1 auto; min-height: 0; }
@@ -1329,9 +1327,9 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 
 /* a file the window cannot preview: still a document with a way to open it */
 .content-video, .content-pdf { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
-.content-video-stage { flex: 1 1 auto; min-height: 0; display: grid; place-items: center; overflow: auto; padding: var(--space-5); background: var(--surface-0); }
-.content-video-stage video { display: block; width: min(100%, 64rem); max-width: 100%; max-height: 100%; border-radius: var(--radius-md); background: var(--surface-0); }
-.content-pdf-stage { flex: 1 1 auto; min-height: 0; background: var(--surface-0); }
+.content-video-stage { flex: 1 1 auto; min-height: 0; display: grid; place-items: center; overflow: auto; padding: var(--space-5); background: var(--surface-1); }
+.content-video-stage video { display: block; width: min(100%, 64rem); max-width: 100%; max-height: 100%; border-radius: var(--radius-md); background: var(--surface-1); }
+.content-pdf-stage { flex: 1 1 auto; min-height: 0; background: var(--surface-1); }
 .content-pdf-stage .content-frame { width: 100%; height: 100%; }
 .content-file { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); padding: var(--space-6); text-align: center; color: var(--text-muted); }
 .content-file svg { color: var(--text-faint); }
