@@ -5,6 +5,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { readSpeechVoiceId } from "./prefs";
+import { desktopBridge, type DesktopSpeechEvent } from "./desktop";
 
 export interface SpeechVoice {
   id: string;
@@ -22,6 +23,8 @@ export interface SpeechCatalog {
   defaultVoiceId?: string;
   voices: SpeechVoice[];
 }
+
+export type BargeInEvent = DesktopSpeechEvent;
 
 export type SpeechStatus = "idle" | "loading" | "speaking";
 export type SpeechProvider = "elevenlabs" | "system";
@@ -59,6 +62,74 @@ export function speechSnapshot(): SpeechSnapshot {
 
 export function useSpeech(): SpeechSnapshot {
   return useSyncExternalStore(subscribe, speechSnapshot, speechSnapshot);
+}
+
+const bargeListeners = new Set<(event: BargeInEvent) => void>();
+
+/** Subscribe to native hands-free events (barge-in, live partials, final utterance, cancel/error). */
+export function onBargeIn(listener: (event: BargeInEvent) => void): () => void {
+  bargeListeners.add(listener);
+  ensureNativeBridge();
+  return () => bargeListeners.delete(listener);
+}
+
+function emitBarge(event: BargeInEvent): void {
+  for (const listener of [...bargeListeners]) {
+    try {
+      listener(event);
+    } catch {
+      /* one listener must not break the speech stream */
+    }
+  }
+}
+
+let nativeBound = false;
+let nativeActiveId: string | undefined;
+let nativePlaying = false;
+let nativeCapture = false;
+let nativeSeq = 0;
+
+function ensureNativeBridge(): void {
+  if (nativeBound) return;
+  const speech = desktopBridge()?.speech;
+  if (!speech?.onEvent) return;
+  nativeBound = true;
+  speech.onEvent((event) => {
+    if (!event || typeof event !== "object") return;
+    if (event.type === "barge_in") {
+      if (!nativeActiveId) nativeActiveId = event.id;
+      if (event.id === nativeActiveId) {
+        nativeCapture = true;
+        nativePlaying = false;
+      }
+      emitBarge(event);
+      return;
+    }
+    if (event.type === "partial") {
+      emitBarge(event);
+      return;
+    }
+    if (event.type === "final" || event.type === "cancelled" || event.type === "error") {
+      if (event.id === nativeActiveId) {
+        nativeCapture = false;
+        nativePlaying = false;
+        nativeActiveId = undefined;
+      }
+      emitBarge(event);
+    }
+  });
+}
+
+function stopNative(): void {
+  if (!nativePlaying && !nativeCapture && nativeActiveId === undefined) return;
+  nativePlaying = false;
+  nativeCapture = false;
+  nativeActiveId = undefined;
+  try {
+    void desktopBridge()?.speech?.stop?.();
+  } catch {
+    /* no native helper */
+  }
 }
 
 let generation = 0;
@@ -116,6 +187,7 @@ export function stopSpeech(): void {
   requestAbort = undefined;
   cleanupAudio();
   cancelSystemSpeech();
+  stopNative();
   if (snapshot.status !== "idle" || snapshot.itemId !== undefined || snapshot.error !== undefined) {
     publish({ status: "idle" });
   }
@@ -123,6 +195,11 @@ export function stopSpeech(): void {
 
 export function resetSpeechForTests(): void {
   stopSpeech();
+  bargeListeners.clear();
+  nativeBound = false;
+  nativeActiveId = undefined;
+  nativePlaying = false;
+  nativeCapture = false;
   catalogCache = undefined;
   catalogPromise = undefined;
   publish({ status: "idle" });
@@ -297,6 +374,18 @@ export function chunkSpeechText(text: string, max = SPEECH_CHUNK_CHARS): string[
 
 // ---- playback ---------------------------------------------------------------------------------
 
+function blobToBytes(blob: Blob): Promise<Uint8Array> {
+  if (typeof blob.arrayBuffer === "function") {
+    return blob.arrayBuffer().then((buffer) => new Uint8Array(buffer));
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+    reader.onerror = () => reject(reader.error ?? new Error("could not read the audio"));
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
 async function ttsAudio(text: string, voiceId: string, token: number): Promise<Blob> {
   const controller = new AbortController();
   requestAbort = controller;
@@ -429,6 +518,7 @@ export async function speakItem(
     return;
   }
   stopSpeech();
+  ensureNativeBridge();
   const spoken = speakableText(markdown);
   if (!spoken) return;
   const token = generation;
@@ -460,13 +550,56 @@ export async function speakItem(
 
   if (provider === "elevenlabs" && voiceId) {
     try {
+      const nativeSpeech = desktopBridge()?.speech;
+      let nativeAvailable = typeof nativeSpeech?.play === "function";
       for (const chunk of chunks) {
         if (token !== generation) return;
         const blob = await ttsAudio(chunk, voiceId, token);
         if (token !== generation) return;
         publish({ status: "speaking", itemId, provider: "elevenlabs", voiceId });
-        await playBlob(blob);
-        if (token !== generation) return;
+        let heardNatively = false;
+        if (nativeAvailable && nativeSpeech?.play) {
+          const nativeId = `clip-${++nativeSeq}-${token}`;
+          nativeActiveId = nativeId;
+          nativePlaying = true;
+          nativeCapture = false;
+          const bytes = await blobToBytes(blob);
+          const result = await nativeSpeech.play({
+            id: nativeId,
+            audio: bytes,
+            mime: blob.type || "audio/mpeg",
+            lang,
+          });
+          if (token !== generation) return;
+          if (result.reason === "barge_in") {
+            nativePlaying = false;
+            nativeCapture = true;
+            publish({ status: "idle" });
+            return;
+          }
+          if (result.reason === "stopped") {
+            nativePlaying = false;
+            nativeCapture = false;
+            nativeActiveId = undefined;
+            publish({ status: "idle" });
+            return;
+          }
+          if (result.ok) {
+            nativePlaying = false;
+            nativeCapture = false;
+            nativeActiveId = undefined;
+            heardNatively = true;
+          } else {
+            nativePlaying = false;
+            nativeCapture = false;
+            nativeActiveId = undefined;
+            if (result.reason === "unavailable") nativeAvailable = false;
+          }
+        }
+        if (!heardNatively) {
+          await playBlob(blob);
+          if (token !== generation) return;
+        }
       }
       if (token === generation) publish({ status: "idle" });
       return;

@@ -60,6 +60,18 @@ const desktop = {
               audio: request?.audio,
               lang: String(request?.lang ?? ""),
             }),
+          play: (request) =>
+            ipcRenderer.invoke("aviary:speech:play", {
+              id: request?.id,
+              audio: request?.audio,
+              mime: request?.mime,
+              lang: String(request?.lang ?? ""),
+            }),
+          stop: () => ipcRenderer.invoke("aviary:speech:stop"),
+          onEvent: (listener) => {
+            if (typeof listener !== "function") return;
+            ipcRenderer.on("aviary:speech:event", (_event, payload) => listener(payload));
+          },
         },
       }
     : {}),

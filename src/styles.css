@@ -1097,6 +1097,9 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 @media (hover: hover) { .composer .composer-icon:hover { background: var(--surface-3); color: var(--text); } }
 .composer .composer-icon.is-primary { background: var(--chat-accent, var(--accent)); color: var(--chat-accent-ink, var(--accent-ink)); }
 .composer-note { margin: var(--space-1) 0 0; padding: 0 var(--space-2); color: var(--danger); font-size: var(--text-xs); }
+.composer-note.is-listening { display: flex; align-items: center; gap: var(--space-2); color: var(--text-muted); }
+.composer-barge-cancel { padding: 0; color: var(--text-accent); font-size: var(--text-xs); }
+@media (hover: hover) { .composer-barge-cancel:hover { text-decoration: underline; text-underline-offset: 2px; } }
 
 /* recording replaces the field's content: the timer, how it will be sent, the words being heard, and
    the two actions that end it. It is still one rounded field, not a panel above it. */

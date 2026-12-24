@@ -4,7 +4,7 @@ import { composerState } from "../lib/derive";
 import { useUser } from "../lib/identity";
 import { readVoiceMode, writeVoiceMode } from "../lib/prefs";
 import { readDraft, writeDraft } from "../lib/drafts";
-import { stopSpeech } from "../lib/speech";
+import { onBargeIn, stopSpeech, type BargeInEvent } from "../lib/speech";
 import {
   formatClock,
   startRecording,
@@ -88,8 +88,21 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [seconds, setSeconds] = useState(0);
   const [heard, setHeard] = useState("");
   const [note, setNote] = useState<string>();
+  const [bargeListening, setBargeListening] = useState(false);
   const [files, setFiles] = useState<OutgoingFile[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
+  const textRef = useRef(text);
+  textRef.current = text;
+  const filesRef = useRef(files);
+  filesRef.current = files;
+  const onSendRef = useRef(onSend);
+  onSendRef.current = onSend;
+  const audioInputRef = useRef(audioInput);
+  audioInputRef.current = audioInput;
+  const filesInputRef = useRef(filesInput);
+  filesInputRef.current = filesInput;
+  /** the utterance a barge-in is capturing, and the draft that was in the field before it began */
+  const bargeRef = useRef<{ id?: string; prior: string; active: boolean }>({ prior: "", active: false });
 
   const active = useRef<ActiveRecording>();
   const transcript = useRef<ActiveTranscript>();
@@ -131,9 +144,119 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       active.current?.cancel();
       transcript.current?.cancel();
       if (timer.current) clearInterval(timer.current);
+      bargeRef.current.active = false;
+      stopSpeech();
     },
     [],
   );
+
+  const cancelBargeIn = () => {
+    const barge = bargeRef.current;
+    if (!barge.active) return;
+    const prior = barge.prior;
+    barge.active = false;
+    barge.id = undefined;
+    setBargeListening(false);
+    setText(prior);
+    setNote(undefined);
+    stopSpeech();
+  };
+  const cancelBargeRef = useRef(cancelBargeIn);
+  cancelBargeRef.current = cancelBargeIn;
+
+  // Native hands-free barge-in: while a reply is read aloud, speaking stops it and streams the
+  // human's words into the field. On the final pause, the existing voice mode decides between
+  // keeping the words in the field (transcript) and sending them (voice/both); a bare "stop" only
+  // ends the reading.
+  useEffect(() => {
+    return onBargeIn((event: BargeInEvent) => {
+      const barge = bargeRef.current;
+      if (event.type === "barge_in") {
+        if (barge.active) return;
+        barge.id = event.id;
+        barge.active = true;
+        barge.prior = textRef.current.trimEnd();
+        setBargeListening(true);
+        setNote(undefined);
+        return;
+      }
+      if (event.type === "partial") {
+        if (!barge.active || (barge.id && event.id !== barge.id)) return;
+        const heard = event.text.trim();
+        const prior = barge.prior;
+        setText(prior ? (heard ? `${prior} ${heard}` : prior) : heard);
+        return;
+      }
+      if (event.type === "cancelled" || event.type === "error") {
+        if (!barge.active || (barge.id && event.id !== barge.id)) return;
+        barge.active = false;
+        barge.id = undefined;
+        setBargeListening(false);
+        setText(barge.prior);
+        setNote(event.type === "error" ? event.error || "could not hear that — try again" : undefined);
+        return;
+      }
+      if (event.type !== "final") return;
+      if (!barge.active || (barge.id && event.id !== barge.id)) return;
+      barge.active = false;
+      barge.id = undefined;
+      setBargeListening(false);
+      const prior = barge.prior;
+      const heard = event.text.trim();
+      const full = prior ? (heard ? `${prior} ${heard}` : prior) : heard;
+      const audioBytes = ArrayBuffer.isView(event.audio)
+        ? new Uint8Array(event.audio.buffer, event.audio.byteOffset, event.audio.byteLength)
+        : undefined;
+      const hasAudio = Boolean(audioBytes && audioBytes.byteLength > 0);
+      // A bare interruption ("stop", "cancel") ends the reading; it is not a message to the agent.
+      if (heard && /^(stop|stop (reading|talking|speaking)|cancel|never ?mind|quiet|silence)[.!]?$/i.test(heard)) {
+        setText(prior);
+        setNote(undefined);
+        requestAnimationFrame(() => field.current?.focus());
+        return;
+      }
+      if (!full && !hasAudio) {
+        setText(prior);
+        setNote("no speech was heard — try again");
+        return;
+      }
+      setNote(undefined);
+      const chosen = modeRef.current ?? "both";
+      if (chosen === "transcript" || !hasAudio) {
+        setText(full);
+        requestAnimationFrame(() => field.current?.focus());
+        return;
+      }
+      const mime = event.mime || "audio/wav";
+      const blob = new Blob([audioBytes as unknown as BlobPart], { type: mime });
+      const durationMs = Number.isFinite(Number(event.durationMs)) ? Math.max(0, Number(event.durationMs)) : 0;
+      const existing = filesRef.current;
+      if (audioInputRef.current) {
+        onSendRef.current(full, { blob, mime, durationMs }, existing.length ? existing : undefined);
+      } else if (filesInputRef.current) {
+        const ext = mime.includes("wav") ? "wav" : "webm";
+        onSendRef.current(full, undefined, [
+          ...existing,
+          { blob, name: `voice-note-${Date.now()}.${ext}`, mime },
+        ]);
+      } else {
+        onSendRef.current(full);
+      }
+      setText("");
+      setFiles([]);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!bargeListening) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      cancelBargeRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [bargeListening]);
 
   // A file picked in one conversation must not travel to another: the field is per session, the
   // preference is the only thing that survives a switch.
@@ -333,6 +456,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const start = async (held = false) => {
     if (!effectiveMode || starting.current || active.current || transcript.current) return;
     // push-to-interrupt: the microphone takes the floor from a reply that is being read aloud
+    if (bargeRef.current.active) {
+      bargeRef.current.active = false;
+      bargeRef.current.id = undefined;
+      setBargeListening(false);
+      setText(bargeRef.current.prior);
+    }
     stopSpeech();
     starting.current = true;
     if (held) {
@@ -696,9 +825,18 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           </>
         )}
       </div>
-      {note && (
-        <p className="composer-note" role="status">
-          {note}
+      {(note || bargeListening) && (
+        <p className={`composer-note${bargeListening ? " is-listening" : ""}`} role="status">
+          {bargeListening
+            ? mode === "transcript"
+              ? "listening — pause to finish"
+              : "listening — pause to send"
+            : note}
+          {bargeListening && (
+            <button type="button" className="composer-barge-cancel" onClick={cancelBargeIn}>
+              cancel
+            </button>
+          )}
         </p>
       )}
     </form>

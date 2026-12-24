@@ -52,8 +52,40 @@ export interface DesktopSpeechResult {
   code?: string;
 }
 
+export type DesktopSpeechPlayResult = {
+  ok: boolean;
+  reason: "finished" | "barge_in" | "stopped" | "error" | "unavailable";
+  error?: string;
+};
+
+export type DesktopSpeechEvent =
+  | { type: "barge_in"; id: string }
+  | { type: "partial"; id: string; text: string }
+  | {
+      type: "final";
+      id: string;
+      text: string;
+      durationMs?: number;
+      mime?: string;
+      audio?: Uint8Array;
+    }
+  | { type: "cancelled"; id: string }
+  | { type: "error"; id: string; error: string };
+
 export interface DesktopSpeech {
   transcribe(request: DesktopSpeechRequest): Promise<DesktopSpeechResult>;
+  /** Play a synthesized clip through the native voice-processing engine; resolves on finish,
+   *  barge-in, stop or error. Barge-in keeps listening and emits partial/final events via onEvent. */
+  play?(request: {
+    id: string;
+    audio: Uint8Array;
+    mime?: string;
+    lang?: string;
+  }): Promise<DesktopSpeechPlayResult>;
+  /** Stop native playback and any barge-in capture. */
+  stop?(): Promise<void>;
+  /** Subscribe to barge-in events; at most one listener is used by the speech controller. */
+  onEvent?(listener: (event: DesktopSpeechEvent) => void): void;
 }
 
 export interface DesktopBridge {

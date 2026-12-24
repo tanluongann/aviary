@@ -1,133 +1,887 @@
-// Aviary Speech — one-shot macOS dictation helper around SFSpeechRecognizer.
+// Aviary Speech — macOS speech helper.
 //
-// usage: aviary-speech --file <audio-file> [--lang en-US] [--out result.json]
-// stdout (or --out): one JSON line {"ok":true,"text":...,"onDevice":...,"locale":...}
-//                    or {"ok":false,"error":...,"code":...}
+// One-shot mode (used by the push-to-talk dictation path):
+//   aviary-speech --file <audio-file> [--lang en-US] [--out result.json]
+//   stdout (or --out): one JSON line {"ok":true,"text":...,"onDevice":...,"locale":...}
+//                      or {"ok":false,"error":...,"code":...}
+//
+// Session mode (used by read-aloud and hands-free barge-in):
+//   aviary-speech --session <unix-socket> [--lang en-US]
+//   The helper listens on the socket; the desktop main process connects and exchanges JSON lines:
+//     -> {"cmd":"speak","id":"…","file":"/tmp/…mp3","captureFile":"/tmp/…wav","lang":"en-US"}
+//     -> {"cmd":"stop"} / {"cmd":"shutdown"}
+//     <- {"event":"started","id":…} / {"event":"finished","id":…}
+//     <- {"event":"barge_in","id":…} / {"event":"partial","id":…,"text":…}
+//     <- {"event":"final","id":…,"text":…,"durationMs":…,"captureFile":…}
+//     <- {"event":"stopped","id":…} / {"event":"cancelled","id":…}
+//     <- {"event":"error","id":…,"error":…}
+//
+// Playback goes through an AVAudioEngine output node with voice processing enabled, so macOS's
+// acoustic echo cancellation removes Aviary's own voice from the microphone. While speaking, the
+// helper detects the human's speech (the system speech-activity event on macOS 14+, or a quiet energy
+// VAD on 13), stops the reply at once, then streams the microphone into SFSpeechRecognizer until the
+// human pauses. The captured PCM is also written as 16 kHz mono WAV for the chat's voice-note path.
 
 import Foundation
 import Speech
+import AVFoundation
+import Darwin
 
-var outputPath = ""
+signal(SIGPIPE, SIG_IGN)
 
-func emit(_ object: [String: Any]) {
-    guard let data = try? JSONSerialization.data(withJSONObject: object, options: []),
-          let line = String(data: data, encoding: .utf8) else { return }
-    if !outputPath.isEmpty {
-        try? (line + "\n").write(toFile: outputPath, atomically: true, encoding: .utf8)
-    } else {
-        FileHandle.standardOutput.write((line + "\n").data(using: .utf8)!)
+func logError(_ message: String) {
+  FileHandle.standardError.write(("[aviary-speech] " + message + "\n").data(using: .utf8)!)
+}
+
+func emit(_ object: [String: Any], to outputPath: String) {
+  guard let data = try? JSONSerialization.data(withJSONObject: object, options: []),
+        let line = String(data: data, encoding: .utf8) else { return }
+  if !outputPath.isEmpty {
+    try? (line + "\n").write(toFile: outputPath, atomically: true, encoding: .utf8)
+  } else {
+    FileHandle.standardOutput.write((line + "\n").data(using: .utf8)!)
+  }
+}
+
+func fail(_ message: String, code: String, outputPath: String) -> Never {
+  emit(["ok": false, "error": message, "code": code], to: outputPath)
+  exit(1)
+}
+
+func waitForAuthorization(outputPath: String) -> SFSpeechRecognizerAuthorizationStatus {
+  var authStatus: SFSpeechRecognizerAuthorizationStatus = .notDetermined
+  var authDone = false
+  SFSpeechRecognizer.requestAuthorization { status in
+    authStatus = status
+    authDone = true
+  }
+  let deadline = Date().addingTimeInterval(15)
+  while !authDone && Date() < deadline {
+    RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+  }
+  return authStatus
+}
+
+func authorizationMessage(_ status: SFSpeechRecognizerAuthorizationStatus) -> (String, String)? {
+  switch status {
+  case .authorized:
+    return nil
+  case .denied:
+    return ("speech recognition permission was denied — enable Aviary in System Settings → Privacy & Security → Speech Recognition", "denied")
+  case .restricted:
+    return ("speech recognition is restricted on this Mac", "restricted")
+  case .notDetermined:
+    return ("speech recognition permission was not granted", "not-determined")
+  @unknown default:
+    return ("speech recognition permission is unavailable", "unknown")
+  }
+}
+
+func normalizedLocale(_ language: String) -> String {
+  let id = language.replacingOccurrences(of: "_", with: "-")
+  return id.isEmpty ? "en-US" : id
+}
+
+// ---- one-shot clip transcription ---------------------------------------------------------------
+
+func runClip(filePath: String, language: String, outputPath: String) -> Never {
+  guard !filePath.isEmpty else { fail("no audio file was provided", code: "usage", outputPath: outputPath) }
+  guard FileManager.default.fileExists(atPath: filePath) else { fail("audio file not found", code: "missing-file", outputPath: outputPath) }
+  let localeId = normalizedLocale(language)
+  guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId)) else {
+    fail("speech recognition is not available for \(localeId)", code: "unavailable", outputPath: outputPath)
+  }
+  let authStatus = waitForAuthorization(outputPath: outputPath)
+  if let (message, code) = authorizationMessage(authStatus) { fail(message, code: code, outputPath: outputPath) }
+
+  let availableDeadline = Date().addingTimeInterval(3)
+  while !recognizer.isAvailable && Date() < availableDeadline {
+    RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.1))
+  }
+  guard recognizer.isAvailable else {
+    fail("speech recognition is unavailable right now — check Siri & Dictation settings", code: "unavailable", outputPath: outputPath)
+  }
+
+  let request = SFSpeechURLRecognitionRequest(url: URL(fileURLWithPath: filePath))
+  request.shouldReportPartialResults = false
+  request.taskHint = .dictation
+  let onDevice = recognizer.supportsOnDeviceRecognition
+  if onDevice { request.requiresOnDeviceRecognition = true }
+
+  var bestText = ""
+  var failureMessage: String?
+  var finished = false
+  let task = recognizer.recognitionTask(with: request) { result, error in
+    if let result = result {
+      let text = result.bestTranscription.formattedString
+      if !text.isEmpty { bestText = text }
+      if result.isFinal { finished = true }
     }
+    if let error = error {
+      if bestText.isEmpty { failureMessage = error.localizedDescription }
+      finished = true
+    }
+  }
+  let deadline = Date().addingTimeInterval(55)
+  while !finished && Date() < deadline {
+    RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+  }
+  task.cancel()
+  if let message = failureMessage { fail(message, code: "recognition-failed", outputPath: outputPath) }
+  if !finished { fail("speech recognition timed out", code: "timeout", outputPath: outputPath) }
+  let text = bestText.trimmingCharacters(in: .whitespacesAndNewlines)
+  if text.isEmpty { fail("no speech was recognized", code: "empty", outputPath: outputPath) }
+  emit(["ok": true, "text": text, "onDevice": onDevice, "locale": localeId], to: outputPath)
+  exit(0)
 }
 
-func fail(_ message: String, code: String) -> Never {
-    emit(["ok": false, "error": message, "code": code])
-    exit(1)
+// ---- session mode ------------------------------------------------------------------------------
+
+func copyBuffer(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+  guard let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else { return nil }
+  copy.frameLength = buffer.frameLength
+  let channels = Int(buffer.format.channelCount)
+  if buffer.format.commonFormat == .pcmFormatFloat32, !buffer.format.isInterleaved,
+     let src = buffer.floatChannelData, let dst = copy.floatChannelData {
+    for channel in 0..<channels {
+      memcpy(dst[channel], src[channel], Int(buffer.frameLength) * MemoryLayout<Float>.size)
+    }
+    return copy
+  }
+  if buffer.format.commonFormat == .pcmFormatInt16, !buffer.format.isInterleaved,
+     let src = buffer.int16ChannelData, let dst = copy.int16ChannelData {
+    for channel in 0..<channels {
+      memcpy(dst[channel], src[channel], Int(buffer.frameLength) * MemoryLayout<Int16>.size)
+    }
+    return copy
+  }
+  let srcList = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
+  let dstList = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
+  for (index, srcBuffer) in srcList.enumerated() where index < dstList.count {
+    if let srcData = srcBuffer.mData, let dstData = dstList[index].mData {
+      memcpy(dstData, srcData, Int(srcBuffer.mDataByteSize))
+    }
+  }
+  return copy
 }
+
+func bufferDuration(_ buffers: [AVAudioPCMBuffer]) -> Double {
+  guard let first = buffers.first else { return 0 }
+  let rate = first.format.sampleRate
+  guard rate > 0 else { return 0 }
+  let frames = buffers.reduce(0) { $0 + Int($1.frameLength) }
+  return Double(frames) / rate
+}
+
+func rms(_ buffer: AVAudioPCMBuffer) -> Float {
+  guard let channels = buffer.floatChannelData, buffer.frameLength > 0 else { return 0 }
+  let count = Int(buffer.frameLength)
+  var sum: Double = 0
+  for channel in 0..<Int(buffer.format.channelCount) {
+    let samples = channels[channel]
+    for frame in 0..<count {
+      let value = Double(samples[frame])
+      sum += value * value
+    }
+  }
+  let total = Double(count * Int(buffer.format.channelCount))
+  return total > 0 ? Float(sqrt(sum / total)) : 0
+}
+
+/** Convert collected input buffers (the tap format) to 16 kHz mono 16-bit WAV data. */
+func wavFromBuffers(_ buffers: [AVAudioPCMBuffer]) -> Data? {
+  guard let sourceFormat = buffers.first?.format,
+        let targetFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true),
+        let converter = AVAudioConverter(from: sourceFormat, to: targetFormat) else { return nil }
+  let totalInput = buffers.reduce(0) { $0 + Int($1.frameLength) }
+  guard totalInput > 0 else { return nil }
+  var pcm = Data()
+
+  func appendConverted(_ out: AVAudioPCMBuffer) {
+    let list = UnsafeMutableAudioBufferListPointer(out.mutableAudioBufferList)
+    guard let first = list.first, let data = first.mData, first.mDataByteSize > 0 else { return }
+    pcm.append(data.assumingMemoryBound(to: UInt8.self), count: Int(first.mDataByteSize))
+  }
+
+  // The input node delivers non-interleaved Float32 on macOS; concatenate those buffers so the
+  // resampler runs once over the whole utterance and keeps its filter state continuous.
+  if sourceFormat.commonFormat == .pcmFormatFloat32, !sourceFormat.isInterleaved,
+     let combined = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: AVAudioFrameCount(totalInput)) {
+    combined.frameLength = AVAudioFrameCount(totalInput)
+    let channels = Int(sourceFormat.channelCount)
+    if let dst = combined.floatChannelData {
+      for channel in 0..<channels {
+        var offset = 0
+        for buffer in buffers {
+          guard let src = buffer.floatChannelData?[channel] else { continue }
+          memcpy(dst[channel].advanced(by: offset), src, Int(buffer.frameLength) * MemoryLayout<Float>.size)
+          offset += Int(buffer.frameLength)
+        }
+      }
+      var consumed = false
+      let ratio = targetFormat.sampleRate / sourceFormat.sampleRate
+      let capacity = AVAudioFrameCount(Double(totalInput) * ratio) + 1024
+      guard let out = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else { return nil }
+      let inputBlock: AVAudioConverterInputBlock = { _, status in
+        if consumed {
+          status.pointee = .endOfStream
+          return nil
+        }
+        consumed = true
+        status.pointee = .haveData
+        return combined
+      }
+      var error: NSError?
+      let status = converter.convert(to: out, error: &error, withInputFrom: inputBlock)
+      if status == .haveData || status == .endOfStream { appendConverted(out) }
+    }
+  } else {
+    for buffer in buffers {
+      let ratio = targetFormat.sampleRate / sourceFormat.sampleRate
+      let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 256
+      guard let out = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else { continue }
+      var consumed = false
+      let inputBlock: AVAudioConverterInputBlock = { _, status in
+        if consumed {
+          status.pointee = .endOfStream
+          return nil
+        }
+        consumed = true
+        status.pointee = .haveData
+        return buffer
+      }
+      var error: NSError?
+      let status = converter.convert(to: out, error: &error, withInputFrom: inputBlock)
+      if status == .haveData || status == .endOfStream { appendConverted(out) }
+    }
+  }
+  guard !pcm.isEmpty else { return nil }
+  let sampleRate: UInt32 = 16000
+  let channels: UInt16 = 1
+  let bits: UInt16 = 16
+  let byteRate = sampleRate * UInt32(channels * bits / 8)
+  let blockAlign = channels * bits / 8
+  var wav = Data()
+  wav.append("RIFF".data(using: .ascii)!)
+  func appendUInt32(_ value: UInt32) {
+    var little = value.littleEndian
+    withUnsafeBytes(of: &little) { wav.append(contentsOf: $0) }
+  }
+  func appendUInt16(_ value: UInt16) {
+    var little = value.littleEndian
+    withUnsafeBytes(of: &little) { wav.append(contentsOf: $0) }
+  }
+  appendUInt32(UInt32(36 + pcm.count))
+  wav.append("WAVE".data(using: .ascii)!)
+  wav.append("fmt ".data(using: .ascii)!)
+  appendUInt32(16)
+  appendUInt16(1)
+  appendUInt16(channels)
+  appendUInt32(sampleRate)
+  appendUInt32(byteRate)
+  appendUInt16(blockAlign)
+  appendUInt16(bits)
+  wav.append("data".data(using: .ascii)!)
+  appendUInt32(UInt32(pcm.count))
+  wav.append(pcm)
+  return wav
+}
+
+final class VoiceSession {
+  let socketPath: String
+  private var serverFD: Int32 = -1
+  private var clientFD: Int32 = -1
+  private let writeLock = NSLock()
+  private let queue = DispatchQueue(label: "net.aviary.speech.session")
+
+  private let engine = AVAudioEngine()
+  private let player = AVAudioPlayerNode()
+  private var playerAttached = false
+  private var connectedFormat: AVAudioFormat?
+  private var tapInstalled = false
+  private var tapFormat: AVAudioFormat?
+  private var voiceProcessingEnabled = false
+  private var voiceProcessingTried = false
+  private var mutedActivityListener = false
+  private var micPromptRequested = false
+
+  private var playingId: String?
+  private var playingStartedAt = Date()
+  private var pendingLanguage = "en-US"
+  private var playSerial = 0
+  private var pendingCaptureFile: String?
+  private var playingCaptureFile: String?
+
+  private var listeningId: String?
+  private var recognizer: SFSpeechRecognizer?
+  private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+  private var recognitionTask: SFSpeechRecognitionTask?
+  private var recognitionEnding = false
+  private var listeningStartedAt = Date()
+  private var lastVoiceAt = Date()
+  private var latestPartial = ""
+  private var silenceTimer: DispatchSourceTimer?
+  private var endFallback: DispatchWorkItem?
+  private var capturedBuffers: [AVAudioPCMBuffer] = []
+  private var preRoll: [AVAudioPCMBuffer] = []
+  private var vadRun = 0
+  private let preRollLimit = 24
+
+  init(socketPath: String, language: String) {
+    self.socketPath = socketPath
+    self.pendingLanguage = language
+  }
+
+  func run() -> Never {
+    unlink(socketPath)
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else {
+      logError("socket() failed")
+      exit(1)
+    }
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    let pathBytes = Array(socketPath.utf8)
+    let pathCapacity = MemoryLayout.size(ofValue: address.sun_path)
+    let maxLength = pathCapacity - 1
+    guard pathBytes.count <= maxLength else {
+      logError("socket path is too long")
+      exit(1)
+    }
+    withUnsafeMutablePointer(to: &address.sun_path) { pointer in
+      pointer.withMemoryRebound(to: UInt8.self, capacity: pathCapacity) { raw in
+        for index in 0..<pathCapacity { raw[index] = 0 }
+        for (index, byte) in pathBytes.enumerated() { raw[index] = byte }
+      }
+    }
+    let length = socklen_t(MemoryLayout<sockaddr_un>.size)
+    let bound = withUnsafePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, length) }
+    }
+    guard bound == 0 else {
+      logError("bind() failed: \(String(cString: strerror(errno)))")
+      exit(1)
+    }
+    chmod(socketPath, 0o600)
+    guard listen(fd, 1) == 0 else {
+      logError("listen() failed")
+      exit(1)
+    }
+    serverFD = fd
+
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let client = accept(fd, nil, nil)
+      guard let self = self else { exit(0) }
+      if client < 0 { exit(1) }
+      self.serverFD = -1
+      close(fd)
+      unlink(self.socketPath)
+      self.clientFD = client
+      self.readLoop(fd: client)
+    }
+    RunLoop.main.run()
+    exit(0)
+  }
+
+  private func readLoop(fd: Int32) -> Never {
+    var buffer = Data()
+    var chunk = [UInt8](repeating: 0, count: 4096)
+    while true {
+      let count = read(fd, &chunk, chunk.count)
+      if count <= 0 { break }
+      buffer.append(chunk, count: count)
+      while let newline = buffer.firstIndex(of: 0x0A) {
+        let line = buffer.subdata(in: buffer.startIndex..<newline)
+        buffer.removeSubrange(buffer.startIndex...newline)
+        if let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
+          queue.async { [weak self] in self?.handle(object) }
+        }
+      }
+    }
+    queue.async { [weak self] in self?.clientClosed() }
+    // Give the queued cleanup a moment, then end the helper; closing the socket ends the session.
+    usleep(150_000)
+    exit(0)
+  }
+
+  private func send(_ event: [String: Any]) {
+    guard let data = try? JSONSerialization.data(withJSONObject: event, options: []) else { return }
+    var line = data
+    line.append(0x0A)
+    writeLock.lock()
+    defer { writeLock.unlock() }
+    let fd = clientFD
+    guard fd >= 0 else { return }
+    line.withUnsafeBytes { raw in
+      guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+      var offset = 0
+      while offset < raw.count {
+        let written = write(fd, base.advanced(by: offset), raw.count - offset)
+        if written <= 0 { break }
+        offset += written
+      }
+    }
+  }
+
+  private func handle(_ command: [String: Any]) {
+    switch command["cmd"] as? String {
+    case "speak":
+      startSpeak(command)
+    case "stop":
+      stopEverything(emitStopped: true)
+    case "shutdown":
+      stopEverything(emitStopped: false)
+      send(["event": "bye"])
+      close(clientFD)
+      clientFD = -1
+      exit(0)
+    default:
+      break
+    }
+  }
+
+  private func clientClosed() {
+    stopEverything(emitStopped: false)
+    close(clientFD)
+    clientFD = -1
+    exit(0)
+  }
+
+  // ---- engine + audio graph ----
+
+  private func prepareEngine(format: AVAudioFormat) throws {
+    if !playerAttached {
+      engine.attach(player)
+      engine.connect(player, to: engine.mainMixerNode, format: format)
+      playerAttached = true
+      connectedFormat = format
+    } else if connectedFormat?.sampleRate != format.sampleRate || connectedFormat?.channelCount != format.channelCount {
+      engine.stop()
+      engine.disconnectNodeOutput(player)
+      engine.connect(player, to: engine.mainMixerNode, format: format)
+      connectedFormat = format
+    }
+    if !voiceProcessingEnabled && !voiceProcessingTried {
+      let permission = AVCaptureDevice.authorizationStatus(for: .audio)
+      if permission == .notDetermined {
+        // Ask once, asynchronously; playback still starts on the plain output path while the prompt
+        // is pending, and a later reply uses voice processing once the person allows the microphone.
+        if !micPromptRequested {
+          micPromptRequested = true
+          AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+            self?.queue.async {
+              logError("microphone permission \(granted ? "granted" : "denied")")
+              if granted {
+                self?.voiceProcessingTried = false
+                self?.micPromptRequested = false
+              }
+            }
+          }
+        }
+      } else if permission == .authorized {
+        voiceProcessingTried = true
+        do {
+          try engine.inputNode.setVoiceProcessingEnabled(true)
+          voiceProcessingEnabled = engine.inputNode.isVoiceProcessingEnabled
+          if voiceProcessingEnabled {
+            installTap()
+            if #available(macOS 14.0, *) {
+              mutedActivityListener = engine.inputNode.setMutedSpeechActivityEventListener { [weak self] event in
+                guard event == .started else { return }
+                self?.queue.async { self?.speechDetected(source: "activity") }
+              }
+            }
+            logError("voice processing enabled (muted activity listener: \(mutedActivityListener))")
+          }
+        } catch {
+          logError("voice processing unavailable: \(error.localizedDescription)")
+          voiceProcessingEnabled = false
+        }
+      }
+    }
+  }
+
+  private func installTap() {
+    guard !tapInstalled else { return }
+    let input = engine.inputNode
+    let format = input.outputFormat(forBus: 0)
+    guard format.channelCount > 0, format.sampleRate > 0 else {
+      logError("input node has no usable format")
+      return
+    }
+    tapFormat = format
+    input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+      guard let copy = copyBuffer(buffer) else { return }
+      self?.queue.async { self?.handleInputBuffer(copy) }
+    }
+    tapInstalled = true
+    logError("input tap format: \(format.sampleRate) Hz, \(format.channelCount) ch, \(format.commonFormat.rawValue)")
+  }
+
+  private func startEngine() throws {
+    if engine.isRunning { return }
+    engine.prepare()
+    do {
+      try engine.start()
+    } catch {
+      // A denied microphone or an unsupported voice-processing route must not silence the reply.
+      if voiceProcessingEnabled {
+        logError("voice-processing engine failed (\(error.localizedDescription)); falling back to playback only")
+        engine.stop()
+        if tapInstalled {
+          engine.inputNode.removeTap(onBus: 0)
+          tapInstalled = false
+        }
+        try? engine.inputNode.setVoiceProcessingEnabled(false)
+        voiceProcessingEnabled = false
+        mutedActivityListener = false
+        engine.prepare()
+        try engine.start()
+      } else {
+        throw error
+      }
+    }
+  }
+
+  private func stopEngine() {
+    endFallback?.cancel()
+    endFallback = nil
+    silenceTimer?.cancel()
+    silenceTimer = nil
+    if engine.isRunning { engine.stop() }
+    player.stop()
+    if voiceProcessingEnabled {
+      engine.inputNode.isVoiceProcessingInputMuted = false
+    }
+    preRoll = []
+    vadRun = 0
+  }
+
+  // ---- speech playback ----
+
+  private func startSpeak(_ command: [String: Any]) {
+    guard let id = command["id"] as? String, let file = command["file"] as? String else {
+      send(["event": "error", "error": "speak needs id and file"])
+      return
+    }
+    let lang = normalizedLocale(command["lang"] as? String ?? pendingLanguage)
+    pendingLanguage = lang
+    // A new reply supersedes any old playback and any still-listening barge-in.
+    cancelListening(emitCancelled: true)
+    playSerial += 1
+    let serial = playSerial
+    playingId = nil
+    player.stop()
+    if engine.isRunning { engine.stop() }
+
+    do {
+      let audioFile = try AVAudioFile(forReading: URL(fileURLWithPath: file))
+      let frames = AVAudioFrameCount(audioFile.length)
+      guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: audioFile.processingFormat, frameCapacity: frames) else {
+        send(["event": "error", "id": id, "error": "the audio file is empty"])
+        return
+      }
+      try audioFile.read(into: buffer)
+      try prepareEngine(format: buffer.format)
+      try startEngine()
+      playingId = id
+      playingStartedAt = Date()
+      pendingCaptureFile = command["captureFile"] as? String
+      playingCaptureFile = pendingCaptureFile
+      preRoll = []
+      vadRun = 0
+      if voiceProcessingEnabled {
+        engine.inputNode.isVoiceProcessingInputMuted = mutedActivityListener
+      }
+      player.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
+        self?.queue.async { self?.playbackFinished(serial: serial, id: id) }
+      }
+      player.play()
+      send(["event": "started", "id": id])
+    } catch {
+      send(["event": "error", "id": id, "error": error.localizedDescription])
+      stopEverything(emitStopped: false)
+    }
+  }
+
+  private func playbackFinished(serial: Int, id: String) {
+    guard serial == playSerial, playingId == id else { return }
+    playingId = nil
+    playingCaptureFile = nil
+    stopEngine()
+    send(["event": "finished", "id": id])
+  }
+
+  private func stopEverything(emitStopped: Bool) {
+    let wasPlaying = playingId
+    playSerial += 1
+    playingId = nil
+    playingCaptureFile = nil
+    player.stop()
+    cancelListening(emitCancelled: true)
+    stopEngine()
+    if emitStopped, let id = wasPlaying {
+      send(["event": "stopped", "id": id])
+    }
+  }
+
+  // ---- speech detection + barge-in ----
+
+  private func handleInputBuffer(_ buffer: AVAudioPCMBuffer) {
+    if listeningId != nil {
+      capturedBuffers.append(buffer)
+      recognitionRequest?.append(buffer)
+      let level = rms(buffer)
+      if level > 0.012 {
+        lastVoiceAt = Date()
+      }
+      return
+    }
+    guard playingId != nil else { return }
+    // Keep ~0.5 s of recent audio in case the OS activity event fires just after the onset.
+    preRoll.append(buffer)
+    if preRoll.count > preRollLimit { preRoll.removeFirst(preRoll.count - preRollLimit) }
+    guard !mutedActivityListener else { return }
+    if Date().timeIntervalSince(playingStartedAt) < 0.25 { return }
+    if rms(buffer) > 0.02 {
+      vadRun += 1
+      if vadRun >= 3 {
+        speechedDetectedFromTap()
+      }
+    } else {
+      vadRun = 0
+    }
+  }
+
+  private func speechedDetectedFromTap() {
+    speechDetected(source: "vad")
+  }
+
+  private func speechDetected(source: String) {
+    guard let id = playingId, listeningId == nil else { return }
+    // ignore a pop in the first quarter second while the echo canceller settles
+    guard Date().timeIntervalSince(playingStartedAt) >= 0.2 else { return }
+    playSerial += 1
+    playingId = nil
+    player.stop()
+    listeningId = id
+    playingCaptureFile = pendingCaptureFile
+    if voiceProcessingEnabled {
+      engine.inputNode.isVoiceProcessingInputMuted = false
+    }
+    logError("barge-in detected (\(source)) for \(id)")
+    send(["event": "barge_in", "id": id])
+    startRecognition(id: id, captureFile: playingCaptureFile)
+  }
+
+  private func startRecognition(id: String, captureFile: String?) {
+    let lang = pendingLanguage
+    guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: lang)) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US")) else {
+      failListening(id: id, message: "speech recognition is not available")
+      return
+    }
+    self.recognizer = recognizer
+    let status = SFSpeechRecognizer.authorizationStatus()
+    if status == .authorized {
+      beginRecognition(id: id, recognizer: recognizer, captureFile: captureFile)
+      return
+    }
+    if status == .notDetermined {
+      SFSpeechRecognizer.requestAuthorization { [weak self] next in
+        self?.queue.async {
+          guard let self = self, self.listeningId == id else { return }
+          if let (message, _) = authorizationMessage(next) {
+            self.failListening(id: id, message: message)
+            return
+          }
+          self.beginRecognition(id: id, recognizer: recognizer, captureFile: captureFile)
+        }
+      }
+      return
+    }
+    if let (message, _) = authorizationMessage(status) {
+      failListening(id: id, message: message)
+    }
+  }
+
+  private func beginRecognition(id: String, recognizer: SFSpeechRecognizer, captureFile: String?) {
+    let request = SFSpeechAudioBufferRecognitionRequest()
+    request.shouldReportPartialResults = true
+    request.taskHint = .dictation
+    if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+    recognitionRequest = request
+    recognitionEnding = false
+    latestPartial = ""
+    listeningStartedAt = Date()
+    lastVoiceAt = Date()
+    if capturedBuffers.isEmpty { capturedBuffers = preRoll }
+    preRoll = []
+    for buffer in capturedBuffers { request.append(buffer) }
+    recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
+      self?.queue.async {
+        guard let self = self, self.listeningId == id else { return }
+        if let result = result {
+          let text = result.bestTranscription.formattedString
+          if !text.isEmpty, text != self.latestPartial {
+            self.latestPartial = text
+            self.send(["event": "partial", "id": id, "text": text])
+          }
+          if result.isFinal {
+            self.finishRecognition(id: id, text: text, captureFile: captureFile)
+            return
+          }
+        }
+        if error != nil {
+          if self.recognitionEnding {
+            self.finishRecognition(id: id, text: self.latestPartial, captureFile: captureFile)
+          } else if !self.latestPartial.isEmpty {
+            self.finishRecognition(id: id, text: self.latestPartial, captureFile: captureFile)
+          } else {
+            self.failListening(id: id, message: error?.localizedDescription ?? "speech recognition failed")
+          }
+        }
+      }
+    }
+    let timer = DispatchSource.makeTimerSource(queue: queue)
+    timer.schedule(deadline: .now() + 0.3, repeating: .milliseconds(300))
+    timer.setEventHandler { [weak self] in
+      guard let self = self, self.listeningId == id, !self.recognitionEnding else { return }
+      let now = Date()
+      if now.timeIntervalSince(self.lastVoiceAt) > 1.35 || now.timeIntervalSince(self.listeningStartedAt) > 30 {
+        self.endRecognitionAudio(id: id)
+      }
+    }
+    silenceTimer = timer
+    timer.resume()
+  }
+
+  private func endRecognitionAudio(id: String) {
+    guard listeningId == id, !recognitionEnding else { return }
+    recognitionEnding = true
+    recognitionRequest?.endAudio()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self = self, self.listeningId == id else { return }
+      self.finishRecognition(id: id, text: self.latestPartial, captureFile: self.playingCaptureFile)
+    }
+    endFallback = work
+    queue.asyncAfter(deadline: .now() + 2.0, execute: work)
+  }
+
+  private func finishRecognition(id: String, text: String, captureFile: String?) {
+    guard listeningId == id else { return }
+    silenceTimer?.cancel()
+    silenceTimer = nil
+    endFallback?.cancel()
+    endFallback = nil
+    recognitionRequest?.endAudio()
+    recognitionTask?.cancel()
+    recognitionRequest = nil
+    recognitionTask = nil
+    recognizer = nil
+    listeningId = nil
+    recognitionEnding = false
+    let durationMs = Int(bufferDuration(capturedBuffers) * 1000)
+
+    var writtenCapture: String?
+    if let path = captureFile, !capturedBuffers.isEmpty, let wav = wavFromBuffers(capturedBuffers) {
+      do {
+        try wav.write(to: URL(fileURLWithPath: path), options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+        writtenCapture = path
+      } catch {
+        logError("could not write captured audio: \(error.localizedDescription)")
+      }
+    }
+    let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    capturedBuffers = []
+    preRoll = []
+    stopEngine()
+    playingCaptureFile = nil
+    send([
+      "event": "final",
+      "id": id,
+      "text": cleaned,
+      "durationMs": durationMs,
+      "captureFile": writtenCapture ?? "",
+    ])
+  }
+
+  private func failListening(id: String, message: String) {
+    guard listeningId == id else { return }
+    silenceTimer?.cancel()
+    silenceTimer = nil
+    endFallback?.cancel()
+    endFallback = nil
+    recognitionRequest?.endAudio()
+    recognitionTask?.cancel()
+    recognitionRequest = nil
+    recognitionTask = nil
+    recognizer = nil
+    listeningId = nil
+    recognitionEnding = false
+    capturedBuffers = []
+    preRoll = []
+    playingCaptureFile = nil
+    stopEngine()
+    send(["event": "recognition_error", "id": id, "error": message])
+  }
+
+  private func cancelListening(emitCancelled: Bool) {
+    if let id = listeningId {
+      silenceTimer?.cancel()
+      silenceTimer = nil
+      endFallback?.cancel()
+      endFallback = nil
+      recognitionRequest?.endAudio()
+      recognitionTask?.cancel()
+      recognitionRequest = nil
+      recognitionTask = nil
+      recognizer = nil
+      listeningId = nil
+      recognitionEnding = false
+      capturedBuffers = []
+      if emitCancelled { send(["event": "cancelled", "id": id]) }
+    }
+    playingCaptureFile = nil
+  }
+
+}
+
+// ---- arguments + entry ------------------------------------------------------------------------
 
 var filePath = ""
 var language = "en-US"
+var outputPath = ""
+var sessionPath = ""
 let arguments = CommandLine.arguments
 var index = 1
 while index < arguments.count {
-    switch arguments[index] {
-    case "--file":
-        index += 1
-        if index < arguments.count { filePath = arguments[index] }
-    case "--lang":
-        index += 1
-        if index < arguments.count { language = arguments[index] }
-    case "--out":
-        index += 1
-        if index < arguments.count { outputPath = arguments[index] }
-    case "--help", "-h":
-        print("usage: aviary-speech --file <audio-file> [--lang en-US] [--out result.json]")
-        exit(0)
-    default:
-        break
-    }
+  switch arguments[index] {
+  case "--file":
     index += 1
-}
-
-guard !filePath.isEmpty else { fail("no audio file was provided", code: "usage") }
-guard FileManager.default.fileExists(atPath: filePath) else { fail("audio file not found", code: "missing-file") }
-
-let localeId = language.replacingOccurrences(of: "_", with: "-")
-guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId)) else {
-    fail("speech recognition is not available for \(localeId)", code: "unavailable")
-}
-
-// Request permission. The callback may arrive on the main queue, so pump the run loop in this CLI.
-var authStatus: SFSpeechRecognizerAuthorizationStatus = .notDetermined
-var authDone = false
-SFSpeechRecognizer.requestAuthorization { status in
-    authStatus = status
-    authDone = true
-}
-let authDeadline = Date().addingTimeInterval(15)
-while !authDone && Date() < authDeadline {
-    RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
-}
-switch authStatus {
-case .authorized:
+    if index < arguments.count { filePath = arguments[index] }
+  case "--lang":
+    index += 1
+    if index < arguments.count { language = arguments[index] }
+  case "--out":
+    index += 1
+    if index < arguments.count { outputPath = arguments[index] }
+  case "--session":
+    index += 1
+    if index < arguments.count { sessionPath = arguments[index] }
+  case "--help", "-h":
+    print("usage: aviary-speech --file <audio-file> [--lang en-US] [--out result.json]")
+    print("       aviary-speech --session <unix-socket> [--lang en-US]")
+    exit(0)
+  default:
     break
-case .denied:
-    fail("speech recognition permission was denied — enable Aviary in System Settings → Privacy & Security → Speech Recognition", code: "denied")
-case .restricted:
-    fail("speech recognition is restricted on this Mac", code: "restricted")
-case .notDetermined:
-    fail("speech recognition permission was not granted", code: "not-determined")
-@unknown default:
-    fail("speech recognition permission is unavailable", code: "unknown")
+  }
+  index += 1
 }
 
-// Give the recognizer a moment to come up after authorization/first-run setup.
-let availableDeadline = Date().addingTimeInterval(3)
-while !recognizer.isAvailable && Date() < availableDeadline {
-    RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.1))
-}
-guard recognizer.isAvailable else {
-    fail("speech recognition is unavailable right now — check Siri & Dictation settings", code: "unavailable")
+if !sessionPath.isEmpty {
+  let session = VoiceSession(socketPath: sessionPath, language: normalizedLocale(language))
+  session.run()
 }
 
-let request = SFSpeechURLRecognitionRequest(url: URL(fileURLWithPath: filePath))
-request.shouldReportPartialResults = false
-request.taskHint = .dictation
-let onDevice = recognizer.supportsOnDeviceRecognition
-if onDevice {
-    request.requiresOnDeviceRecognition = true
-}
-
-var bestText = ""
-var failureMessage: String?
-var finished = false
-let task = recognizer.recognitionTask(with: request) { result, error in
-    if let result = result {
-        let text = result.bestTranscription.formattedString
-        if !text.isEmpty { bestText = text }
-        if result.isFinal { finished = true }
-    }
-    if let error = error {
-        if bestText.isEmpty {
-            failureMessage = error.localizedDescription
-        }
-        finished = true
-    }
-}
-
-let deadline = Date().addingTimeInterval(55)
-while !finished && Date() < deadline {
-    RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
-}
-task.cancel()
-
-if let message = failureMessage {
-    fail(message, code: "recognition-failed")
-}
-if !finished {
-    fail("speech recognition timed out", code: "timeout")
-}
-let text = bestText.trimmingCharacters(in: .whitespacesAndNewlines)
-if text.isEmpty {
-    fail("no speech was recognized", code: "empty")
-}
-emit(["ok": true, "text": text, "onDevice": onDevice, "locale": localeId])
+runClip(filePath: filePath, language: language, outputPath: outputPath)
