@@ -50,13 +50,18 @@ const openCoral = async (connector = projections()) => {
   await userEvent.click(await screen.findByRole("button", { name: "open Grafana — metrics" }));
   await userEvent.click(screen.getByTestId("content-tab-home"));
   await userEvent.click(await screen.findByRole("button", { name: "open Alert mix, last 7 days" }));
-  await userEvent.click(screen.getByTestId("content-close"));
+  await userEvent.click(screen.queryByTestId("content-close") ?? screen.getByTestId("content-toggle"));
   await waitFor(() => expect(screen.getByTestId("content-toggle")).toHaveAttribute("aria-label", "open content (2 tabs)"));
   // the phone sheet deliberately ignores an open within 400 ms of its X (one gesture, one close)
   await new Promise((resolve) => setTimeout(resolve, 450));
 };
 
 describe("ContentPanel — a document surface with tabs", () => {
+  it("leaves the docked header without its own close button", () => {
+    showPanel();
+    expect(screen.queryByTestId("content-close")).toBeNull();
+  });
+
   it("renders a pushed html payload in a sandbox with scripts, no same-origin", () => {
     showPanel();
     const panel = screen.getByTestId("content-panel");
@@ -385,7 +390,7 @@ describe("App — artifacts are the push channel", () => {
       expect(entry?.tabs ?? []).toEqual([]);
       expect(entry?.closed ?? []).toContain("artifact:a-1");
     });
-    await userEvent.click(screen.getByTestId("content-close"));
+    await userEvent.click(screen.getByTestId("content-toggle"));
     await waitFor(() => expect(screen.queryByTestId("content-panel")).toBeNull());
     first.unmount();
 
@@ -400,7 +405,7 @@ describe("App — artifacts are the push channel", () => {
     await openCoral();
     await userEvent.click(screen.getByTestId("content-toggle"));
     expect(screen.getByTestId("content-panel")).toBeInTheDocument();
-    await userEvent.click(screen.getByTestId("content-close"));
+    await userEvent.click(screen.getByTestId("content-toggle"));
     await waitFor(() => expect(screen.queryByTestId("content-panel")).toBeNull());
     expect(screen.getByTestId("content-toggle")).toHaveAttribute("aria-expanded", "false");
 

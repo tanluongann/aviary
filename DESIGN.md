@@ -443,8 +443,9 @@ the snapshot. Restoring, polls, agent pushes and stale URLs never reopen a close
 explicit open from a file card, link or the URL form clears the mark. An artifact the agent marks
 `open: "auto"` joins the strip **quietly** whenever its session offers it (a saved visit included): it
 never opens the panel, never changes the selection, and is skipped if its id is in `closed`. The X on
-a document closes that tab and selects its neighbour (or home); the X on the panel only hides the
-panel and **keeps every tab**. Each session restores its open tabs, selected document and closed ids
+a document closes that tab and selects its neighbour (or home); the docked panel has no X of its own
+(the session header's content toggle hides it and **keeps every tab**), while the phone sheet keeps
+its X to close in place. Each session restores its open tabs, selected document and closed ids
 across reloads. A URL that names a closed tab falls back to home; a URL naming an unclosed tab opens
 or selects it.
 

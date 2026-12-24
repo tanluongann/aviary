@@ -368,17 +368,19 @@ export function ContentPanel({
           >
             <Icon name="plus" size={16} />
           </button>
-          <button
-            ref={closeButton}
-            type="button"
-            className="content-action"
-            aria-label="close content"
-            title="close the panel — open tabs stay"
-            onClick={onClose}
-            data-testid="content-close"
-          >
-            <Icon name="close" size={16} />
-          </button>
+          {!docked && (
+            <button
+              ref={closeButton}
+              type="button"
+              className="content-action"
+              aria-label="close content"
+              title="close the panel — open tabs stay"
+              onClick={onClose}
+              data-testid="content-close"
+            >
+              <Icon name="close" size={16} />
+            </button>
+          )}
         </span>
       </div>
       {urlOpen && (
