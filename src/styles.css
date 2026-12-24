@@ -567,7 +567,7 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
    full-width band and a scrolling body. The body is a grid: the pane is wide enough for two columns
    (person + security | appearance + rail + administration), and a phone gets one. */
 .settings { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; }
-.settings-head { display: flex; align-items: center; gap: var(--space-3); flex: 0 0 auto; height: var(--head-h); padding: 0 var(--space-5); background: var(--surface-1); border-bottom: 1px solid var(--border); }
+.settings-head { display: flex; align-items: center; gap: var(--space-3); flex: 0 0 auto; height: var(--head-h); padding: 0 var(--space-5); background: var(--surface-0); border-bottom: 1px solid var(--border); }
 .settings-head h2 { margin: 0; font-size: var(--text-md); font-weight: 600; letter-spacing: var(--tracking-title); }
 .settings-close { margin-left: auto; }
 .settings-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); gap: var(--space-6); align-content: start; align-items: start; padding: var(--space-5) var(--space-6) var(--space-6); }
@@ -795,7 +795,7 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
    one baseline grid so their second lines line up instead of floating a pixel or two apart */
 /* min-height, not height: at 900 px the context meter wraps onto a second row, and a fixed height
    drew that row outside the band, over the transcript (2026-12-04) */
-.detail-head { display: flex; align-items: center; gap: var(--space-2) var(--space-5); flex: 0 0 auto; flex-wrap: nowrap; min-height: var(--head-h); padding: var(--space-2) var(--space-5); background: var(--chat-head, var(--surface-1)); border-bottom: 1px solid var(--border); }
+.detail-head { display: flex; align-items: center; gap: var(--space-2) var(--space-5); flex: 0 0 auto; flex-wrap: nowrap; min-height: var(--head-h); padding: var(--space-2) var(--space-5); background: var(--chat-head, var(--surface-0)); border-bottom: 1px solid var(--border); }
 .detail-back { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: var(--tap); height: var(--tap); margin-left: calc(-1 * var(--space-1)); border-radius: var(--radius-md); color: var(--text-muted); }
 .detail-session { flex: 1 1 auto; min-width: 0; display: grid; grid-template-rows: auto auto; align-content: start; row-gap: 2px; }
 /* the fixed two-row template clipped a third line (the context meter) when the meta wrapped on a phone:
@@ -811,7 +811,7 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 .detail-context { flex: 0 0 auto; margin-left: 0; }
 .detail-agent .identity-lines { display: grid; grid-template-rows: var(--head-line) var(--head-sub); align-content: start; row-gap: 2px; min-width: 0; }
 .detail-agent .avatar { width: 40px; height: 40px; font-size: calc(14px * var(--scale)); background: var(--avatar-bg); color: var(--avatar-ink); }
-.detail-agent .presence { box-shadow: 0 0 0 2.5px var(--chat-head, var(--surface-1)); }
+.detail-agent .presence { box-shadow: 0 0 0 2.5px var(--chat-head, var(--surface-0)); }
 /* one standard step on both halves: the agent muted, the conversation in text colour */
 .detail-agent .row-title, .detail-head h2 { margin: 0; font-size: var(--text-md); font-weight: 600; line-height: var(--head-line); letter-spacing: var(--tracking-title); }
 .detail-agent .row-title { color: var(--text-muted); }
@@ -1361,13 +1361,13 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 .agent-page { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; height: 100%; background: var(--surface-0); }
 /* The agent header is the chat header without the session: one band, the same 40 px identity.
    The large avatar belongs to the page body below, not to the chrome. */
-.agent-head { flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-2) var(--space-4); min-height: var(--head-h); padding: var(--space-2) var(--space-5); background: var(--surface-1); border-bottom: 1px solid var(--border); flex-wrap: nowrap; }
+.agent-head { flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-2) var(--space-4); min-height: var(--head-h); padding: var(--space-2) var(--space-5); background: var(--surface-0); border-bottom: 1px solid var(--border); flex-wrap: nowrap; }
 .agent-back { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 32px; height: 32px; border-radius: var(--radius-md); color: var(--text-muted); }
 @media (hover: hover) { .agent-back:hover { color: var(--text); background: var(--fill-hover); } }
 .agent-back-icon { transform: rotate(180deg); }
 .agent-head-identity { display: flex; align-items: center; gap: var(--space-3); min-width: 0; flex: 0 1 auto; }
 .agent-head-identity .avatar { width: 40px; height: 40px; font-size: calc(14px * var(--scale)); }
-.agent-head-identity .presence { box-shadow: 0 0 0 2.5px var(--surface-1); }
+.agent-head-identity .presence { box-shadow: 0 0 0 2.5px var(--surface-0); }
 .agent-head-identity .identity-lines { display: grid; grid-template-rows: auto auto; row-gap: 2px; min-width: 0; }
 .agent-head-identity .row-title { font-size: var(--text-md); font-weight: 600; line-height: var(--head-line); letter-spacing: var(--tracking-title); color: var(--text); }
 .agent-head-identity .rt-kind { font-size: var(--text-xs); line-height: var(--head-sub); color: var(--text-faint); }

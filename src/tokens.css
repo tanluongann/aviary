@@ -222,14 +222,14 @@
    keeps its identity colour in the conversation: body text, tool glyphs and the send action. Chrome
    (header, meta, meter) stays neutral so the transcript is the only coloured text on screen. The
    header is deliberately NOT tinted (2026-12-08): the hue is a shade on cards (the bubble, a code
-   block) and on the agent's words, while the standard band must be the same surface as the content
-   panel's header. */
+   block) and on the agent's words, and the header shares the reading pane's page tone, so the middle
+   column reads as one surface instead of a lighter band over a darker body. */
 .chat-theme {
   /* the bubble is a shade of the page, not a card on top of it: 3 % of the text colour above the page
      keeps the message readable as a block without a second surface (2026-12-10, "closer to the
      background, less contrast") */
   --chat-bubble: color-mix(in oklab, var(--text) 3%, var(--surface-0));
-  --chat-head: var(--surface-1);
+  --chat-head: var(--surface-0);
   --code-bg: var(--surface-0);
   --code-text: var(--text);
   --code-keyword: var(--text-accent);
