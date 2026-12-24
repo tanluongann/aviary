@@ -582,6 +582,9 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 @media (hover: hover) { .choice:hover { background: var(--fill-hover); color: var(--text); } }
 .choice.is-on { background: var(--fill-selected); color: var(--text); }
 .settings-note { margin: var(--space-2) 0 0; color: var(--text-faint); font-size: var(--text-sm); line-height: 1.6; }
+.settings-select { min-width: 15rem; max-width: 100%; min-height: 32px; padding: 0 var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-0); color: var(--text); font: inherit; font-size: var(--text-sm); }
+.settings-select:focus-visible { border-color: var(--border-strong); box-shadow: none; }
+.settings-select:disabled { opacity: 0.6; }
 
 /* the account block: the same identity the rail's footer carries, with the auth fact and the door out */
 .settings-account { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
@@ -948,7 +951,13 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 .item.item-left .bubble { background: var(--chat-bubble, var(--surface-1)); }
 .item.item-left .attachments { align-items: flex-start; }
 .item-sender { font-size: var(--text-xs); line-height: 16px; color: var(--text-muted); font-weight: 500; }
-.item-meta { display: flex; gap: var(--space-2); padding: 0 var(--space-2); font-size: var(--text-xs); line-height: 18px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.item-meta { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); padding: 0 var(--space-2); font-size: var(--text-xs); line-height: 18px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+/* read aloud sits at the end of the meta row, quiet until the line is being read */
+.item-speak { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin: -1px 0; padding: 0; border-radius: var(--radius-sm); color: var(--text-faint); background: transparent; }
+@media (hover: hover) { .item-speak:hover { color: var(--text); background: var(--fill-hover); } }
+.item-speak.is-reading { color: var(--text-accent); background: var(--fill-selected); }
+.item-speak:focus-visible { color: var(--text); background: var(--fill-hover); }
+.item-speak-error { color: var(--danger); }
 /* the footer already reports the model quietly; a second typeface is a second voice for one fact */
 .item-model { color: var(--text-faint); }
 /* a turn is running: the agent gets a bubble of its own, three quiet dots, so "running" is something you
@@ -1582,6 +1591,7 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
   .right > .detail { max-width: none; }
   .detail-body { padding: var(--space-4) var(--space-4) var(--space-2); }
   .item-body { max-width: 94%; }
+  .item-speak { width: 32px; height: 32px; margin: -7px 0; }
   .item-tool-row { padding-left: 0; }
   .btn { min-height: var(--tap); }
   .composer { padding: var(--space-2) var(--space-3) calc(var(--space-3) + env(safe-area-inset-bottom)); }

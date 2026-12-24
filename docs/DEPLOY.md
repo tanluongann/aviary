@@ -143,6 +143,11 @@ AVIARY_ROSTER=/var/lib/aviary/roster.json
 AVIARY_OBJECTS_DB=/var/lib/aviary/objects.db
 AVIARY_OBJECTS_DIR=/var/lib/aviary/objects
 AVIARY_PUSH_FILE=/var/lib/aviary/push.json
+
+# ---- read aloud (optional; ElevenLabs) ----
+# ELEVENLABS_API_KEY_FILE=/etc/aviary/elevenlabs.key
+# ELEVENLABS_MODEL_ID=eleven_v3
+# ELEVENLABS_VOICE_ID=SAz9YHcvj6GT2YYXdXww
 ```
 
 Then lock down permissions:
@@ -168,6 +173,22 @@ sudo chmod 0640 /etc/aviary/aviary.env
 | `AVIARY_AUTH_DB` | `./data/auth.db` | Better Auth SQLite database (passkeys, sessions, sign-in links/codes). Migrations run at startup. |
 | `AVIARY_BOOTSTRAP_ADMIN_ID` / `_NAME` / `_EMAIL` / `_AVATAR` / `_ROLE` | sample user `avery` | Seeds the first admin on the **first** boot, with a full grant on every rostered agent. Later changes belong to the admin console / `server/admin-cli.mjs`. Set at least a real email you control. |
 | `AVIARY_BOOTSTRAP_USERS_FILE` | unset | Optional JSON array of `{ "id", "name", "email"?, "emailVerified"?, "role"? }` people seeded on first boot. They start as `member` with no grants; use `emailVerified: true` for people who will sign in. |
+
+### Read aloud (optional)
+
+The chat's speaker button reads agent replies through ElevenLabs when the bridge has a key; without one (or when a request fails) it falls back to the device's own system voices. The key never leaves the bridge.
+
+| variable | default | notes |
+|---|---|---|
+| `ELEVENLABS_API_KEY` / `ELEVENLABS_API_KEY_FILE` | — | Enables read aloud. Prefer a `0600` file (`/etc/aviary/elevenlabs.key`) or an env line owned by root:aviary; the key needs only text-to-speech and voices read access. |
+| `ELEVENLABS_MODEL_ID` | `eleven_v3` | `eleven_v3` understands inline bracketed audio tags (`[excited]`, `[whispers]`, `[sighs]`); use `eleven_flash_v2_5` or `eleven_turbo_v2_5` for lower latency. |
+| `ELEVENLABS_VOICE_ID` | first account voice (fallback River) | Default when a person has not picked a voice; the voice picker in Settings lists the account's voices. |
+| `ELEVENLABS_ALLOWED_VOICE_IDS` | unset | Optional comma-separated allowlist; when set, only those voices are listed and accepted. |
+| `ELEVENLABS_OUTPUT_FORMAT` | `mp3_44100_128` | ElevenLabs output format; MP3 plays in the web/PWA and desktop shell. |
+| `ELEVENLABS_BASE_URL` | `https://api.elevenlabs.io` | Override only for a proxy or test double. |
+| `ELEVENLABS_ENABLED` | enabled with key | Set `0`/`false`/`off` to disable without removing the key. |
+
+The bridge exposes `GET /api/speech/voices` (cached voice list) and `POST /api/speech/tts` (session-authenticated, 3,000-character cap, per-user rate limit). Replies are sent to ElevenLabs only when read aloud is requested; the bridge stores no audio and audits only `speech.tts` metadata (voice, character count, model), never the text. The account API key needs only TTS and voices-read permissions.
 
 ### Authentication, people and sign-in
 

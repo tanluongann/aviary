@@ -69,6 +69,7 @@ describe("Settings — the account and preferences page", () => {
       "session",
       "notifications",
       "appearance",
+      "voice",
       "agents in the left panel",
     ]) {
       const heading = screen.getByRole("heading", { name });

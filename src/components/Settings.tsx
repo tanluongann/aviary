@@ -8,7 +8,7 @@
 import { useEffect, useState } from "react";
 import { browserSupportsWebAuthn, WebAuthnAbortService } from "@simplewebauthn/browser";
 import type { Agent, Me } from "../types";
-import type { TypeScale } from "../lib/prefs";
+import { readSpeechVoiceId, writeSpeechVoiceId, type TypeScale } from "../lib/prefs";
 import { resolveAvatar, type Scheme } from "../lib/theme";
 import { Avatar } from "../ui/Avatar";
 import { Icon } from "../ui/Icon";
@@ -19,6 +19,7 @@ import { Switch, SwitchRow } from "../ui/Switch";
 import { InlineNotice } from "../ui/Feedback";
 import { authClient } from "../lib/authClient";
 import { desktopBridge } from "../lib/desktop";
+import { useSpeechCatalog } from "../lib/speech";
 import { platformLabel, type NativeDevice } from "../lib/devices";
 const SCALES: { key: TypeScale; label: string }[] = [
   { key: "sm", label: "small" },
@@ -335,6 +336,12 @@ export function Settings({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  const { catalog: speechCatalog } = useSpeechCatalog();
+  const [speechVoice, setSpeechVoice] = useState(() => readSpeechVoiceId(user.id) ?? "");
+  const chooseSpeechVoice = (value: string) => {
+    setSpeechVoice(value);
+    writeSpeechVoiceId(value || undefined, user.id);
+  };
 
   /** Ask the local provider to create a passkey on this origin; 1Password saves it. */
   const addPasskey = async () => {
@@ -559,6 +566,41 @@ export function Settings({
           <p className="settings-note">
             the accent is the app's own colour (live, main, send). a conversation's colour is set from the
             home tab of its content panel, per session.
+          </p>
+        </section>
+
+        <section className="settings-section" aria-label="voice">
+          <SectionHeader icon="mic">voice</SectionHeader>
+          <Row label="read aloud">
+            <select
+              className="settings-select"
+              aria-label="read aloud voice"
+              value={speechVoice}
+              onChange={(event) => chooseSpeechVoice(event.target.value)}
+              data-testid="speech-voice"
+              disabled={!speechCatalog}
+            >
+              <option value="">automatic</option>
+              <option value="system">system voice</option>
+              {speechCatalog?.voices.map((voice) => (
+                <option key={voice.id} value={voice.id}>
+                  {voice.name}
+                </option>
+              ))}
+              {speechVoice &&
+                speechVoice !== "system" &&
+                speechCatalog &&
+                !speechCatalog.voices.some((voice) => voice.id === speechVoice) && (
+                  <option value={speechVoice}>{speechVoice} (unavailable)</option>
+                )}
+            </select>
+          </Row>
+          <p className="settings-hint">
+            {!speechCatalog
+              ? "checking the bridge for read-aloud voices…"
+              : speechCatalog.enabled
+                ? "ElevenLabs voices are generated in the cloud only when you press read aloud on a reply. Automatic picks the ElevenLabs default; system voice uses this device's own voices."
+                : "ElevenLabs is not configured on this bridge; read aloud uses this device's system voices."}
           </p>
         </section>
 

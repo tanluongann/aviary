@@ -63,6 +63,12 @@ export function sanitizePreferences(input) {
   if (input.voiceMode === "voice" || input.voiceMode === "transcript" || input.voiceMode === "both") {
     out.voiceMode = input.voiceMode;
   }
+  // The read-aloud voice: a provider voice id or "system" (the device's own voices); absent means
+  // automatic — the provider default when configured, otherwise the device voices.
+  if (typeof input.speechVoiceId === "string") {
+    const voice = input.speechVoiceId.trim();
+    if (voice === "system" || /^[A-Za-z0-9_-]{1,80}$/.test(voice)) out.speechVoiceId = voice;
+  }
 
   const selection = input.selection;
   if (selection && typeof selection === "object" && isString(selection.agentId) && isString(selection.runtimeId)) {

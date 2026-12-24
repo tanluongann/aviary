@@ -10,6 +10,7 @@ import { Icon } from "../ui/Icon";
 import { hasLiveProgress } from "../lib/progress";
 import { canCopyImages, copyImageToClipboard, copyText } from "../lib/clipboard";
 import { ContextMenu, useContextMenu, copyableLink, elementText, openFrameContextMenu, selectedTextWithin, type ContextMenuItem } from "./ContextMenu";
+import { speakItem, stopSpeech, useSpeech } from "../lib/speech";
 
 /** The harness stamps UTC; the reader's clock is local. */
 function clockOf(at: string): string {
@@ -128,7 +129,10 @@ export function Items({
   markdownUser?: boolean;
 }) {
   const contextMenu = useContextMenu();
+  const speech = useSpeech();
   const listRef = useRef<HTMLOListElement>(null);
+  // Leaving a conversation stops its read-aloud; the voice does not follow the reader to another chat.
+  useEffect(() => () => stopSpeech(), []);
   useEffect(() => {
     const onFrameMessage = (event: MessageEvent) => {
       if (event.origin !== "null" || !listRef.current) return;
@@ -483,6 +487,31 @@ export function Items({
                 {item.servedBy && (
                   <span className="item-model">{`${item.servedBy.provider}/${item.servedBy.model}`}</span>
                 )}
+                {speaksAgent && item.text.trim() !== "" && (() => {
+                  const reading = speech.itemId === item.id && speech.status !== "idle";
+                  const failure =
+                    speech.itemId === item.id && speech.status === "idle" ? speech.error : undefined;
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        className={`item-speak${reading ? " is-reading" : ""}`}
+                        aria-label={reading ? "stop reading aloud" : "read aloud"}
+                        aria-pressed={reading}
+                        title={reading ? "stop reading aloud" : "read aloud"}
+                        data-testid={`speak-${item.id}`}
+                        onClick={() => void speakItem(item.id, item.text, { userId })}
+                      >
+                        <Icon name={reading ? "stop" : "volume"} size={13} />
+                      </button>
+                      {failure && (
+                        <span className="item-speak-error" role="status">
+                          {failure}
+                        </span>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </li>

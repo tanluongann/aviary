@@ -19,6 +19,7 @@ import { pageByMessages } from "./page.mjs";
 import { fleet, fleetAll, setFleetOverlay, setHiddenAgents } from "./fleet.mjs";
 import { storedAvatar, storeAvatar } from "./avatar-store.mjs";
 import { healthSummary } from "./health.mjs";
+import { createSpeech } from "./speech.mjs";
 import { extOfType, publicTheme } from "./theme.mjs";
 import { normaliseTags, validateTags } from "./tags.mjs";
 import { pushHiddenFor, sessionIsSensitive } from "./privacy.mjs";
@@ -97,6 +98,9 @@ const SESSION_COOKIE = SECURE_COOKIES ? "__Host-aviary_session" : "aviary_sessio
 const OIDC_COOKIE = SECURE_COOKIES ? "__Host-aviary_oidc" : "aviary_oidc";
 const SESSION_MAX_AGE = 7 * 24 * 60 * 60;
 const controlPlane = createControlPlane();
+// ElevenLabs read-aloud is deployment configuration: without a key the bridge reports it disabled and
+// the window falls back to the system voices. Audio is proxied, never stored.
+const SPEECH = createSpeech();
 setHiddenAgents(() => controlPlane.disabledAgentIds());
 // Sign-in links are delivered by SES when configured; without it they are returned to the admin to copy.
 // The agent onboarding link lifetime is deployment configuration too (one hour by default).
@@ -714,6 +718,25 @@ function deviceRateLimit(key, limit, windowMs = 60_000) {
   const bucket = DEVICE_RATE.get(key);
   if (!bucket || bucket.resetAt <= at) {
     DEVICE_RATE.set(key, { count: 1, resetAt: at + windowMs });
+    return true;
+  }
+  if (bucket.count >= limit) return false;
+  bucket.count += 1;
+  return true;
+}
+
+// Reading replies aloud is a metered provider call: cap each person so a stuck button cannot spend the
+// account's credits in a loop. The budget is per minute and per signed-in principal.
+const SPEECH_RATE = new Map();
+function speechRateLimit(key, limit = 40, windowMs = 60_000) {
+  const at = Date.now();
+  if (SPEECH_RATE.size > 2000) {
+    for (const [entry, bucket] of SPEECH_RATE) if (bucket.resetAt <= at) SPEECH_RATE.delete(entry);
+    if (SPEECH_RATE.size > 2000) SPEECH_RATE.clear();
+  }
+  const bucket = SPEECH_RATE.get(key);
+  if (!bucket || bucket.resetAt <= at) {
+    SPEECH_RATE.set(key, { count: 1, resetAt: at + windowMs });
     return true;
   }
   if (bucket.count >= limit) return false;
@@ -2617,6 +2640,73 @@ const server = createServer(async (req, res) => {
       if (!DEVICE_AUTH.revoke(principal.id, id)) return json(res, 404, { error: "no such device" });
       controlPlane.audit("device.revoked", principal.id, id, { current: Boolean(deviceAuth && deviceAuth.id === id) });
       return json(res, 200, { revoked: id });
+    }
+
+    // Read-aloud: whether the provider is configured and the account's voices. The API key stays on
+    // the bridge; a client receives only voice names/metadata and audio bytes.
+    if (url.pathname === "/api/speech/voices") {
+      if (req.method !== "GET") return json(res, 405, { error: "use GET" });
+      try {
+        return json(res, 200, await SPEECH.listVoices());
+      } catch (error) {
+        return json(res, Number(error?.status) || 502, {
+          error: String(error?.message ?? "could not load voices"),
+          ...(error?.code ? { code: error.code } : {}),
+        });
+      }
+    }
+    // One reply's audio, proxied from ElevenLabs. The text is sent only on this explicit request and
+    // is never logged or stored; closing the response cancels the upstream synthesis.
+    if (url.pathname === "/api/speech/tts") {
+      if (req.method !== "POST") return json(res, 405, { error: "use POST" });
+      if (!SPEECH.enabled) return json(res, 503, { error: "read aloud is not configured" });
+      if (principal.kind !== "user") return json(res, 403, { error: "read aloud is for people" });
+      if (!speechRateLimit(principal.id)) {
+        return json(res, 429, { error: "too many read-aloud requests — wait a moment" });
+      }
+      let body;
+      try {
+        body = (await readJson(req, 16 * 1024)) ?? {};
+      } catch (error) {
+        return json(res, Number(error?.status) || 400, { error: String(error?.message ?? error) });
+      }
+      const abort = new AbortController();
+      res.on("close", () => {
+        if (!res.writableEnded) abort.abort();
+      });
+      try {
+        const audio = await SPEECH.synthesize({
+          text: body.text,
+          voiceId: typeof body.voiceId === "string" ? body.voiceId : undefined,
+          signal: abort.signal,
+        });
+        res.writeHead(200, {
+          "content-type": audio.contentType,
+          "cache-control": "private, no-store",
+          "x-content-type-options": "nosniff",
+          ...SECURITY_HEADERS,
+        });
+        const stream = Readable.fromWeb(audio.stream);
+        stream.on("error", () => {
+          if (!res.destroyed) res.destroy();
+        });
+        stream.pipe(res);
+        controlPlane.audit("speech.tts", principal.id, audio.voiceId, {
+          chars: audio.chars,
+          model: audio.modelId,
+        });
+        return;
+      } catch (error) {
+        if (res.headersSent) {
+          res.destroy();
+          return;
+        }
+        if (error?.code === "aborted" || abort.signal.aborted) return;
+        return json(res, Number(error?.status) || 502, {
+          error: String(error?.message ?? "read aloud failed"),
+          ...(error?.code ? { code: error.code } : {}),
+        });
+      }
     }
 
     // The signed-in human and the preferences they own. The UI reads it before mounting, so the tree

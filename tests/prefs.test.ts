@@ -12,6 +12,7 @@ import {
   readScheme,
   readSelection,
   readSessionSensitivity,
+  readSpeechVoiceId,
   readVoiceMode,
   setPreferenceSink,
   writeChatHue,
@@ -24,6 +25,7 @@ import {
   writeScheme,
   writeSelection,
   writeSessionSensitivity,
+  writeSpeechVoiceId,
   writeVoiceMode,
 } from "../src/lib/prefs";
 
@@ -74,6 +76,7 @@ describe("user-scoped preferences", () => {
   it("keeps the selection, voice mode, hidden agents and every session colour in the snapshot", () => {
     writeSelection({ agentId: "fennel", runtimeId: "dsh", sessionId: "s1" }, "avery");
     writeVoiceMode("transcript", "avery");
+    writeSpeechVoiceId("voice-warm", "avery");
     writeHiddenAgents(["willow", "willow"], "avery");
     writeChatHue("s1", 90, "avery");
     writeChatHue("s2", 225, "avery");
@@ -81,6 +84,7 @@ describe("user-scoped preferences", () => {
       scheme: null,
       typeScale: "md",
       voiceMode: "transcript",
+      speechVoiceId: "voice-warm",
       selection: { agentId: "fennel", runtimeId: "dsh", sessionId: "s1" },
       hiddenAgents: ["willow"],
       chatHues: { s1: 90, s2: 225 },
@@ -146,6 +150,19 @@ describe("user-scoped preferences", () => {
     expect(readNotesPreference("avery")).toEqual({ expanded: true, selected: "note_2" });
     hydratePreferences("avery", {});
     expect(readNotesPreference("avery")).toEqual({});
+  });
+
+  it("keeps the read-aloud voice in the snapshot and hydration, rejecting malformed ids", () => {
+    expect(readSpeechVoiceId("avery")).toBeUndefined();
+    writeSpeechVoiceId("voice-warm", "avery");
+    expect(readSpeechVoiceId("avery")).toBe("voice-warm");
+    expect(readAllPreferences("avery").speechVoiceId).toBe("voice-warm");
+    window.localStorage.setItem("aviary.user.avery.speechVoiceId", "voice warm!");
+    expect(readSpeechVoiceId("avery")).toBeUndefined();
+    hydratePreferences("avery", { speechVoiceId: "system" });
+    expect(readSpeechVoiceId("avery")).toBe("system");
+    hydratePreferences("avery", {});
+    expect(readSpeechVoiceId("avery")).toBeUndefined();
   });
 
   it("notifies the bridge sink on a user write, but not while hydrating", () => {

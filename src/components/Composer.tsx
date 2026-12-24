@@ -4,6 +4,7 @@ import { composerState } from "../lib/derive";
 import { useUser } from "../lib/identity";
 import { readVoiceMode, writeVoiceMode } from "../lib/prefs";
 import { readDraft, writeDraft } from "../lib/drafts";
+import { stopSpeech } from "../lib/speech";
 import {
   formatClock,
   startRecording,
@@ -331,6 +332,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const start = async (held = false) => {
     if (!effectiveMode || starting.current || active.current || transcript.current) return;
+    // push-to-interrupt: the microphone takes the floor from a reply that is being read aloud
+    stopSpeech();
     starting.current = true;
     if (held) {
       holding.current = true;
@@ -504,6 +507,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const submit = () => {
     const trimmed = text.trim();
     if (!trimmed && files.length === 0) return;
+    stopSpeech();
     if (files.length) onSend(trimmed, undefined, files);
     else onSend(trimmed);
     setText("");

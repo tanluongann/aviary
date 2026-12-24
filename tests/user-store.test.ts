@@ -31,6 +31,7 @@ describe("the interim user store", () => {
       railCollapsed: true,
       panelWidth: 452,
       voiceMode: "transcript",
+      speechVoiceId: "voice-warm",
       selection: { agentId: "fennel", runtimeId: "dsh-fennel", sessionId: "s1" },
       hiddenAgents: ["willow", "willow", "hazel"],
       pinnedSessions: ["coral/aerie-main|s1", "coral/aerie-main|s1", 7, "x".repeat(241)],
@@ -48,6 +49,7 @@ describe("the interim user store", () => {
       railCollapsed: true,
       panelWidth: 452,
       voiceMode: "transcript",
+      speechVoiceId: "voice-warm",
       selection: { agentId: "fennel", runtimeId: "dsh-fennel", sessionId: "s1" },
       hiddenAgents: ["willow", "hazel"],
       pinnedSessions: ["coral/aerie-main|s1"],
@@ -87,6 +89,10 @@ describe("the interim user store", () => {
     expect(store.sanitizePreferences({ railCollapsed: true })).toEqual({ railCollapsed: true });
     expect(store.sanitizePreferences({ railCollapsed: "yes" })).toEqual({});
     expect(store.sanitizePreferences({ railCollapsed: false })).toEqual({});
+    expect(store.sanitizePreferences({ speechVoiceId: "voice-warm" })).toEqual({ speechVoiceId: "voice-warm" });
+    expect(store.sanitizePreferences({ speechVoiceId: "system" })).toEqual({ speechVoiceId: "system" });
+    expect(store.sanitizePreferences({ speechVoiceId: "voice warm!" })).toEqual({});
+    expect(store.sanitizePreferences({ speechVoiceId: 42 })).toEqual({});
   });
 
   it("keeps only the notes group preference, never note content", () => {

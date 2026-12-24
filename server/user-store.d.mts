@@ -13,6 +13,7 @@ export interface StoredPreferences {
   railCollapsed?: boolean;
   panelWidth?: number;
   voiceMode?: "voice" | "transcript" | "both";
+  speechVoiceId?: string;
   selection?: { agentId: string; runtimeId: string; sessionId?: string };
   hiddenAgents?: string[];
   pinnedSessions?: string[];

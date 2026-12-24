@@ -1,0 +1,288 @@
+// Read-aloud: plain-text conversion, chunking, ElevenLabs playback through the bridge, fallback to the
+// device's own voices, and the two controls that choose and trigger it.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Items } from "../src/components/Items";
+import { Settings } from "../src/components/Settings";
+import type { Me } from "../src/types";
+import {
+  chunkSpeechText,
+  resetSpeechForTests,
+  speakableText,
+  speakItem,
+  speechSnapshot,
+  stopSpeech,
+} from "../src/lib/speech";
+import { readSpeechVoiceId, writeSpeechVoiceId } from "../src/lib/prefs";
+
+class FakeAudio {
+  static instances: FakeAudio[] = [];
+  src: string;
+  onended: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  paused = true;
+  play = vi.fn(async () => {
+    this.paused = false;
+  });
+  pause = vi.fn(() => {
+    this.paused = true;
+  });
+  removeAttribute = vi.fn();
+  load = vi.fn();
+  constructor(src: string) {
+    this.src = src;
+    FakeAudio.instances.push(this);
+  }
+  finish() {
+    this.onended?.();
+  }
+  fail() {
+    this.onerror?.();
+  }
+}
+
+class FakeUtterance {
+  text: string;
+  lang = "";
+  voice: unknown;
+  onend: (() => void) | null = null;
+  onerror: ((event?: { error?: string }) => void) | null = null;
+  constructor(text: string) {
+    this.text = text;
+  }
+}
+
+const me: Me = {
+  user: { id: "avery", name: "Avery Quinn", email: "avery@example.com", role: "admin" },
+  preferences: {},
+  auth: "off",
+  passkeys: false,
+};
+
+const jsonBody = (body: unknown): { ok: boolean; status: number; json: () => Promise<unknown> } => ({
+  ok: true,
+  status: 200,
+  json: async () => body,
+});
+
+const catalog = {
+  enabled: true,
+  modelId: "eleven_v3",
+  defaultVoiceId: "voice-calm",
+  voices: [
+    { id: "voice-calm", name: "Calm — Neutral Narrator" },
+    { id: "voice-warm", name: "Warm — Storyteller" },
+  ],
+};
+
+let synth: { speak: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn>; getVoices: ReturnType<typeof vi.fn> };
+let utterances: FakeUtterance[];
+const originalCreate = URL.createObjectURL;
+const originalRevoke = URL.revokeObjectURL;
+
+beforeEach(() => {
+  FakeAudio.instances = [];
+  utterances = [];
+  resetSpeechForTests();
+  vi.stubGlobal("Audio", FakeAudio);
+  vi.stubGlobal("SpeechSynthesisUtterance", FakeUtterance);
+  Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: vi.fn(() => "blob:test") });
+  Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: vi.fn() });
+  synth = {
+    speak: vi.fn((utterance: FakeUtterance) => {
+      utterances.push(utterance);
+    }),
+    cancel: vi.fn(),
+    getVoices: vi.fn(() => [{ default: true, lang: "en-US", localService: true, name: "Daniel" }]),
+  };
+  Object.defineProperty(window, "speechSynthesis", { configurable: true, value: synth });
+});
+
+afterEach(() => {
+  stopSpeech();
+  resetSpeechForTests();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: originalCreate });
+  Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: originalRevoke });
+});
+
+describe("speakableText", () => {
+  it("reads the words, not the Markdown, and keeps v3 audio tags verbatim", () => {
+    const text = [
+      "# Plan",
+      "",
+      "**Bold** and *italic* with a [label](https://example.com) and `inline()`.",
+      "",
+      "```ts",
+      "const secret = 42;",
+      "```",
+      "",
+      "| a | b |",
+      "| --- | --- |",
+      "| 1 | 2 |",
+      "",
+      "[excited] Done!",
+    ].join("\n");
+    const spoken = speakableText(text);
+    expect(spoken).toContain("Plan");
+    expect(spoken).toContain("Bold and italic with a label and inline().");
+    expect(spoken).toContain("code block");
+    expect(spoken).toContain("[excited] Done!");
+    expect(spoken).not.toContain("const secret");
+    expect(spoken).not.toContain("https://example.com");
+    expect(spoken).not.toContain("**");
+    expect(spoken).not.toContain("|");
+  });
+
+  it("splits long replies at sentence boundaries under the provider cap", () => {
+    const text = Array.from({ length: 12 }, (_, index) => `Sentence number ${index} is here and it has a few words.`).join(" ");
+    const chunks = chunkSpeechText(text, 120);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.every((chunk) => chunk.length <= 120)).toBe(true);
+    expect(chunks.join(" ").replace(/\s+/g, " ")).toBe(text.replace(/\s+/g, " "));
+  });
+});
+
+describe("speakItem", () => {
+  it("requests the selected ElevenLabs voice through the bridge and plays the returned audio", async () => {
+    const requests: Array<{ url: string; body?: { text?: string; voiceId?: string } }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        requests.push({ url, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+        if (url === "/api/speech/voices") return jsonBody(catalog);
+        if (url === "/api/speech/tts") {
+          return { ok: true, status: 200, blob: async () => new Blob(["ID3"], { type: "audio/mpeg" }) };
+        }
+        throw new Error(`unexpected ${url}`);
+      }),
+    );
+
+    const reading = speakItem("item-1", "**Hello** there [excited]", { userId: "avery", voiceId: "voice-warm" });
+    await waitFor(() => expect(FakeAudio.instances).toHaveLength(1));
+    expect(requests[0]).toMatchObject({ url: "/api/speech/voices" });
+    expect(requests[1]).toMatchObject({
+      url: "/api/speech/tts",
+      body: { text: "Hello there [excited]", voiceId: "voice-warm" },
+    });
+    expect(speechSnapshot()).toMatchObject({
+      status: "speaking",
+      itemId: "item-1",
+      provider: "elevenlabs",
+      voiceId: "voice-warm",
+    });
+    expect(synth.speak).not.toHaveBeenCalled();
+
+    FakeAudio.instances[0].finish();
+    await reading;
+    expect(speechSnapshot()).toEqual({ status: "idle" });
+  });
+
+  it("uses the person's stored voice, and stops the audio when asked", async () => {
+    writeSpeechVoiceId("voice-warm", "avery");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === "/api/speech/voices") return jsonBody(catalog);
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        expect(body.voiceId).toBe("voice-warm");
+        return { ok: true, status: 200, blob: async () => new Blob(["ID3"], { type: "audio/mpeg" }) };
+      }),
+    );
+    expect(readSpeechVoiceId("avery")).toBe("voice-warm");
+    const reading = speakItem("item-2", "Hello", { userId: "avery" });
+    await waitFor(() => expect(FakeAudio.instances).toHaveLength(1));
+    stopSpeech();
+    await reading;
+    expect(FakeAudio.instances[0].pause).toHaveBeenCalled();
+    expect(speechSnapshot()).toEqual({ status: "idle" });
+  });
+
+  it("falls back to the device voices when the provider is not configured", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonBody({ enabled: false, voices: [] })));
+    const reading = speakItem("item-3", "Hello from the fallback", { userId: "avery" });
+    await waitFor(() => expect(synth.speak).toHaveBeenCalledTimes(1));
+    expect(utterances[0].text).toBe("Hello from the fallback");
+    expect(utterances[0].lang).toMatch(/^en/i);
+    expect(speechSnapshot()).toMatchObject({ status: "speaking", provider: "system", itemId: "item-3" });
+    utterances[0].onend?.();
+    await reading;
+    expect(speechSnapshot()).toEqual({ status: "idle" });
+  });
+
+  it("falls back to the device voices when ElevenLabs fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/api/speech/voices") return jsonBody(catalog);
+        return { ok: false, status: 502, blob: async () => new Blob([]) };
+      }),
+    );
+    const reading = speakItem("item-4", "Still read this", { voiceId: "voice-calm" });
+    await waitFor(() => expect(synth.speak).toHaveBeenCalledTimes(1));
+    expect(utterances[0].text).toBe("Still read this");
+    utterances[0].onend?.();
+    await reading;
+    expect(speechSnapshot()).toEqual({ status: "idle" });
+  });
+});
+
+describe("the chat and settings controls", () => {
+  it("offers read aloud on an agent line, toggles to stop, and can be stopped by the same button", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonBody({ enabled: false, voices: [] })));
+    render(
+      <Items
+        items={[{ id: "a-1", role: "assistant", text: "The build is green.", at: new Date().toISOString() }]}
+        agent={{ id: "fennel", name: "Fennel" }}
+        user={me.user}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "read aloud" });
+    await act(async () => {
+      await userEvent.click(button);
+    });
+    await waitFor(() => expect(synth.speak).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole("button", { name: "stop reading aloud" })).toBe(button);
+    await userEvent.click(button);
+    expect(synth.cancel).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "read aloud" })).toBe(button);
+  });
+
+  it("lists the account's voices in settings and stores the person's choice", async () => {
+    resetSpeechForTests();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/api/speech/voices") return jsonBody(catalog);
+        if (String(input) === "/api/me/devices") return jsonBody({ devices: [] });
+        throw new Error(`unexpected ${String(input)}`);
+      }),
+    );
+    render(
+      <Settings
+        me={me}
+        schemeChoice={null}
+        onScheme={vi.fn()}
+        typeScale="md"
+        onTypeScale={vi.fn()}
+        accentHue={undefined}
+        onAccentHue={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const select = screen.getByTestId("speech-voice");
+    await waitFor(() => expect(select).toBeEnabled());
+    const options = [...select.querySelectorAll("option")].map((option) => option.textContent);
+    expect(options).toEqual(["automatic", "system voice", "Calm — Neutral Narrator", "Warm — Storyteller"]);
+    expect(screen.getByRole("heading", { name: "voice" })).toBeInTheDocument();
+    await userEvent.selectOptions(select, "voice-warm");
+    expect(readSpeechVoiceId("avery")).toBe("voice-warm");
+    expect(window.localStorage.getItem("aviary.user.avery.speechVoiceId")).toBe("voice-warm");
+    await userEvent.selectOptions(select, "system");
+    expect(readSpeechVoiceId("avery")).toBe("system");
+  });
+});
