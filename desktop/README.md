@@ -83,18 +83,19 @@ The session persists in Electron, so this is a one-time bootstrap per install.
   clip, converts it to a 16 kHz mono WAV and sends it through preload IPC; the main process launches
   the bundled `AviarySpeech.app` helper through LaunchServices (`open -W -n … --args --file … --out …`).
   The helper wraps `SFSpeechRecognizer` + `SFSpeechURLRecognitionRequest`, prefers on-device recognition
-  when supported and returns one JSON line. When on-device recognition is available (the helper
-  prefers it), the audio never leaves the Mac; Aviary hosts no transcription backend. The browser/PWA
-  keeps Web Speech. The first dictation asks for Speech Recognition
-  permission (System Settings → Privacy & Security → Speech Recognition).
+  when supported and returns one JSON line. On macOS 26+ it uses `SpeechAnalyzer`/`SpeechTranscriber`
+  first (on-device, and it does not depend on the system Siri & Dictation switch); older macOS and
+  unsupported locales fall back to `SFSpeechRecognizer`. The audio never leaves the Mac; Aviary hosts
+  no transcription backend. The browser/PWA keeps Web Speech. The first dictation asks for Speech
+  Recognition permission (System Settings → Privacy & Security → Speech Recognition).
 - native macOS read-aloud and hands-free barge-in: `AviarySpeech.app` also runs as a long-lived
   session over a per-process Unix socket (`--session <socket>`). The desktop main process writes
   ElevenLabs audio bytes to a temp file and sends `speak`; the helper plays them through
   `AVAudioEngine` with voice processing enabled (macOS acoustic echo cancellation), so the
   microphone does not hear Aviary's own voice. While speaking it listens for the system speech
   activity event (macOS 14+; an energy VAD fallback on 13), stops the reply when the human starts
-  talking, and streams the microphone into `SFSpeechRecognizer` (`SFSpeechAudioBufferRecognitionRequest`,
-  on-device when supported). Partial words stream to the composer; the final pause sends the words
+  talking, and streams the microphone into `SpeechAnalyzer`/`SpeechTranscriber` on macOS 26+ (or
+  `SFSpeechAudioBufferRecognitionRequest` on older macOS), on-device. Partial words stream to the composer; the final pause sends the words
   plus a 16 kHz mono WAV voice note (or leaves them in the field in `transcript` mode); a bare
   "stop"/"cancel" only interrupts the reading. The helper requests Microphone and Speech Recognition
   permission together when its session starts. The browser/PWA keeps HTML audio + system voices and

@@ -88,12 +88,25 @@ func runClip(filePath: String, language: String, outputPath: String) -> Never {
   guard !filePath.isEmpty else { fail("no audio file was provided", code: "usage", outputPath: outputPath) }
   guard FileManager.default.fileExists(atPath: filePath) else { fail("audio file not found", code: "missing-file", outputPath: outputPath) }
   let localeId = normalizedLocale(language)
-  guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId)) else {
-    fail("speech recognition is not available for \(localeId)", code: "unavailable", outputPath: outputPath)
-  }
   let authStatus = waitForAuthorization(outputPath: outputPath)
   if let (message, code) = authorizationMessage(authStatus) { fail(message, code: code, outputPath: outputPath) }
 
+  // macOS 26's SpeechAnalyzer works without Siri & Dictation enabled; prefer it when available.
+  if #available(macOS 26.0, *), SpeechTranscriber.isAvailable {
+    let url = URL(fileURLWithPath: filePath)
+    let modern = runAsyncSync({ try await transcribeFileWithAnalyzer(url: url, localeId: localeId) }, timeout: 60)
+    switch modern {
+    case .success(let result):
+      emit(["ok": true, "text": result.text, "onDevice": true, "locale": result.locale], to: outputPath)
+      exit(0)
+    case .failure(let error):
+      logError("SpeechAnalyzer failed (\(error.localizedDescription)); trying SFSpeechRecognizer")
+    }
+  }
+
+  guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId)) else {
+    fail("speech recognition is not available for \(localeId)", code: "unavailable", outputPath: outputPath)
+  }
   let availableDeadline = Date().addingTimeInterval(3)
   while !recognizer.isAvailable && Date() < availableDeadline {
     RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.1))
@@ -323,6 +336,336 @@ func wavFromBuffers(_ buffers: [AVAudioPCMBuffer]) -> Data? {
   return wav
 }
 
+
+// ---- macOS 26 SpeechAnalyzer path -------------------------------------------------------------
+// SFSpeechRecognizer depends on the system Siri & Dictation switch and fails with "Siri and
+// Dictation are disabled" when that switch is off. SpeechAnalyzer/SpeechTranscriber is the on-device
+// successor on macOS 26 and does not depend on that switch, so it is preferred there; the legacy
+// recognizer stays as the fallback for older systems.
+
+final class AsyncBox<T>: @unchecked Sendable {
+  var value: Result<T, Error>?
+}
+
+func runAsyncSync<T>(_ work: @escaping () async throws -> T, timeout: TimeInterval) -> Result<T, Error> {
+  let box = AsyncBox<T>()
+  let done = DispatchSemaphore(value: 0)
+  let task = Task {
+    do {
+      box.value = .success(try await work())
+    } catch {
+      box.value = .failure(error)
+    }
+    done.signal()
+  }
+  let deadline = Date().addingTimeInterval(timeout)
+  while done.wait(timeout: .now()) == .timedOut {
+    if Date() >= deadline {
+      task.cancel()
+      return .failure(NSError(
+        domain: "AviarySpeech",
+        code: 3,
+        userInfo: [NSLocalizedDescriptionKey: "speech recognition timed out"]
+      ))
+    }
+    RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+  }
+  return box.value ?? .failure(NSError(
+    domain: "AviarySpeech",
+    code: 4,
+    userInfo: [NSLocalizedDescriptionKey: "speech recognition returned no result"]
+  ))
+}
+
+@available(macOS 26.0, *)
+func transcribeFileWithAnalyzer(url: URL, localeId: String) async throws -> (text: String, locale: String) {
+  guard let supported = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: localeId)) else {
+    throw NSError(
+      domain: "AviarySpeech",
+      code: 1,
+      userInfo: [NSLocalizedDescriptionKey: "speech transcription is not available for \(localeId)"]
+    )
+  }
+  let transcriber = SpeechTranscriber(locale: supported, preset: .transcription)
+  if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+    try await request.downloadAndInstall()
+  }
+  let analyzer = SpeechAnalyzer(modules: [transcriber])
+  let collector = Task { () throws -> String in
+    var text = ""
+    for try await result in transcriber.results where result.isFinal {
+      text += String(result.text.characters)
+    }
+    return text
+  }
+  let file = try AVAudioFile(forReading: url)
+  do {
+    if let last = try await analyzer.analyzeSequence(from: file) {
+      try await analyzer.finalizeAndFinish(through: last)
+    } else {
+      await analyzer.cancelAndFinishNow()
+      throw NSError(
+        domain: "AviarySpeech",
+        code: 2,
+        userInfo: [NSLocalizedDescriptionKey: "no speech was recognized"]
+      )
+    }
+    let text = try await collector.value.trimmingCharacters(in: .whitespacesAndNewlines)
+    if text.isEmpty {
+      throw NSError(
+        domain: "AviarySpeech",
+        code: 2,
+        userInfo: [NSLocalizedDescriptionKey: "no speech was recognized"]
+      )
+    }
+    return (text, supported.identifier.replacingOccurrences(of: "_", with: "-"))
+  } catch {
+    await analyzer.cancelAndFinishNow()
+    throw error
+  }
+}
+
+@available(macOS 26.0, *)
+final class AnalyzerStreamSession: @unchecked Sendable {
+  private let localeId: String
+  private let sourceFormat: AVAudioFormat
+  private let queue: DispatchQueue
+  private let onPartial: (String) -> Void
+  private let onFinal: (String) -> Void
+  private let onError: (String) -> Void
+
+  private var transcriber: SpeechTranscriber?
+  private var analyzer: SpeechAnalyzer?
+  private var continuation: AsyncStream<AnalyzerInput>.Continuation?
+  private var analysisTask: Task<Void, Error>?
+  private var collectorTask: Task<Void, Error>?
+  private var converter: AVAudioConverter?
+  private var targetFormat: AVAudioFormat?
+  private var pending: [AVAudioPCMBuffer] = []
+  private var ready = false
+  private var finishRequested = false
+  private var finishing = false
+  private var cancelling = false
+  private var done = false
+  private var finalizedText = ""
+  private var volatileText = ""
+
+  init(
+    localeId: String,
+    sourceFormat: AVAudioFormat,
+    queue: DispatchQueue,
+    onPartial: @escaping (String) -> Void,
+    onFinal: @escaping (String) -> Void,
+    onError: @escaping (String) -> Void
+  ) {
+    self.localeId = localeId
+    self.sourceFormat = sourceFormat
+    self.queue = queue
+    self.onPartial = onPartial
+    self.onFinal = onFinal
+    self.onError = onError
+  }
+
+  func start() {
+    let localeId = self.localeId
+    let sourceFormat = self.sourceFormat
+    Task { [weak self] in
+      guard let self = self else { return }
+      do {
+        guard let supported = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: localeId)) else {
+          throw NSError(
+            domain: "AviarySpeech",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "speech transcription is not available for \(localeId)"]
+          )
+        }
+        let transcriber = SpeechTranscriber(locale: supported, preset: .progressiveTranscription)
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+          try await request.downloadAndInstall()
+        }
+        guard let target = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+          throw NSError(
+            domain: "AviarySpeech",
+            code: 5,
+            userInfo: [NSLocalizedDescriptionKey: "speech transcription audio format is unavailable"]
+          )
+        }
+        guard let converter = AVAudioConverter(from: sourceFormat, to: target) else {
+          throw NSError(
+            domain: "AviarySpeech",
+            code: 6,
+            userInfo: [NSLocalizedDescriptionKey: "speech transcription could not convert microphone audio"]
+          )
+        }
+        let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        self.queue.async {
+          if self.cancelling || self.done {
+            continuation.finish()
+            return
+          }
+          self.transcriber = transcriber
+          self.analyzer = analyzer
+          self.continuation = continuation
+          self.converter = converter
+          self.targetFormat = target
+
+          let collector = Task { [weak self] () throws -> Void in
+            do {
+              for try await result in transcriber.results {
+                self?.queue.async { self?.handleResult(result) }
+              }
+            } catch {
+              self?.queue.async { self?.fail(error) }
+            }
+          }
+          self.collectorTask = collector
+
+          Task { [weak self] in
+            guard let self = self else { return }
+            do {
+              try await analyzer.prepareToAnalyze(in: target)
+              let analysis = Task { try await analyzer.start(inputSequence: stream) }
+              self.queue.async {
+                self.analysisTask = analysis
+                if self.cancelling || self.done {
+                  analysis.cancel()
+                  continuation.finish()
+                  return
+                }
+                self.ready = true
+                self.flushPending()
+                if self.finishRequested { self.finishNow() }
+              }
+            } catch {
+              self.queue.async { self.fail(error) }
+            }
+          }
+        }
+      } catch {
+        self.queue.async { self.fail(error) }
+      }
+    }
+  }
+
+  func append(_ buffer: AVAudioPCMBuffer) {
+    if cancelling || done || finishing || finishRequested { return }
+    if !ready {
+      if let copy = copyBuffer(buffer) { pending.append(copy) }
+      return
+    }
+    convertAndYield(buffer, end: false)
+  }
+
+  private func flushPending() {
+    let buffers = pending
+    pending = []
+    for buffer in buffers { convertAndYield(buffer, end: false) }
+  }
+
+  private func convertAndYield(_ input: AVAudioPCMBuffer?, end: Bool) {
+    guard let converter = converter, let target = targetFormat, let continuation = continuation else { return }
+    let capacity = AVAudioFrameCount(Double(input?.frameLength ?? 1024) * target.sampleRate / sourceFormat.sampleRate) + 1024
+    guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
+    var consumed = false
+    var error: NSError?
+    _ = converter.convert(to: output, error: &error) { _, status in
+      if let input = input {
+        if consumed {
+          status.pointee = end ? .endOfStream : .noDataNow
+          return nil
+        }
+        consumed = true
+        status.pointee = .haveData
+        return input
+      }
+      status.pointee = .endOfStream
+      return nil
+    }
+    if output.frameLength > 0 {
+      continuation.yield(AnalyzerInput(buffer: output))
+    }
+    if let error = error {
+      fail(error)
+    }
+  }
+
+  private func handleResult(_ result: SpeechTranscriber.Result) {
+    guard !cancelling, !done else { return }
+    let text = String(result.text.characters)
+    if result.isFinal {
+      finalizedText += text
+      volatileText = ""
+    } else {
+      volatileText = text
+    }
+    onPartial(combinedText())
+  }
+
+  private func combinedText() -> String {
+    (finalizedText + volatileText).trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  func finish() {
+    if cancelling || done || finishing { return }
+    if !ready {
+      finishRequested = true
+      return
+    }
+    finishNow()
+  }
+
+  private func finishNow() {
+    guard !finishing, !cancelling, !done else { return }
+    finishing = true
+    convertAndYield(nil, end: true)
+    continuation?.finish()
+    let analysis = analysisTask
+    let collector = collectorTask
+    let analyzer = self.analyzer
+    Task { [weak self] in
+      do {
+        try await analysis?.value
+        try await analyzer?.finalizeAndFinishThroughEndOfInput()
+        try await collector?.value
+        self?.queue.async {
+          guard let self = self, !self.cancelling, !self.done else { return }
+          self.done = true
+          self.finishing = false
+          self.onFinal(self.combinedText())
+        }
+      } catch {
+        self?.queue.async { self?.fail(error) }
+      }
+    }
+  }
+
+  private func fail(_ error: Error) {
+    guard !cancelling, !done else { return }
+    cancelling = true
+    done = true
+    continuation?.finish()
+    analysisTask?.cancel()
+    collectorTask?.cancel()
+    if let analyzer = analyzer {
+      Task { await analyzer.cancelAndFinishNow() }
+    }
+    onError(error.localizedDescription)
+  }
+
+  func cancel() {
+    if done || cancelling { return }
+    cancelling = true
+    done = true
+    continuation?.finish()
+    analysisTask?.cancel()
+    collectorTask?.cancel()
+    if let analyzer = analyzer {
+      Task { await analyzer.cancelAndFinishNow() }
+    }
+  }
+}
+
 final class VoiceSession {
   let socketPath: String
   private var serverFD: Int32 = -1
@@ -356,6 +699,7 @@ final class VoiceSession {
   private var listeningStartedAt = Date()
   private var lastVoiceAt = Date()
   private var latestPartial = ""
+  private var modernAnalyzer: AnyObject?
   private var silenceTimer: DispatchSourceTimer?
   private var endFallback: DispatchWorkItem?
   private var capturedBuffers: [AVAudioPCMBuffer] = []
@@ -385,6 +729,16 @@ final class VoiceSession {
       if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
         SFSpeechRecognizer.requestAuthorization { status in
           logError("speech recognition authorization \(status.rawValue)")
+        }
+      }
+      if #available(macOS 26.0, *), SpeechTranscriber.isAvailable {
+        Task {
+          if let supported = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: self?.pendingLanguage ?? "en-US")) {
+            let transcriber = SpeechTranscriber(locale: supported, preset: .progressiveTranscription)
+            if let request = try? await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+              try? await request.downloadAndInstall()
+            }
+          }
         }
       }
     }
@@ -694,7 +1048,11 @@ final class VoiceSession {
   private func handleInputBuffer(_ buffer: AVAudioPCMBuffer) {
     if listeningId != nil {
       capturedBuffers.append(buffer)
-      recognitionRequest?.append(buffer)
+      if #available(macOS 26.0, *), let modern = modernAnalyzer as? AnalyzerStreamSession {
+        modern.append(buffer)
+      } else {
+        recognitionRequest?.append(buffer)
+      }
       let level = rms(buffer)
       if level > 0.012 {
         lastVoiceAt = Date()
@@ -739,6 +1097,49 @@ final class VoiceSession {
   }
 
   private func startRecognition(id: String, captureFile: String?) {
+    if #available(macOS 26.0, *), SpeechTranscriber.isAvailable, let format = tapFormat {
+      if startModernRecognition(id: id, captureFile: captureFile, format: format) { return }
+    }
+    startLegacyRecognition(id: id, captureFile: captureFile)
+  }
+
+  @available(macOS 26.0, *)
+  private func startModernRecognition(id: String, captureFile: String?, format: AVAudioFormat) -> Bool {
+    let lang = pendingLanguage
+    let controller = AnalyzerStreamSession(
+      localeId: lang,
+      sourceFormat: format,
+      queue: queue,
+      onPartial: { [weak self] text in
+        guard let self = self, self.listeningId == id else { return }
+        let changed = !text.isEmpty && text != self.latestPartial
+        if !text.isEmpty { self.latestPartial = text }
+        if changed, !self.recognitionEnding {
+          self.send(["event": "partial", "id": id, "text": text])
+        }
+      },
+      onFinal: { [weak self] text in
+        guard let self = self, self.listeningId == id else { return }
+        self.latestPartial = text
+        self.finishRecognition(id: id, text: text, captureFile: captureFile)
+      },
+      onError: { [weak self] message in
+        guard let self = self, self.listeningId == id else { return }
+        self.modernAnalyzer = nil
+        if !self.recognitionEnding, self.latestPartial.isEmpty {
+          logError("SpeechAnalyzer streaming failed (\(message)); trying SFSpeechRecognizer")
+          self.startLegacyRecognition(id: id, captureFile: captureFile)
+        } else {
+          self.failListening(id: id, message: message)
+        }
+      }
+    )
+    modernAnalyzer = controller
+    controller.start()
+    return true
+  }
+
+  private func startLegacyRecognition(id: String, captureFile: String?) {
     let lang = pendingLanguage
     guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: lang)) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US")) else {
       failListening(id: id, message: "speech recognition is not available")
@@ -824,17 +1225,24 @@ final class VoiceSession {
   private func endRecognitionAudio(id: String) {
     guard listeningId == id, !recognitionEnding else { return }
     recognitionEnding = true
-    recognitionRequest?.endAudio()
     let work = DispatchWorkItem { [weak self] in
       guard let self = self, self.listeningId == id else { return }
       self.finishRecognition(id: id, text: self.latestPartial, captureFile: self.playingCaptureFile)
     }
+    if #available(macOS 26.0, *), let modern = modernAnalyzer as? AnalyzerStreamSession {
+      modern.finish()
+      endFallback = work
+      queue.asyncAfter(deadline: .now() + 4.0, execute: work)
+      return
+    }
+    recognitionRequest?.endAudio()
     endFallback = work
     queue.asyncAfter(deadline: .now() + 2.0, execute: work)
   }
 
   private func finishRecognition(id: String, text: String, captureFile: String?) {
     guard listeningId == id else { return }
+    cancelModernRecognition()
     silenceTimer?.cancel()
     silenceTimer = nil
     endFallback?.cancel()
@@ -874,6 +1282,7 @@ final class VoiceSession {
 
   private func failListening(id: String, message: String) {
     guard listeningId == id else { return }
+    cancelModernRecognition()
     silenceTimer?.cancel()
     silenceTimer = nil
     endFallback?.cancel()
@@ -892,8 +1301,16 @@ final class VoiceSession {
     send(["event": "recognition_error", "id": id, "error": message])
   }
 
+  private func cancelModernRecognition() {
+    if #available(macOS 26.0, *), let modern = modernAnalyzer as? AnalyzerStreamSession {
+      modern.cancel()
+    }
+    modernAnalyzer = nil
+  }
+
   private func cancelListening(emitCancelled: Bool) {
     if let id = listeningId {
+      cancelModernRecognition()
       silenceTimer?.cancel()
       silenceTimer = nil
       endFallback?.cancel()
