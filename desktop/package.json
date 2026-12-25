@@ -30,6 +30,7 @@
       "main.mjs",
       "local-store.mjs",
       "updater.mjs",
+      "voice-session.mjs",
       "preload.cjs",
       "fallback.html",
       "connect.html",

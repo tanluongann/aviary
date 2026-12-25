@@ -215,22 +215,34 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         requestAnimationFrame(() => field.current?.focus());
         return;
       }
-      if (!full && !hasAudio) {
+      if (!heard && !hasAudio) {
         setText(prior);
         setNote("no speech was heard — try again");
         return;
       }
       setNote(undefined);
       const chosen = modeRef.current ?? "both";
-      if (chosen === "transcript" || !hasAudio) {
+      if (chosen === "transcript") {
         setText(full);
         requestAnimationFrame(() => field.current?.focus());
+        return;
+      }
+      const existing = filesRef.current;
+      if (!hasAudio) {
+        // The WAV could not be written (or the helper runs playback-only); still send the words.
+        if (!heard) {
+          setText(prior);
+          setNote("no speech was heard — try again");
+          return;
+        }
+        onSendRef.current(full, undefined, existing.length ? existing : undefined);
+        setText("");
+        setFiles([]);
         return;
       }
       const mime = event.mime || "audio/wav";
       const blob = new Blob([audioBytes as unknown as BlobPart], { type: mime });
       const durationMs = Number.isFinite(Number(event.durationMs)) ? Math.max(0, Number(event.durationMs)) : 0;
-      const existing = filesRef.current;
       if (audioInputRef.current) {
         onSendRef.current(full, { blob, mime, durationMs }, existing.length ? existing : undefined);
       } else if (filesInputRef.current) {

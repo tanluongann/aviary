@@ -129,6 +129,80 @@ describe("native barge-in in the composer", () => {
     expect(screen.queryByText(/listening/)).toBeNull();
   });
 
+  it("sends the transcript alone when the helper could not capture a WAV", async () => {
+    const onSend = vi.fn();
+    draw(onSend);
+    await waitFor(() => expect(listeners).toHaveLength(1));
+    emit({ type: "barge_in", id: "c5" });
+    emit({ type: "final", id: "c5", text: "words only", durationMs: 0 });
+    expect(onSend).toHaveBeenCalledWith("words only", undefined, undefined);
+    expect(screen.getByLabelText("message")).toHaveValue("");
+  });
+
+  it("restores the draft and explains when the utterance had neither words nor audio", async () => {
+    const onSend = vi.fn();
+    draw(onSend);
+    await userType("draft words");
+    await waitFor(() => expect(listeners).toHaveLength(1));
+    emit({ type: "barge_in", id: "c6" });
+    emit({ type: "final", id: "c6", text: "" });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("message")).toHaveValue("draft words");
+    expect(screen.getByRole("status")).toHaveTextContent("no speech was heard");
+  });
+
+  it("restores the draft on a recognizer error or a helper cancellation", async () => {
+    const onSend = vi.fn();
+    draw(onSend);
+    await userType("keep this");
+    await waitFor(() => expect(listeners).toHaveLength(1));
+    emit({ type: "barge_in", id: "c7" });
+    emit({ type: "partial", id: "c7", text: "half" });
+    emit({ type: "error", id: "c7", error: "speech recognition failed" });
+    expect(screen.getByLabelText("message")).toHaveValue("keep this");
+    expect(screen.getByRole("status")).toHaveTextContent("speech recognition failed");
+    emit({ type: "barge_in", id: "c8" });
+    expect(screen.getByLabelText("message")).toHaveValue("keep this");
+    emit({ type: "cancelled", id: "c8" });
+    expect(screen.getByLabelText("message")).toHaveValue("keep this");
+    expect(screen.queryByText(/listening/)).toBeNull();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("ignores events for another capture id while listening", async () => {
+    const onSend = vi.fn();
+    draw(onSend);
+    await waitFor(() => expect(listeners).toHaveLength(1));
+    emit({ type: "barge_in", id: "c9" });
+    emit({ type: "partial", id: "other", text: "not mine" });
+    expect(screen.getByLabelText("message")).toHaveValue("");
+    emit({ type: "final", id: "other", text: "not mine" });
+    expect(onSend).not.toHaveBeenCalled();
+    emit({ type: "partial", id: "c9", text: "mine" });
+    expect(screen.getByLabelText("message")).toHaveValue("mine");
+  });
+
+  it("sends the WAV as a file when the harness accepts files rather than audio parts", async () => {
+    const onSend = vi.fn();
+    render(<Composer session={session} onSend={onSend as never} filesInput audioInput={false} />);
+    await waitFor(() => expect(listeners).toHaveLength(1));
+    emit({ type: "barge_in", id: "c10" });
+    emit({
+      type: "final",
+      id: "c10",
+      text: "as a file",
+      durationMs: 500,
+      mime: "audio/wav",
+      audio: new Uint8Array([1, 2, 3]),
+    });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    const [text, audio, files] = onSend.mock.calls[0];
+    expect(text).toBe("as a file");
+    expect(audio).toBeUndefined();
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatchObject({ mime: "audio/wav", name: expect.stringMatching(/voice-note-.*\.wav$/) });
+  });
+
   it("cancels with the cancel button, restoring the prior draft and stopping the helper", async () => {
     const onSend = vi.fn();
     draw(onSend);

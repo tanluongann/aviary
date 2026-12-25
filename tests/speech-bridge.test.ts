@@ -247,4 +247,23 @@ describe("ElevenLabs read-aloud through the bridge", () => {
       failTts = false;
     }
   });
+
+  it("caps each person's metered TTS calls with a 429", async () => {
+    let status = 0;
+    let attempts = 0;
+    while (status !== 429 && attempts < 50) {
+      attempts += 1;
+      const response = await fetch(`${base}/api/speech/tts`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: base },
+        body: JSON.stringify({ text: "rate" }),
+      });
+      status = response.status;
+      await response.arrayBuffer().catch(() => undefined);
+    }
+    expect(status).toBe(429);
+    expect(attempts).toBeLessThanOrEqual(40);
+    const ttsCalls = calls.filter((call) => call.path.includes("/text-to-speech/"));
+    expect(ttsCalls.length).toBeLessThanOrEqual(40);
+  });
 });

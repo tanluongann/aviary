@@ -214,6 +214,73 @@ describe("speakItem", () => {
     expect(speechSnapshot()).toEqual({ status: "idle" });
   });
 
+  it("falls back to browser audio when the native helper refuses playback", async () => {
+    const play = vi.fn(async () => ({ ok: false, reason: "error", error: "engine failed" }));
+    (window as unknown as { aviaryDesktop?: unknown }).aviaryDesktop = {
+      platform: "darwin",
+      speech: { play, stop: vi.fn(async () => undefined), onEvent: vi.fn(), transcribe: vi.fn() },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/speech/voices") return jsonBody(catalog);
+        return { ok: true, status: 200, blob: async () => new Blob(["ID3"], { type: "audio/mpeg" }) };
+      }),
+    );
+    const reading = speakItem("item-native-error", "Still readable", { voiceId: "voice-calm" });
+    await waitFor(() => expect(FakeAudio.instances).toHaveLength(1));
+    expect(play).toHaveBeenCalledTimes(1);
+    FakeAudio.instances[0].finish();
+    await reading;
+    delete (window as unknown as { aviaryDesktop?: unknown }).aviaryDesktop;
+  });
+
+  it("plays long replies in sequential chunks and stops between them", async () => {
+    let ttsCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/speech/voices") return jsonBody(catalog);
+        ttsCalls += 1;
+        return {
+          ok: true,
+          status: 200,
+          blob: async () => new Blob(["ID3"], { type: "audio/mpeg" }),
+          text: async () => "",
+        };
+      }),
+    );
+    const long = "A sentence that is repeated enough times to cross the chunk limit. ".repeat(45);
+    const reading = speakItem("item-long", long, { voiceId: "voice-calm" });
+    await waitFor(() => expect(FakeAudio.instances).toHaveLength(1));
+    expect(ttsCalls).toBe(1);
+    FakeAudio.instances[0].finish();
+    await waitFor(() => expect(FakeAudio.instances).toHaveLength(2));
+    expect(ttsCalls).toBe(2);
+    stopSpeech();
+    await reading;
+    expect(speechSnapshot()).toEqual({ status: "idle" });
+  });
+
+  it("reports an error instead of pretending to read when system voices are unavailable", async () => {
+    Object.defineProperty(window, "speechSynthesis", { configurable: true, value: undefined });
+    vi.stubGlobal("SpeechSynthesisUtterance", undefined);
+    await speakItem("item-none", "Nothing can speak this", { voiceId: "system" });
+    expect(speechSnapshot()).toMatchObject({ status: "idle", error: /read aloud is unavailable/i });
+  });
+
+  it("falls back to the device voices when the catalog request fails", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
+    const reading = speakItem("item-cat", "Offline fallback", {});
+    await waitFor(() => expect(synth.speak).toHaveBeenCalledTimes(1));
+    expect(utterances[0].text).toBe("Offline fallback");
+    utterances[0].onend?.();
+    await reading;
+    expect(speechSnapshot()).toEqual({ status: "idle" });
+  });
+
   it("falls back to the device voices when ElevenLabs fails", async () => {
     vi.stubGlobal(
       "fetch",
@@ -250,6 +317,66 @@ describe("the chat and settings controls", () => {
     await userEvent.click(button);
     expect(synth.cancel).toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "read aloud" })).toBe(button);
+  });
+
+  it("says when the bridge has no provider and offers only automatic/system voices", async () => {
+    resetSpeechForTests();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/api/speech/voices") return jsonBody({ enabled: false, voices: [] });
+        if (String(input) === "/api/me/devices") return jsonBody({ devices: [] });
+        throw new Error(`unexpected ${String(input)}`);
+      }),
+    );
+    render(
+      <Settings
+        me={me}
+        schemeChoice={null}
+        onScheme={vi.fn()}
+        typeScale="md"
+        onTypeScale={vi.fn()}
+        accentHue={undefined}
+        onAccentHue={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const select = screen.getByTestId("speech-voice");
+    await waitFor(() => expect(select).toBeEnabled());
+    expect([...select.querySelectorAll("option")].map((option) => option.textContent)).toEqual([
+      "automatic",
+      "system voice",
+    ]);
+    expect(screen.getByText(/ElevenLabs is not configured/)).toBeInTheDocument();
+  });
+
+  it("keeps a stored voice that has left the account visible as unavailable", async () => {
+    resetSpeechForTests();
+    writeSpeechVoiceId("voice-gone", "avery");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/api/speech/voices") return jsonBody(catalog);
+        if (String(input) === "/api/me/devices") return jsonBody({ devices: [] });
+        throw new Error(`unexpected ${String(input)}`);
+      }),
+    );
+    render(
+      <Settings
+        me={me}
+        schemeChoice={null}
+        onScheme={vi.fn()}
+        typeScale="md"
+        onTypeScale={vi.fn()}
+        accentHue={undefined}
+        onAccentHue={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const select = screen.getByTestId("speech-voice");
+    await waitFor(() => expect(select).toBeEnabled());
+    expect(select).toHaveValue("voice-gone");
+    expect(screen.getByRole("option", { name: "voice-gone (unavailable)" })).toBeInTheDocument();
   });
 
   it("lists the account's voices in settings and stores the person's choice", async () => {
