@@ -4,7 +4,7 @@
 // at a time; starting another, pressing stop, switching chats, or touching the mic ends the first.
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { readSpeechVoiceId } from "./prefs";
+import { readSpeechLanguage, readSpeechVoiceId } from "./prefs";
 import { desktopBridge, type DesktopSpeechEvent } from "./desktop";
 
 export interface SpeechVoice {
@@ -571,7 +571,11 @@ export async function speakItem(
   const spoken = speakableText(markdown);
   if (!spoken) return;
   const token = generation;
-  const lang = options.lang || (typeof navigator !== "undefined" && navigator.language) || "en-US";
+  const lang =
+    options.lang ||
+    readSpeechLanguage(options.userId) ||
+    (typeof navigator !== "undefined" && navigator.language) ||
+    "en-US";
   const preference = options.voiceId ?? readSpeechVoiceId(options.userId);
   const chunks = chunkSpeechText(spoken);
 

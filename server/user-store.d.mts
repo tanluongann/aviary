@@ -14,6 +14,7 @@ export interface StoredPreferences {
   panelWidth?: number;
   voiceMode?: "voice" | "transcript" | "both";
   speechVoiceId?: string;
+  speechLanguage?: string;
   selection?: { agentId: string; runtimeId: string; sessionId?: string };
   hiddenAgents?: string[];
   pinnedSessions?: string[];

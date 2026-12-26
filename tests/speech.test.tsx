@@ -411,5 +411,8 @@ describe("the chat and settings controls", () => {
     expect(window.localStorage.getItem("aviary.user.avery.speechVoiceId")).toBe("voice-warm");
     await userEvent.selectOptions(select, "system");
     expect(readSpeechVoiceId("avery")).toBe("system");
+    const language = screen.getByTestId("speech-language");
+    await userEvent.selectOptions(language, "zh-CN");
+    expect(window.localStorage.getItem("aviary.user.avery.speechLanguage")).toBe("zh-CN");
   });
 });

@@ -32,6 +32,7 @@ describe("the interim user store", () => {
       panelWidth: 452,
       voiceMode: "transcript",
       speechVoiceId: "voice-warm",
+      speechLanguage: "zh-CN",
       selection: { agentId: "fennel", runtimeId: "dsh-fennel", sessionId: "s1" },
       hiddenAgents: ["willow", "willow", "hazel"],
       pinnedSessions: ["coral/aerie-main|s1", "coral/aerie-main|s1", 7, "x".repeat(241)],
@@ -50,6 +51,7 @@ describe("the interim user store", () => {
       panelWidth: 452,
       voiceMode: "transcript",
       speechVoiceId: "voice-warm",
+      speechLanguage: "zh-CN",
       selection: { agentId: "fennel", runtimeId: "dsh-fennel", sessionId: "s1" },
       hiddenAgents: ["willow", "hazel"],
       pinnedSessions: ["coral/aerie-main|s1"],
@@ -93,6 +95,10 @@ describe("the interim user store", () => {
     expect(store.sanitizePreferences({ speechVoiceId: "system" })).toEqual({ speechVoiceId: "system" });
     expect(store.sanitizePreferences({ speechVoiceId: "voice warm!" })).toEqual({});
     expect(store.sanitizePreferences({ speechVoiceId: 42 })).toEqual({});
+    expect(store.sanitizePreferences({ speechLanguage: "zh-CN" })).toEqual({ speechLanguage: "zh-CN" });
+    expect(store.sanitizePreferences({ speechLanguage: "zh_HK" })).toEqual({ speechLanguage: "zh_HK" });
+    expect(store.sanitizePreferences({ speechLanguage: "not a locale" })).toEqual({});
+    expect(store.sanitizePreferences({ speechLanguage: 42 })).toEqual({});
   });
 
   it("keeps only the notes group preference, never note content", () => {

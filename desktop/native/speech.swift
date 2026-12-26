@@ -192,49 +192,51 @@ func rms(_ buffer: AVAudioPCMBuffer) -> Float {
   let format = buffer.format
   let channels = Int(format.channelCount)
   guard channels > 0 else { return 0 }
-  var sum: Double = 0
-  var samples = 0
-  if format.commonFormat == .pcmFormatFloat32 {
-    if let data = buffer.floatChannelData {
-      if format.isInterleaved {
-        let values = data[0]
-        for index in 0..<(frames * channels) {
-          let value = Double(values[index])
-          sum += value * value
-        }
-        samples = frames * channels
-      } else {
-        for channel in 0..<channels {
-          let values = data[channel]
-          for index in 0..<frames {
-            let value = Double(values[index])
-            sum += value * value
-          }
-        }
-        samples = frames * channels
+  func channelRMS(_ samples: UnsafePointer<Float>, count: Int, stride: Int = 1) -> Float {
+    guard count > 0 else { return 0 }
+    var sum: Double = 0
+    var index = 0
+    for _ in 0..<count {
+      let value = Double(samples[index])
+      sum += value * value
+      index += stride
+    }
+    return Float(sqrt(sum / Double(count)))
+  }
+  func channelRMS16(_ samples: UnsafePointer<Int16>, count: Int, stride: Int = 1) -> Float {
+    guard count > 0 else { return 0 }
+    var sum: Double = 0
+    var index = 0
+    for _ in 0..<count {
+      let value = Double(samples[index]) / 32768.0
+      sum += value * value
+      index += stride
+    }
+    return Float(sqrt(sum / Double(count)))
+  }
+  var best: Float = 0
+  if format.commonFormat == .pcmFormatFloat32, let data = buffer.floatChannelData {
+    if format.isInterleaved {
+      for channel in 0..<channels {
+        best = max(best, channelRMS(data[0].advanced(by: channel), count: frames, stride: channels))
+      }
+    } else {
+      for channel in 0..<channels {
+        best = max(best, channelRMS(data[channel], count: frames))
       }
     }
   } else if format.commonFormat == .pcmFormatInt16, let data = buffer.int16ChannelData {
     if format.isInterleaved {
-      let values = data[0]
-      for index in 0..<(frames * channels) {
-        let value = Double(values[index]) / 32768.0
-        sum += value * value
+      for channel in 0..<channels {
+        best = max(best, channelRMS16(data[0].advanced(by: channel), count: frames, stride: channels))
       }
-      samples = frames * channels
     } else {
       for channel in 0..<channels {
-        let values = data[channel]
-        for index in 0..<frames {
-          let value = Double(values[index]) / 32768.0
-          sum += value * value
-        }
+        best = max(best, channelRMS16(data[channel], count: frames))
       }
-      samples = frames * channels
     }
   }
-  guard samples > 0 else { return 0 }
-  return Float(sqrt(sum / Double(samples)))
+  return best
 }
 
 /** Convert collected input buffers (the tap format) to 16 kHz mono 16-bit WAV data. */
@@ -666,6 +668,64 @@ final class AnalyzerStreamSession: @unchecked Sendable {
   }
 }
 
+/** Collapse a multichannel device's input to the loudest mono channel. Voice-processing I/O on some
+    audio interfaces exposes many channels (7 on the laptop's current input device); sending all of them
+    to the recogniser dilutes the signal and can route the microphone to the wrong downmix. */
+func normalizeInputBuffer(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
+  let format = buffer.format
+  if format.channelCount == 1, format.commonFormat == .pcmFormatFloat32, !format.isInterleaved {
+    return buffer
+  }
+  guard format.commonFormat == .pcmFormatFloat32,
+        let data = buffer.floatChannelData,
+        let monoFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: format.sampleRate, channels: 1, interleaved: false),
+        let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: buffer.frameLength),
+        let dst = mono.floatChannelData?[0] else {
+    return buffer
+  }
+  let frames = Int(buffer.frameLength)
+  mono.frameLength = buffer.frameLength
+  let channels = Int(format.channelCount)
+  var best = 0
+  var bestEnergy: Double = -1
+  if format.isInterleaved {
+    let base = data[0]
+    for channel in 0..<channels {
+      var sum = 0.0
+      var index = channel
+      for _ in 0..<frames {
+        let value = Double(base[index])
+        sum += value * value
+        index += channels
+      }
+      if sum > bestEnergy {
+        bestEnergy = sum
+        best = channel
+      }
+    }
+    var index = best
+    for frame in 0..<frames {
+      dst[frame] = base[index]
+      index += channels
+    }
+  } else {
+    for channel in 0..<channels {
+      let values = data[channel]
+      var sum = 0.0
+      for frame in 0..<frames {
+        let value = Double(values[frame])
+        sum += value * value
+      }
+      if sum > bestEnergy {
+        bestEnergy = sum
+        best = channel
+      }
+    }
+    memcpy(dst, data[best], frames * MemoryLayout<Float>.size)
+  }
+  return mono
+}
+
 final class VoiceSession {
   let socketPath: String
   private var serverFD: Int32 = -1
@@ -705,7 +765,6 @@ final class VoiceSession {
   private var callCaptureDir: String?
   private var callPendingId: String?
   private var callUtteranceSeq = 0
-  private var callDebugBuffers = 0
   private var silenceTimer: DispatchSourceTimer?
   private var endFallback: DispatchWorkItem?
   private var capturedBuffers: [AVAudioPCMBuffer] = []
@@ -890,13 +949,7 @@ final class VoiceSession {
           voiceProcessingEnabled = engine.inputNode.isVoiceProcessingEnabled
           if voiceProcessingEnabled {
             installTap()
-            if #available(macOS 14.0, *) {
-              mutedActivityListener = engine.inputNode.setMutedSpeechActivityEventListener { [weak self] event in
-                guard event == .started else { return }
-                self?.queue.async { self?.speechDetected(source: "activity") }
-              }
-            }
-            logError("voice processing enabled (muted activity listener: \(mutedActivityListener))")
+            logError("voice processing enabled (echo-cancelled tap VAD)")
           }
         } catch {
           logError("voice processing unavailable: \(error.localizedDescription)")
@@ -914,13 +967,14 @@ final class VoiceSession {
       logError("input node has no usable format")
       return
     }
-    tapFormat = format
+    let monoFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: format.sampleRate, channels: 1, interleaved: false)
+    tapFormat = monoFormat ?? format
     input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
       guard let copy = copyBuffer(buffer) else { return }
       self?.queue.async { self?.handleInputBuffer(copy) }
     }
     tapInstalled = true
-    logError("input tap format: \(format.sampleRate) Hz, \(format.channelCount) ch, \(format.commonFormat.rawValue)")
+    logError("input tap format: \(format.sampleRate) Hz, \(format.channelCount) ch, \(format.commonFormat.rawValue) -> mono analysis")
   }
 
   private func startEngine() throws {
@@ -1001,7 +1055,7 @@ final class VoiceSession {
       preRoll = []
       vadRun = 0
       if voiceProcessingEnabled {
-        engine.inputNode.isVoiceProcessingInputMuted = mutedActivityListener
+        engine.inputNode.isVoiceProcessingInputMuted = false
       }
       player.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
         self?.queue.async { self?.playbackFinished(serial: serial, id: id) }
@@ -1096,11 +1150,9 @@ final class VoiceSession {
     capturedBuffers = []
     preRoll = []
     vadRun = 0
-    callDebugBuffers = 0
-    // With the native speech-activity detector, keep input muted while idle and let the OS event
-    // start a turn; without it, read the echo-cancelled tap and run the energy VAD.
-    engine.inputNode.isVoiceProcessingInputMuted = mutedActivityListener
-    logError("call listening started; tapFormat=\(tapFormat?.sampleRate ?? 0)Hz \(tapFormat?.channelCount ?? 0)ch voiceProcessing=\(voiceProcessingEnabled) activity=\(mutedActivityListener)")
+    // Keep the echo-cancelled input unmuted and start a turn from the channel-max energy VAD.
+    engine.inputNode.isVoiceProcessingInputMuted = false
+    logError("call listening started; tapFormat=\(tapFormat?.sampleRate ?? 0)Hz \(tapFormat?.channelCount ?? 0)ch voiceProcessing=\(voiceProcessingEnabled)")
     send(["event": "listening", "id": callPendingId ?? ""])
   }
 
@@ -1163,13 +1215,12 @@ final class VoiceSession {
 
   // ---- speech detection + barge-in ----
 
-  private func handleInputBuffer(_ buffer: AVAudioPCMBuffer) {
+  private func handleInputBuffer(_ rawBuffer: AVAudioPCMBuffer) {
+    let buffer = normalizeInputBuffer(rawBuffer)
     if callListening && playingId == nil && listeningId == nil {
       preRoll.append(buffer)
       if preRoll.count > preRollLimit { preRoll.removeFirst(preRoll.count - preRollLimit) }
       let level = rms(buffer)
-      callDebugBuffers += 1
-      if callDebugBuffers % 10 == 0 { logError("call idle rms=\(level)") }
       if level > 0.012 {
         vadRun += 1
         if vadRun >= 2 { beginCallUtterance() }
@@ -1195,7 +1246,6 @@ final class VoiceSession {
     // Keep ~0.5 s of recent audio in case the OS activity event fires just after the onset.
     preRoll.append(buffer)
     if preRoll.count > preRollLimit { preRoll.removeFirst(preRoll.count - preRollLimit) }
-    guard !mutedActivityListener else { return }
     if Date().timeIntervalSince(playingStartedAt) < 0.25 { return }
     if rms(buffer) > 0.02 {
       vadRun += 1
@@ -1249,7 +1299,6 @@ final class VoiceSession {
         let changed = !text.isEmpty && text != self.latestPartial
         if !text.isEmpty { self.latestPartial = text }
         if changed, !self.recognitionEnding {
-          logError("partial: \(text)")
           self.send(["event": "partial", "id": id, "text": text])
         }
       },

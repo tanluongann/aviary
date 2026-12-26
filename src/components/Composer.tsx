@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, u
 import type { OutgoingAudio, OutgoingFile, Session } from "../types";
 import { composerState } from "../lib/derive";
 import { useUser } from "../lib/identity";
-import { readVoiceMode, writeVoiceMode } from "../lib/prefs";
+import { readSpeechLanguage, readVoiceMode, writeVoiceMode } from "../lib/prefs";
 import { readDraft, writeDraft } from "../lib/drafts";
 import {
   canVoiceCall,
@@ -411,7 +411,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         .filter((item) => item.role === "assistant" && item.text.trim())
         .map((item) => item.id),
     );
-    const result = await startVoiceCall(typeof navigator !== "undefined" ? navigator.language : undefined);
+    const result = await startVoiceCall(
+      readSpeechLanguage(user.id) ?? (typeof navigator !== "undefined" ? navigator.language : undefined),
+    );
     if (!result.ok) {
       callRef.current.active = false;
       setCallActive(false);

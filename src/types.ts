@@ -449,6 +449,8 @@ export interface UserPreferences {
   voiceMode?: "voice" | "transcript" | "both";
   /** read-aloud voice: a provider voice id, "system" for device voices, absent for automatic */
   speechVoiceId?: string;
+  /** recognition language as BCP-47; absent follows the system language */
+  speechLanguage?: string;
   selection?: { agentId: string; runtimeId: string; sessionId?: string };
   hiddenAgents?: string[];
   /** sessions pinned to the top of the rail, keyed like reads (`agent/runtime|session`) */

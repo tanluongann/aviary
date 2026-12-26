@@ -69,6 +69,12 @@ export function sanitizePreferences(input) {
     const voice = input.speechVoiceId.trim();
     if (voice === "system" || /^[A-Za-z0-9_-]{1,80}$/.test(voice)) out.speechVoiceId = voice;
   }
+  if (typeof input.speechLanguage === "string") {
+    const language = input.speechLanguage.trim();
+    if (/^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8}){0,3}$/.test(language) && language.length <= 35) {
+      out.speechLanguage = language;
+    }
+  }
 
   const selection = input.selection;
   if (selection && typeof selection === "object" && isString(selection.agentId) && isString(selection.runtimeId)) {

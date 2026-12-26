@@ -8,7 +8,7 @@
 import { useEffect, useState } from "react";
 import { browserSupportsWebAuthn, WebAuthnAbortService } from "@simplewebauthn/browser";
 import type { Agent, Me } from "../types";
-import { readSpeechVoiceId, writeSpeechVoiceId, type TypeScale } from "../lib/prefs";
+import { readSpeechLanguage, readSpeechVoiceId, writeSpeechLanguage, writeSpeechVoiceId, type TypeScale } from "../lib/prefs";
 import { resolveAvatar, type Scheme } from "../lib/theme";
 import { Avatar } from "../ui/Avatar";
 import { Icon } from "../ui/Icon";
@@ -342,6 +342,11 @@ export function Settings({
     setSpeechVoice(value);
     writeSpeechVoiceId(value || undefined, user.id);
   };
+  const [speechLanguage, setSpeechLanguage] = useState(() => readSpeechLanguage(user.id) ?? "");
+  const chooseSpeechLanguage = (value: string) => {
+    setSpeechLanguage(value);
+    writeSpeechLanguage(value || undefined, user.id);
+  };
 
   /** Ask the local provider to create a passkey on this origin; 1Password saves it. */
   const addPasskey = async () => {
@@ -593,6 +598,29 @@ export function Settings({
                 !speechCatalog.voices.some((voice) => voice.id === speechVoice) && (
                   <option value={speechVoice}>{speechVoice} (unavailable)</option>
                 )}
+            </select>
+          </Row>
+          <Row label="recognition">
+            <select
+              className="settings-select"
+              aria-label="speech recognition language"
+              value={speechLanguage}
+              onChange={(event) => chooseSpeechLanguage(event.target.value)}
+              data-testid="speech-language"
+            >
+              <option value="">automatic (system language)</option>
+              <option value="en-US">English (US)</option>
+              <option value="en-GB">English (UK)</option>
+              <option value="zh-CN">中文（普通话）</option>
+              <option value="zh-HK">中文（粵語）</option>
+              <option value="zh-TW">中文（台灣）</option>
+              <option value="ja-JP">日本語</option>
+              <option value="ko-KR">한국어</option>
+              <option value="fr-FR">Français</option>
+              <option value="de-DE">Deutsch</option>
+              <option value="es-ES">Español</option>
+              <option value="it-IT">Italiano</option>
+              <option value="pt-BR">Português (Brasil)</option>
             </select>
           </Row>
           <p className="settings-hint">

@@ -11,6 +11,7 @@ const SCHEME = "scheme";
 const SELECTION = "selection";
 const VOICE_MODE = "voiceMode";
 const SPEECH_VOICE = "speechVoiceId";
+const SPEECH_LANGUAGE = "speechLanguage";
 const TYPE_SCALE = "typeScale";
 const ACCENT_HUE = "accentHue";
 const RAIL_WIDTH = "railWidth";
@@ -124,6 +125,17 @@ export function readSpeechVoiceId(userId?: string): string | undefined {
 
 export function writeSpeechVoiceId(voiceId: string | undefined, userId?: string): void {
   writeValue(userId, SPEECH_VOICE, voiceId ?? null);
+}
+
+/** The language the speech recogniser expects; undefined follows the system language. */
+export function readSpeechLanguage(userId?: string): string | undefined {
+  const value = readValue(userId, SPEECH_LANGUAGE);
+  if (!value) return undefined;
+  return /^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8}){0,3}$/.test(value) && value.length <= 35 ? value : undefined;
+}
+
+export function writeSpeechLanguage(language: string | undefined, userId?: string): void {
+  writeValue(userId, SPEECH_LANGUAGE, language ?? null);
 }
 
 export type TypeScale = "sm" | "md" | "lg";
@@ -349,6 +361,7 @@ export function readAllPreferences(userId?: string): UserPreferences {
   const panelWidth = readPanelWidth(userId);
   const voiceMode = readVoiceMode(userId);
   const speechVoiceId = readSpeechVoiceId(userId);
+  const speechLanguage = readSpeechLanguage(userId);
   const selection = readSelection(userId);
   const hiddenAgents = readHiddenAgents(userId);
   const pinnedSessions = readPinnedSessions(userId);
@@ -368,6 +381,7 @@ export function readAllPreferences(userId?: string): UserPreferences {
     ...(panelWidth !== undefined ? { panelWidth } : {}),
     voiceMode,
     ...(speechVoiceId ? { speechVoiceId } : {}),
+    ...(speechLanguage ? { speechLanguage } : {}),
     ...(selection ? { selection } : {}),
     ...(hiddenAgents.length ? { hiddenAgents } : {}),
     ...(pinnedSessions.length ? { pinnedSessions } : {}),
@@ -412,6 +426,7 @@ const PREFERENCE_KEYS = new Set([
   SELECTION,
   VOICE_MODE,
   SPEECH_VOICE,
+  SPEECH_LANGUAGE,
   TYPE_SCALE,
   ACCENT_HUE,
   RAIL_WIDTH,
@@ -439,7 +454,7 @@ function isPreferenceKey(userId: string, key: string): boolean {
 export function hydratePreferences(userId: string, preferences: UserPreferences): void {
   for (const key of rawKeys()) if (isPreferenceKey(userId, key)) rawWrite(key, null);
 
-  const { scheme, typeScale, accentHue, railWidth, railCollapsed, panelWidth, voiceMode, speechVoiceId, selection, hiddenAgents, pinnedSessions, chatHues, privacyMode, sessionSensitivity, notes } = preferences;
+  const { scheme, typeScale, accentHue, railWidth, railCollapsed, panelWidth, voiceMode, speechVoiceId, speechLanguage, selection, hiddenAgents, pinnedSessions, chatHues, privacyMode, sessionSensitivity, notes } = preferences;
   if (scheme === "dark" || scheme === "light") rawWrite(scopedKey(userId, SCHEME), scheme);
   if (typeScale) rawWrite(scopedKey(userId, TYPE_SCALE), typeScale);
   if (accentHue !== undefined) rawWrite(scopedKey(userId, ACCENT_HUE), String(accentHue));
@@ -449,6 +464,9 @@ export function hydratePreferences(userId: string, preferences: UserPreferences)
   if (voiceMode) rawWrite(scopedKey(userId, VOICE_MODE), voiceMode);
   if (speechVoiceId && (speechVoiceId === "system" || /^[A-Za-z0-9_-]{1,80}$/.test(speechVoiceId))) {
     rawWrite(scopedKey(userId, SPEECH_VOICE), speechVoiceId);
+  }
+  if (speechLanguage && /^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8}){0,3}$/.test(speechLanguage) && speechLanguage.length <= 35) {
+    rawWrite(scopedKey(userId, SPEECH_LANGUAGE), speechLanguage);
   }
   if (selection) rawWrite(scopedKey(userId, SELECTION), JSON.stringify(selection));
   if (hiddenAgents?.length) rawWrite(scopedKey(userId, HIDDEN_AGENTS), JSON.stringify(hiddenAgents));

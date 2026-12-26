@@ -12,6 +12,7 @@ import {
   readScheme,
   readSelection,
   readSessionSensitivity,
+  readSpeechLanguage,
   readSpeechVoiceId,
   readVoiceMode,
   setPreferenceSink,
@@ -25,6 +26,7 @@ import {
   writeScheme,
   writeSelection,
   writeSessionSensitivity,
+  writeSpeechLanguage,
   writeSpeechVoiceId,
   writeVoiceMode,
 } from "../src/lib/prefs";
@@ -163,6 +165,19 @@ describe("user-scoped preferences", () => {
     expect(readSpeechVoiceId("avery")).toBe("system");
     hydratePreferences("avery", {});
     expect(readSpeechVoiceId("avery")).toBeUndefined();
+  });
+
+  it("keeps the recognition language in the snapshot and hydration", () => {
+    expect(readSpeechLanguage("avery")).toBeUndefined();
+    writeSpeechLanguage("zh-CN", "avery");
+    expect(readSpeechLanguage("avery")).toBe("zh-CN");
+    expect(readAllPreferences("avery").speechLanguage).toBe("zh-CN");
+    writeSpeechLanguage("not a locale", "avery");
+    expect(readSpeechLanguage("avery")).toBeUndefined();
+    hydratePreferences("avery", { speechLanguage: "zh-HK" });
+    expect(readSpeechLanguage("avery")).toBe("zh-HK");
+    hydratePreferences("avery", {});
+    expect(readSpeechLanguage("avery")).toBeUndefined();
   });
 
   it("notifies the bridge sink on a user write, but not while hydrating", () => {
