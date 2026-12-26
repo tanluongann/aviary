@@ -72,6 +72,7 @@ export type DesktopSpeechEvent =
   | { type: "cancelled"; id: string }
   | { type: "error"; id: string; error: string }
   | { type: "listening"; id: string }
+  | { type: "hearing"; id: string }
   | { type: "call_error"; error: string }
   | { type: "call_permission" }
   | { type: "call_stopped" };

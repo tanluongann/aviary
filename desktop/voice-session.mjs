@@ -55,11 +55,11 @@ export class NativeVoiceSession {
       /* no old socket */
     }
     this.dir = await mkdtemp(join(this.tempRoot, "aviary-voice-"));
-    const chrome = this.spawnImpl(
-      this.openCommand,
-      ["-W", "-n", this.helper, "--args", "--session", this.socketPath, "--lang", "en-US"],
-      { stdio: ["ignore", "ignore", "ignore"] },
-    );
+    const openArgs = ["-W", "-n"];
+    const logFile = process.env.AVIARY_VOICE_LOG;
+    if (logFile) openArgs.push("--stderr", logFile, "--stdout", logFile);
+    openArgs.push(this.helper, "--args", "--session", this.socketPath, "--lang", "en-US");
+    const chrome = this.spawnImpl(this.openCommand, openArgs, { stdio: ["ignore", "ignore", "ignore"] });
     this.chrome = chrome;
     for (let attempt = 0; attempt < 100; attempt += 1) {
       if (existsSync(this.socketPath)) break;
@@ -150,6 +150,11 @@ export class NativeVoiceSession {
           this.listening.set(id, { owner: this.callOwner, captureFile: undefined });
         }
         forward({ type: "listening", id }, this.callOwner);
+        return;
+      }
+      case "hearing": {
+        if (!listening && !this.callOwner) return;
+        forward({ type: "hearing", id });
         return;
       }
       case "partial": {

@@ -705,6 +705,7 @@ final class VoiceSession {
   private var callCaptureDir: String?
   private var callPendingId: String?
   private var callUtteranceSeq = 0
+  private var callDebugBuffers = 0
   private var silenceTimer: DispatchSourceTimer?
   private var endFallback: DispatchWorkItem?
   private var capturedBuffers: [AVAudioPCMBuffer] = []
@@ -1095,14 +1096,30 @@ final class VoiceSession {
     capturedBuffers = []
     preRoll = []
     vadRun = 0
-    engine.inputNode.isVoiceProcessingInputMuted = false
+    callDebugBuffers = 0
+    // With the native speech-activity detector, keep input muted while idle and let the OS event
+    // start a turn; without it, read the echo-cancelled tap and run the energy VAD.
+    engine.inputNode.isVoiceProcessingInputMuted = mutedActivityListener
+    logError("call listening started; tapFormat=\(tapFormat?.sampleRate ?? 0)Hz \(tapFormat?.channelCount ?? 0)ch voiceProcessing=\(voiceProcessingEnabled) activity=\(mutedActivityListener)")
     send(["event": "listening", "id": callPendingId ?? ""])
+  }
+
+  private func handleSpeechActivity() {
+    if playingId != nil {
+      speechDetected(source: "activity")
+    } else if callActive, callListening, listeningId == nil {
+      beginCallUtterance()
+    }
   }
 
   private func beginCallUtterance() {
     guard callActive, callListening, playingId == nil, listeningId == nil, let id = callPendingId else { return }
     callListening = false
+    capturedBuffers = []
     listeningId = id
+    if voiceProcessingEnabled { engine.inputNode.isVoiceProcessingInputMuted = false }
+    logError("call utterance started: \(id)")
+    send(["event": "hearing", "id": id])
     let capture: String? = callCaptureDir.map {
       ($0 as NSString).appendingPathComponent("capture-\(id).wav")
     }
@@ -1150,9 +1167,12 @@ final class VoiceSession {
     if callListening && playingId == nil && listeningId == nil {
       preRoll.append(buffer)
       if preRoll.count > preRollLimit { preRoll.removeFirst(preRoll.count - preRollLimit) }
-      if rms(buffer) > 0.02 {
+      let level = rms(buffer)
+      callDebugBuffers += 1
+      if callDebugBuffers % 10 == 0 { logError("call idle rms=\(level)") }
+      if level > 0.012 {
         vadRun += 1
-        if vadRun >= 3 { beginCallUtterance() }
+        if vadRun >= 2 { beginCallUtterance() }
       } else {
         vadRun = 0
       }
@@ -1210,8 +1230,10 @@ final class VoiceSession {
 
   private func startRecognition(id: String, captureFile: String?) {
     if #available(macOS 26.0, *), SpeechTranscriber.isAvailable, let format = tapFormat {
+      logError("recognition: modern analyser")
       if startModernRecognition(id: id, captureFile: captureFile, format: format) { return }
     }
+    logError("recognition: legacy recognizer")
     startLegacyRecognition(id: id, captureFile: captureFile)
   }
 
@@ -1227,16 +1249,19 @@ final class VoiceSession {
         let changed = !text.isEmpty && text != self.latestPartial
         if !text.isEmpty { self.latestPartial = text }
         if changed, !self.recognitionEnding {
+          logError("partial: \(text)")
           self.send(["event": "partial", "id": id, "text": text])
         }
       },
       onFinal: { [weak self] text in
         guard let self = self, self.listeningId == id else { return }
+        logError("final: \(text)")
         self.latestPartial = text
         self.finishRecognition(id: id, text: text, captureFile: captureFile)
       },
       onError: { [weak self] message in
         guard let self = self, self.listeningId == id else { return }
+        logError("modern error: \(message)")
         self.modernAnalyzer = nil
         if !self.recognitionEnding, self.latestPartial.isEmpty {
           logError("SpeechAnalyzer streaming failed (\(message)); trying SFSpeechRecognizer")
@@ -1246,11 +1271,16 @@ final class VoiceSession {
         }
       }
     )
+    recognitionEnding = false
+    latestPartial = ""
+    listeningStartedAt = Date()
+    lastVoiceAt = Date()
     if capturedBuffers.isEmpty { capturedBuffers = preRoll }
     preRoll = []
     for buffer in capturedBuffers { controller.append(buffer) }
     modernAnalyzer = controller
     controller.start()
+    startSilenceTimer(id: id)
     return true
   }
 
@@ -1324,6 +1354,11 @@ final class VoiceSession {
         }
       }
     }
+    startSilenceTimer(id: id)
+  }
+
+  private func startSilenceTimer(id: String) {
+    silenceTimer?.cancel()
     let timer = DispatchSource.makeTimerSource(queue: queue)
     timer.schedule(deadline: .now() + 0.3, repeating: .milliseconds(300))
     timer.setEventHandler { [weak self] in

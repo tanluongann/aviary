@@ -205,6 +205,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setCallError(undefined);
         return;
       }
+      if (event.type === "hearing") {
+        if (!inCall) return;
+        callRef.current.state = "hearing";
+        setCallState("hearing");
+        setCallText("");
+        setCallError(undefined);
+        return;
+      }
       if (event.type === "call_permission") {
         if (!inCall) return;
         callRef.current.state = "permission";

@@ -111,6 +111,7 @@ function ensureNativeBridge(): void {
     }
     if (
       event.type === "listening" ||
+      event.type === "hearing" ||
       event.type === "call_permission" ||
       event.type === "call_error" ||
       event.type === "call_stopped"
