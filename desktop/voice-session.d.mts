@@ -31,5 +31,8 @@ export class NativeVoiceSession {
     lang?: string;
   }): Promise<VoicePlayResult>;
   stop(): Promise<void>;
+  callStart(request?: { owner?: VoiceOwner; lang?: string }): Promise<{ ok: boolean; error?: string }>;
+  callListen(): void;
+  callStop(): void;
   shutdown(): void;
 }

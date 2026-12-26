@@ -700,6 +700,11 @@ final class VoiceSession {
   private var lastVoiceAt = Date()
   private var latestPartial = ""
   private var modernAnalyzer: AnyObject?
+  private var callActive = false
+  private var callListening = false
+  private var callCaptureDir: String?
+  private var callPendingId: String?
+  private var callUtteranceSeq = 0
   private var silenceTimer: DispatchSourceTimer?
   private var endFallback: DispatchWorkItem?
   private var capturedBuffers: [AVAudioPCMBuffer] = []
@@ -715,16 +720,7 @@ final class VoiceSession {
   private func requestSessionPermissions() {
     DispatchQueue.main.async { [weak self] in
       if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
-        self?.queue.async { self?.micPromptRequested = true }
-        AVCaptureDevice.requestAccess(for: .audio) { granted in
-          self?.queue.async {
-            logError("microphone permission \(granted ? "granted" : "denied")")
-            if granted {
-              self?.voiceProcessingTried = false
-              self?.micPromptRequested = false
-            }
-          }
-        }
+        self?.queue.async { self?.requestMicrophoneAccess() }
       }
       if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
         SFSpeechRecognizer.requestAuthorization { status in
@@ -842,6 +838,12 @@ final class VoiceSession {
       startSpeak(command)
     case "stop":
       stopEverything(emitStopped: true)
+    case "call_start":
+      startCall(command)
+    case "call_stop":
+      stopCall()
+    case "call_listen":
+      if callActive { startCallListening() }
     case "shutdown":
       stopEverything(emitStopped: false)
       send(["event": "bye"])
@@ -879,20 +881,7 @@ final class VoiceSession {
       if permission == .notDetermined {
         // Ask once, asynchronously; playback still starts on the plain output path while the prompt
         // is pending, and a later reply uses voice processing once the person allows the microphone.
-        if !micPromptRequested {
-          micPromptRequested = true
-          DispatchQueue.main.async { [weak self] in
-            AVCaptureDevice.requestAccess(for: .audio) { granted in
-              self?.queue.async {
-                logError("microphone permission \(granted ? "granted" : "denied")")
-                if granted {
-                  self?.voiceProcessingTried = false
-                  self?.micPromptRequested = false
-                }
-              }
-            }
-          }
-        }
+        requestMicrophoneAccess()
       } else if permission == .authorized {
         voiceProcessingTried = true
         do {
@@ -981,7 +970,9 @@ final class VoiceSession {
     }
     let lang = normalizedLocale(command["lang"] as? String ?? pendingLanguage)
     pendingLanguage = lang
-    // A new reply supersedes any old playback and any still-listening barge-in.
+    // A new reply supersedes any old playback, idle call listening and any still-listening barge-in.
+    callListening = false
+    callPendingId = nil
     if let previous = playingId {
       send(["event": "stopped", "id": previous])
     }
@@ -1026,12 +1017,120 @@ final class VoiceSession {
     guard serial == playSerial, playingId == id else { return }
     playingId = nil
     playingCaptureFile = nil
+    if callActive {
+      if voiceProcessingEnabled { engine.inputNode.isVoiceProcessingInputMuted = false }
+      preRoll = []
+      vadRun = 0
+      send(["event": "finished", "id": id])
+      startCallListening()
+      return
+    }
     stopEngine()
     send(["event": "finished", "id": id])
   }
 
+  // ---- voice call mode: idle listening and automatic turn capture ----
+
+  private func startCall(_ command: [String: Any]) {
+    let lang = normalizedLocale(command["lang"] as? String ?? pendingLanguage)
+    pendingLanguage = lang
+    if callActive || playingId != nil || listeningId != nil || callListening {
+      callActive = false
+      callListening = false
+      stopEverything(emitStopped: false)
+    }
+    callCaptureDir = command["captureDir"] as? String
+    callUtteranceSeq = 0
+    callPendingId = nil
+    callActive = true
+    switch AVCaptureDevice.authorizationStatus(for: .audio) {
+    case .authorized:
+      startCallListening()
+    case .notDetermined:
+      requestMicrophoneAccess()
+    default:
+      send(["event": "call_error", "error": "microphone permission is required for a voice call — allow Aviary Speech in System Settings → Privacy & Security → Microphone"])
+    }
+  }
+
+  private func stopCall() {
+    if playingId != nil || listeningId != nil || callListening {
+      stopEverything(emitStopped: true)
+    }
+    callActive = false
+    callListening = false
+    callPendingId = nil
+    callCaptureDir = nil
+    stopEngine()
+    send(["event": "call_stopped"])
+  }
+
+  private func startCallListening() {
+    guard callActive, playingId == nil, listeningId == nil, !callListening else { return }
+    guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+      if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+        requestMicrophoneAccess()
+      } else {
+        send(["event": "call_error", "error": "microphone permission is required for a voice call — allow Aviary Speech in System Settings → Privacy & Security → Microphone"])
+      }
+      return
+    }
+    guard let defaultFormat = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1) else { return }
+    do {
+      try prepareEngine(format: defaultFormat)
+      try startEngine()
+    } catch {
+      send(["event": "call_error", "error": error.localizedDescription])
+      return
+    }
+    guard voiceProcessingEnabled, tapFormat != nil else {
+      send(["event": "call_error", "error": "voice call needs microphone access for Aviary Speech"])
+      return
+    }
+    callUtteranceSeq += 1
+    callPendingId = "utt-\(callUtteranceSeq)"
+    callListening = true
+    capturedBuffers = []
+    preRoll = []
+    vadRun = 0
+    engine.inputNode.isVoiceProcessingInputMuted = false
+    send(["event": "listening", "id": callPendingId ?? ""])
+  }
+
+  private func beginCallUtterance() {
+    guard callActive, callListening, playingId == nil, listeningId == nil, let id = callPendingId else { return }
+    callListening = false
+    listeningId = id
+    let capture: String? = callCaptureDir.map {
+      ($0 as NSString).appendingPathComponent("capture-\(id).wav")
+    }
+    playingCaptureFile = capture
+    startRecognition(id: id, captureFile: capture)
+  }
+
+  private func requestMicrophoneAccess() {
+    guard !micPromptRequested, AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined else { return }
+    micPromptRequested = true
+    DispatchQueue.main.async { [weak self] in
+      AVCaptureDevice.requestAccess(for: .audio) { granted in
+        self?.queue.async {
+          logError("microphone permission \(granted ? "granted" : "denied")")
+          if granted {
+            self?.voiceProcessingTried = false
+            self?.micPromptRequested = false
+            if self?.callActive == true { self?.startCallListening() }
+          } else if self?.callActive == true {
+            self?.send(["event": "call_error", "error": "microphone permission was denied — enable Aviary Speech in System Settings"])
+          }
+        }
+      }
+    }
+  }
+
   private func stopEverything(emitStopped: Bool) {
     let wasPlaying = playingId
+    callListening = false
+    callPendingId = nil
     playSerial += 1
     playingId = nil
     playingCaptureFile = nil
@@ -1046,6 +1145,17 @@ final class VoiceSession {
   // ---- speech detection + barge-in ----
 
   private func handleInputBuffer(_ buffer: AVAudioPCMBuffer) {
+    if callListening && playingId == nil && listeningId == nil {
+      preRoll.append(buffer)
+      if preRoll.count > preRollLimit { preRoll.removeFirst(preRoll.count - preRollLimit) }
+      if rms(buffer) > 0.02 {
+        vadRun += 1
+        if vadRun >= 3 { beginCallUtterance() }
+      } else {
+        vadRun = 0
+      }
+      return
+    }
     if listeningId != nil {
       capturedBuffers.append(buffer)
       if #available(macOS 26.0, *), let modern = modernAnalyzer as? AnalyzerStreamSession {
@@ -1134,6 +1244,9 @@ final class VoiceSession {
         }
       }
     )
+    if capturedBuffers.isEmpty { capturedBuffers = preRoll }
+    preRoll = []
+    for buffer in capturedBuffers { controller.append(buffer) }
     modernAnalyzer = controller
     controller.start()
     return true
@@ -1325,6 +1438,8 @@ final class VoiceSession {
       capturedBuffers = []
       if emitCancelled { send(["event": "cancelled", "id": id]) }
     }
+    callListening = false
+    callPendingId = nil
     playingCaptureFile = nil
   }
 

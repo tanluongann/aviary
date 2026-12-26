@@ -213,6 +213,46 @@ describe("NativeVoiceSession", () => {
     await until(() => !existsSync(clipFile));
   });
 
+  it("runs a call session: idle listening, captured final, stop/listen commands and call errors", async () => {
+    const { session, helper, owner } = await makeSession();
+    await expect(session.callStart({ owner, lang: "en-US" })).resolves.toEqual({ ok: true });
+    await until(() => helper.commands.some((command) => command.cmd === "call_start"));
+    const start = helper.commands.find((command) => command.cmd === "call_start")!;
+    expect(start).toMatchObject({ cmd: "call_start", lang: "en-US" });
+    expect(typeof start.captureDir).toBe("string");
+
+    helper.send({ event: "listening", id: "utt-1" });
+    await until(() => owner.sent.some((event) => (event as { type?: string }).type === "listening"));
+    expect(owner.sent.at(-1)).toEqual({ type: "listening", id: "utt-1" });
+    helper.send({ event: "partial", id: "utt-1", text: "call" });
+    await until(() => owner.sent.some((event) => (event as { type?: string }).type === "partial"));
+
+    const capture = join(String(start.captureDir), "capture-utt-1.wav");
+    writeFileSync(capture, Buffer.concat([Buffer.from("RIFF-call-audio"), Buffer.alloc(64)]));
+    helper.send({ event: "final", id: "utt-1", text: "call me back", durationMs: 700, captureFile: capture });
+    await until(() => owner.sent.some((event) => (event as { type?: string }).type === "final"));
+    const final = owner.sent.at(-1) as { type: string; text: string; durationMs: number; mime: string; audio: Uint8Array };
+    expect(final).toMatchObject({ type: "final", text: "call me back", durationMs: 700, mime: "audio/wav" });
+    expect(Buffer.from(final.audio).toString("utf8").startsWith("RIFF-call-audio")).toBe(true);
+    await until(() => !existsSync(capture));
+
+    session.callListen();
+    await until(() => helper.commands.some((command) => command.cmd === "call_listen"));
+    helper.send({ event: "call_error", error: "microphone permission was denied" });
+    await until(() => owner.sent.some((event) => (event as { type?: string }).type === "call_error"));
+    expect(owner.sent.at(-1)).toEqual({ type: "call_error", error: "microphone permission was denied" });
+
+    session.callStop();
+    await until(() => helper.commands.some((command) => command.cmd === "call_stop"));
+    helper.send({ event: "call_stopped" });
+    await until(() => owner.sent.some((event) => (event as { type?: string }).type === "call_stopped"));
+    // after call_stopped, late call errors are no longer forwarded to the window
+    const before = owner.sent.length;
+    helper.send({ event: "call_error", error: "late" });
+    await wait(30);
+    expect(owner.sent).toHaveLength(before);
+  });
+
   it("resolves pending work and notifies listeners when the helper disconnects", async () => {
     const { session, helper, owner } = await makeSession();
     const reading = session.play({ owner, id: "clip-8", audio: new Uint8Array([1]), mime: "audio/mpeg" });

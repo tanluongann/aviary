@@ -109,6 +109,10 @@ function ensureNativeBridge(): void {
       emitBarge(event);
       return;
     }
+    if (event.type === "listening" || event.type === "call_error" || event.type === "call_stopped") {
+      emitBarge(event);
+      return;
+    }
     if (event.type === "final" || event.type === "cancelled" || event.type === "error") {
       if (event.id === nativeActiveId) {
         nativeCapture = false;
@@ -177,6 +181,45 @@ function cancelSystemSpeech(): void {
     window.speechSynthesis?.cancel();
   } catch {
     /* no speech synthesizer here */
+  }
+}
+
+/** Whether this client has the native call loop (macOS shell with the speech helper). */
+export function canVoiceCall(): boolean {
+  return typeof desktopBridge()?.speech?.callStart === "function";
+}
+
+/** Start the native hands-free call loop: listen, send turns, read replies, barge in. */
+export async function startVoiceCall(lang?: string): Promise<{ ok: boolean; error?: string }> {
+  const speech = desktopBridge()?.speech;
+  if (typeof speech?.callStart !== "function") {
+    return { ok: false, error: "voice call is available in the Mac app" };
+  }
+  ensureNativeBridge();
+  const locale = lang || (typeof navigator !== "undefined" && navigator.language) || "en-US";
+  try {
+    return await speech.callStart({ lang: locale });
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "voice call failed" };
+  }
+}
+
+/** Resume idle listening in call mode (after a non-native reply or a cancelled capture). */
+export async function listenVoiceCall(): Promise<void> {
+  try {
+    await desktopBridge()?.speech?.callListen?.();
+  } catch {
+    /* no native call */
+  }
+}
+
+/** End native call mode: stop listening and any reply that is playing. */
+export async function stopVoiceCall(): Promise<void> {
+  stopNative();
+  try {
+    await desktopBridge()?.speech?.callStop?.();
+  } catch {
+    /* no native call */
   }
 }
 

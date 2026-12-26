@@ -98,8 +98,14 @@ The session persists in Electron, so this is a one-time bootstrap per install.
   `SFSpeechAudioBufferRecognitionRequest` on older macOS), on-device. Partial words stream to the composer; the final pause sends the words
   plus a 16 kHz mono WAV voice note (or leaves them in the field in `transcript` mode); a bare
   "stop"/"cancel" only interrupts the reading. The helper requests Microphone and Speech Recognition
-  permission together when its session starts. The browser/PWA keeps HTML audio + system voices and
-  push-to-interrupt.
+  permission together when its session starts. On macOS 26+ streaming barge-in uses
+  `SpeechAnalyzer`/`SpeechTranscriber` as well, so it works without the Siri & Dictation switch.
+- **voice call mode** (Mac app): the composer popover starts a hands-free call over the same helper
+  (`call_start`): the helper keeps listening while idle, captures a turn on speech activity, sends
+  the transcript + WAV to the chat automatically, auto-reads new agent replies, and lets the human
+  barge in by speaking. The composer collapses to a small control square (mic + chevron); the
+  voice-note/transcript/both choice and "voice call" live in the popover. The browser/PWA keeps HTML
+  audio + system voices and push-to-interrupt.
 - optional **Open at Login** in the tray menu
 - **Check for Updates… / Restart to Update** in the app and tray menus; a staged shell update installs
   when Aviary quits (see *Updates and releases* below)

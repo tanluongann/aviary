@@ -1115,7 +1115,10 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 .composer .voice-control { display: inline-flex; align-items: center; flex: 0 0 auto; height: 32px; border-radius: var(--radius-md); background: var(--fill-hover); }
 .composer .voice-control .composer-mic { border-radius: var(--radius-md) 0 0 var(--radius-md); }
 .composer .voice-control .voice-mode-menu { height: 100%; }
-.composer .voice-control .voice-mode-trigger { height: 100%; padding: 0 var(--space-1) 0 0; border-radius: 0 var(--radius-md) var(--radius-md) 0; }
+/* idle: the mode word is gone; the trigger is just a chevron so the mic stays a compact pill */
+.composer .voice-control .voice-mode-trigger { width: 22px; height: 100%; padding: 0 4px; border-radius: 0 var(--radius-md) var(--radius-md) 0; }
+.composer .voice-control .voice-mode-trigger .voice-mode-label,
+.composer .voice-control .voice-mode-trigger .voice-mode-icon { display: none; }
 @media (hover: hover) {
   .composer .voice-control:hover { background: var(--fill-selected); }
   .composer .voice-control:hover .composer-mic,
@@ -1126,6 +1129,21 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 .voice-mode-icon { display: none; flex: 0 0 auto; }
 .voice-recorder .voice-mode-trigger { height: 28px; padding: 0 var(--space-2); }
 .voice-mode-popover { top: auto; bottom: calc(100% + var(--space-2)); left: 0; min-width: 10rem; display: grid; gap: var(--space-2); padding: var(--space-2); z-index: 20; }
+.voice-mode-sep { display: block; height: 1px; margin: 2px 0; background: var(--border); }
+.voice-call-start { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: 28px; padding: 0 var(--space-2); border-radius: var(--radius-sm); background: transparent; color: var(--text); font-size: var(--text-sm); text-align: left; }
+@media (hover: hover) { .voice-call-start:hover { background: var(--fill-hover); } }
+/* voice call mode replaces the composer field with one live status bar */
+.composer-field.voice-call { align-items: center; gap: var(--space-3); min-height: calc(var(--composer-min) + 2 * var(--space-3)); }
+.voice-call-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 32px; height: 32px; border-radius: var(--radius-md); background: var(--fill-hover); color: var(--text-muted); }
+.voice-call.is-listening .voice-call-icon,
+.voice-call.is-hearing .voice-call-icon,
+.voice-call.is-speaking .voice-call-icon { color: var(--text-accent); }
+.voice-call-body { display: grid; gap: 2px; flex: 1 1 auto; min-width: 0; }
+.voice-call-status { color: var(--text); font-size: var(--text-sm); font-weight: 500; line-height: 18px; }
+.voice-call-text { overflow: hidden; color: var(--text-muted); font-size: var(--text-xs); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.voice-call-error { color: var(--danger); font-size: var(--text-xs); line-height: 1.4; }
+.composer .voice-call-end { color: var(--danger); }
+@media (hover: hover) { .composer .voice-call-end:hover { background: var(--fill-hover); color: var(--danger); } }
 .voice-mode-popover .voice-modes { display: grid; gap: var(--space-1); }
 .voice-mode-popover .voice-mode { justify-content: flex-start; min-height: 28px; text-align: left; }
 .voice-mode-hint { max-width: 16rem; color: var(--text-faint); font-size: var(--text-xs); line-height: 1.4; }
@@ -1610,10 +1628,10 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
      keeps the current mode word beside the timer, because it is already speaking. */
   .composer .voice-control { height: var(--tap); border-radius: 12px; }
   .composer .voice-control .composer-mic { border-radius: 12px 0 0 12px; }
-  .composer .voice-control .voice-mode-trigger { width: 30px; height: 100%; padding: 0; border-radius: 0 12px 12px 0; }
+  .composer .voice-control .voice-mode-trigger { width: 26px; height: 100%; padding: 0; border-radius: 0 12px 12px 0; }
   .composer .voice-control .voice-mode-trigger .voice-mode-label,
-  .composer .voice-control .voice-mode-trigger .voice-mode-chevron { display: none; }
-  .composer .voice-control .voice-mode-trigger .voice-mode-icon { display: inline-block; }
+  .composer .voice-control .voice-mode-trigger .voice-mode-icon { display: none; }
+  .composer .voice-control .voice-mode-trigger .voice-mode-chevron { display: inline-block; }
   .composer .voice-recorder .voice-mode-trigger { width: auto; height: 28px; padding: 0 var(--space-2); }
   .composer .voice-recorder .voice-mode-trigger .voice-mode-label { display: inline; }
   .composer .voice-recorder .voice-mode-trigger .voice-mode-chevron { display: inline; }

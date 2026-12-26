@@ -601,6 +601,8 @@ export function SessionDetail({
           canSteer={self ? false : runtime?.capabilities.steering !== false}
           audioInput={audioInput ?? runtime?.capabilities.audioInput === true}
           filesInput={allowFiles}
+          agentName={agent?.name}
+          voiceCall={!self}
           autoFocus={autoFocus}
           placeholder={placeholder}
         />

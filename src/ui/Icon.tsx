@@ -20,6 +20,7 @@ export type IconName =
   | "play"
   | "pause"
   | "volume"
+  | "phone"
   | "file"
   | "cpu"
   | "layers"
@@ -123,6 +124,10 @@ const paths: Record<IconName, JSX.Element> = {
   stop: <rect x="4.5" y="4.5" width="7" height="7" rx="1.2" />,
   play: <path d="M5 3.5l7 4.5-7 4.5z" />,
   pause: <path d="M6 4v8M10 4v8" />,
+  /* voice call: a handset, distinct from the microphone */ 
+  phone: (
+    <path d="M4.1 2.5c.5 0 .9.3 1 .8l.3 1.5c.1.4-.1.8-.4 1.1l-.8.6c.7 1.5 1.9 2.7 3.4 3.4l.6-.8c.3-.3.7-.5 1.1-.4l1.5.3c.5.1.8.5.8 1v1.5c0 .7-.6 1.3-1.3 1.2-2.3-.3-4.1-1.3-5.4-2.6C3.6 9.3 2.6 7.5 2.3 5.2 2.2 4.5 2.8 4 3.5 4z" />
+  ),
   /* read aloud: a speaker with two arcs, distinct from the microphone and the play triangle */
   volume: (
     <>

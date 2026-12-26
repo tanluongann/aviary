@@ -4,7 +4,16 @@ import { composerState } from "../lib/derive";
 import { useUser } from "../lib/identity";
 import { readVoiceMode, writeVoiceMode } from "../lib/prefs";
 import { readDraft, writeDraft } from "../lib/drafts";
-import { onBargeIn, stopSpeech, type BargeInEvent } from "../lib/speech";
+import {
+  canVoiceCall,
+  listenVoiceCall,
+  onBargeIn,
+  speakItem,
+  startVoiceCall,
+  stopSpeech,
+  stopVoiceCall,
+  type BargeInEvent,
+} from "../lib/speech";
 import {
   formatClock,
   startRecording,
@@ -53,10 +62,14 @@ interface ComposerProps {
   autoFocus?: boolean;
   /** the field's empty prompt; defaults to the session wording */
   placeholder?: string;
+  /** shown in voice-call mode status; optional */
+  agentName?: string;
+  /** false for notes/self chats, where a call has no agent to answer */
+  voiceCall?: boolean;
 }
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  { session, onSend, blockedReason, canSteer = true, audioInput = false, filesInput = false, autoFocus = false, draftKey, placeholder },
+  { session, onSend, blockedReason, canSteer = true, audioInput = false, filesInput = false, autoFocus = false, draftKey, placeholder, agentName, voiceCall = true },
   ref,
 ) {
   const user = useUser();
@@ -103,6 +116,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   filesInputRef.current = filesInput;
   /** the utterance a barge-in is capturing, and the draft that was in the field before it began */
   const bargeRef = useRef<{ id?: string; prior: string; active: boolean }>({ prior: "", active: false });
+  const [callActive, setCallActive] = useState(false);
+  const [callState, setCallState] = useState<"connecting" | "listening" | "hearing" | "thinking" | "speaking" | "error">("connecting");
+  const [callText, setCallText] = useState("");
+  const [callError, setCallError] = useState<string>();
+  const callRef = useRef<{ active: boolean; state: string }>({ active: false, state: "connecting" });
+  callRef.current.active = callActive;
+  callRef.current.state = callState;
+  const spokenCallIds = useRef<Set<string>>(new Set());
 
   const active = useRef<ActiveRecording>();
   const transcript = useRef<ActiveTranscript>();
@@ -145,6 +166,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       transcript.current?.cancel();
       if (timer.current) clearInterval(timer.current);
       bargeRef.current.active = false;
+      if (callRef.current.active) {
+        callRef.current.active = false;
+        void stopVoiceCall();
+      }
       stopSpeech();
     },
     [],
@@ -171,7 +196,31 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   useEffect(() => {
     return onBargeIn((event: BargeInEvent) => {
       const barge = bargeRef.current;
+      const inCall = callRef.current.active;
+      if (event.type === "listening") {
+        if (!inCall) return;
+        callRef.current.state = "listening";
+        setCallState("listening");
+        setCallText("");
+        setCallError(undefined);
+        return;
+      }
+      if (event.type === "call_error") {
+        if (!inCall) return;
+        callRef.current.state = "error";
+        setCallState("error");
+        setCallError(event.error || "voice call failed");
+        return;
+      }
+      if (event.type === "call_stopped") return;
       if (event.type === "barge_in") {
+        if (callRef.current.active) {
+          callRef.current.state = "hearing";
+          setCallState("hearing");
+          setCallText("");
+          setCallError(undefined);
+          return;
+        }
         if (barge.active) return;
         barge.id = event.id;
         barge.active = true;
@@ -181,6 +230,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         return;
       }
       if (event.type === "partial") {
+        if (callRef.current.active) {
+          callRef.current.state = "hearing";
+          setCallState("hearing");
+          setCallText(event.text.trim());
+          return;
+        }
         if (!barge.active || (barge.id && event.id !== barge.id)) return;
         const heard = event.text.trim();
         const prior = barge.prior;
@@ -188,6 +243,18 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         return;
       }
       if (event.type === "cancelled" || event.type === "error") {
+        if (callRef.current.active) {
+          if (event.type === "error") {
+            callRef.current.state = "error";
+            setCallState("error");
+            setCallError(event.error || "could not hear that — try again");
+          } else {
+            callRef.current.state = "listening";
+            setCallState("listening");
+            void listenVoiceCall();
+          }
+          return;
+        }
         if (!barge.active || (barge.id && event.id !== barge.id)) return;
         barge.active = false;
         barge.id = undefined;
@@ -197,6 +264,47 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         return;
       }
       if (event.type !== "final") return;
+      if (callRef.current.active) {
+        const heard = event.text.trim();
+        const audioBytes = ArrayBuffer.isView(event.audio)
+          ? new Uint8Array(event.audio.buffer, event.audio.byteOffset, event.audio.byteLength)
+          : undefined;
+        const hasAudio = Boolean(audioBytes && audioBytes.byteLength > 0);
+        if (!heard && !hasAudio) {
+          callRef.current.state = "listening";
+          setCallState("listening");
+          setCallText("");
+          void listenVoiceCall();
+          return;
+        }
+        if (heard && /^(stop|stop (reading|talking|speaking)|cancel|never ?mind|quiet|silence)[.!]?$/i.test(heard)) {
+          callRef.current.state = "listening";
+          setCallState("listening");
+          setCallText("");
+          void listenVoiceCall();
+          return;
+        }
+        if (hasAudio) {
+          const mime = event.mime || "audio/wav";
+          const blob = new Blob([audioBytes as unknown as BlobPart], { type: mime });
+          const durationMs = Number.isFinite(Number(event.durationMs)) ? Math.max(0, Number(event.durationMs)) : 0;
+          if (audioInputRef.current) {
+            onSendRef.current(heard, { blob, mime, durationMs });
+          } else if (filesInputRef.current) {
+            const ext = mime.includes("wav") ? "wav" : "webm";
+            onSendRef.current(heard, undefined, [{ blob, name: `voice-note-${Date.now()}.${ext}`, mime }]);
+          } else {
+            onSendRef.current(heard);
+          }
+        } else {
+          onSendRef.current(heard);
+        }
+        callRef.current.state = "thinking";
+        setCallState("thinking");
+        setCallText(heard);
+        setCallError(undefined);
+        return;
+      }
       if (!barge.active || (barge.id && event.id !== barge.id)) return;
       barge.active = false;
       barge.id = undefined;
@@ -269,6 +377,65 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [bargeListening]);
+
+  const canCall = voiceCall && canVoiceCall();
+
+  const startCall = async () => {
+    if (!canCall || callRef.current.active) return;
+    if (starting.current || active.current || transcript.current) cancel();
+    stopSpeech();
+    callRef.current.active = true;
+    callRef.current.state = "connecting";
+    setCallActive(true);
+    setCallState("connecting");
+    setCallText("");
+    setCallError(undefined);
+    setModeMenuOpen(false);
+    setNote(undefined);
+    spokenCallIds.current = new Set(
+      (session.items ?? [])
+        .filter((item) => item.role === "assistant" && item.text.trim())
+        .map((item) => item.id),
+    );
+    const result = await startVoiceCall(typeof navigator !== "undefined" ? navigator.language : undefined);
+    if (!result.ok) {
+      callRef.current.active = false;
+      setCallActive(false);
+      setCallState("connecting");
+      setNote(result.error || "voice call could not start");
+    }
+  };
+
+  const endCall = async () => {
+    if (!callRef.current.active) return;
+    callRef.current.active = false;
+    callRef.current.state = "connecting";
+    setCallActive(false);
+    setCallState("connecting");
+    setCallText("");
+    setCallError(undefined);
+    stopSpeech();
+    await stopVoiceCall();
+  };
+
+  // Auto-read new agent replies while a call is live; the helper listens again when playback ends.
+  useEffect(() => {
+    if (!callActive) return;
+    const fresh = (session.items ?? []).filter(
+      (item) => item.role === "assistant" && item.text.trim() && !spokenCallIds.current.has(item.id),
+    );
+    if (fresh.length === 0) return;
+    for (const item of fresh) spokenCallIds.current.add(item.id);
+    const reply = fresh[fresh.length - 1];
+    callRef.current.state = "speaking";
+    setCallState("speaking");
+    setCallText(reply.text.trim());
+    setCallError(undefined);
+    void speakItem(reply.id, reply.text, { userId: user.id }).then(() => {
+      if (!callRef.current.active || callRef.current.state !== "speaking") return;
+      void listenVoiceCall();
+    });
+  }, [session.items, callActive, user.id]);
 
   // A file picked in one conversation must not travel to another: the field is per session, the
   // preference is the only thing that survives a switch.
@@ -631,6 +798,54 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   };
   useImperativeHandle(ref, () => ({ addFiles }), [files, filesInput]);
 
+  if (callActive) {
+    const status =
+      callState === "connecting"
+        ? "connecting voice call…"
+        : callState === "listening"
+          ? "listening — speak anytime"
+          : callState === "hearing"
+            ? "hearing you…"
+            : callState === "thinking"
+              ? agentName
+                ? `waiting for ${agentName}…`
+                : "waiting for a reply…"
+              : callState === "speaking"
+                ? "speaking — start talking to interrupt"
+                : "voice call needs attention";
+    return (
+      <div className="composer">
+        <div className={`composer-field voice-call is-${callState}`} data-testid="voice-call">
+          <span className="voice-call-icon" aria-hidden="true">
+            <Icon name={callState === "speaking" ? "volume" : "phone"} size={16} />
+          </span>
+          <div className="voice-call-body">
+            <span className="voice-call-status" role="status" data-testid="voice-call-status">
+              {status}
+            </span>
+            {callError ? (
+              <span className="voice-call-error" role="alert">
+                {callError}
+              </span>
+            ) : callText ? (
+              <span className="voice-call-text">{callText}</span>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className="composer-icon voice-call-end"
+            aria-label="end voice call"
+            title="end voice call"
+            onClick={() => void endCall()}
+            data-testid="voice-call-end"
+          >
+            <Icon name="close" size={14} />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (reason) {
     // the region stays where the composer would be, wearing the composer's shape: a window without a
     // send block is a different window, and a floating line at the bottom read as a stray note
@@ -735,6 +950,22 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           <span className="voice-modes">{modeButtons(() => setModeMenuOpen(false))}</span>
           {!canTranscribe && support.dictationReason && (
             <span className="voice-mode-hint">{support.dictationReason}</span>
+          )}
+          {canCall && (
+            <>
+              <span className="voice-mode-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="voice-call-start"
+                aria-label="start voice call"
+                title="Hands-free call: replies are read aloud and speaking interrupts"
+                onClick={() => void startCall()}
+                data-testid="voice-call-start"
+              >
+                <Icon name="phone" size={14} />
+                <span>voice call</span>
+              </button>
+            </>
           )}
         </span>
       )}

@@ -70,7 +70,10 @@ export type DesktopSpeechEvent =
       audio?: Uint8Array;
     }
   | { type: "cancelled"; id: string }
-  | { type: "error"; id: string; error: string };
+  | { type: "error"; id: string; error: string }
+  | { type: "listening"; id: string }
+  | { type: "call_error"; error: string }
+  | { type: "call_stopped" };
 
 export interface DesktopSpeech {
   transcribe(request: DesktopSpeechRequest): Promise<DesktopSpeechResult>;
@@ -84,6 +87,10 @@ export interface DesktopSpeech {
   }): Promise<DesktopSpeechPlayResult>;
   /** Stop native playback and any barge-in capture. */
   stop?(): Promise<void>;
+  /** Enter/leave hands-free voice-call mode (continuous listening + barge-in). */
+  callStart?(request: { lang?: string }): Promise<{ ok: boolean; error?: string }>;
+  callStop?(): Promise<{ ok: boolean }>;
+  callListen?(): Promise<{ ok: boolean }>;
   /** Subscribe to barge-in events; at most one listener is used by the speech controller. */
   onEvent?(listener: (event: DesktopSpeechEvent) => void): void;
 }

@@ -68,6 +68,12 @@ const desktop = {
               lang: String(request?.lang ?? ""),
             }),
           stop: () => ipcRenderer.invoke("aviary:speech:stop"),
+          callStart: (request) =>
+            ipcRenderer.invoke("aviary:speech:call-start", {
+              lang: String(request?.lang ?? ""),
+            }),
+          callStop: () => ipcRenderer.invoke("aviary:speech:call-stop"),
+          callListen: () => ipcRenderer.invoke("aviary:speech:call-listen"),
           onEvent: (listener) => {
             if (typeof listener !== "function") return;
             ipcRenderer.on("aviary:speech:event", (_event, payload) => listener(payload));

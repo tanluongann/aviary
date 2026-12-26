@@ -923,6 +923,19 @@ function nativeVoiceSession() {
   return voiceSession;
 }
 
+async function startNativeVoiceCall(event, request) {
+  const session = nativeVoiceSession();
+  if (!session) return { ok: false, error: "native voice call is unavailable in this build" };
+  try {
+    return await session.callStart({
+      owner: event.sender,
+      lang: typeof request?.lang === "string" ? request.lang : undefined,
+    });
+  } catch (error) {
+    return { ok: false, error: error?.message || "native voice call failed" };
+  }
+}
+
 async function playNativeSpeech(event, request) {
   const session = nativeVoiceSession();
   if (!session) return { ok: false, reason: "unavailable" };
@@ -1064,6 +1077,15 @@ function installIpc() {
   ipcMain.handle("aviary:speech:play", (event, request) => playNativeSpeech(event, request));
   ipcMain.handle("aviary:speech:stop", async () => {
     await voiceSession?.stop();
+    return { ok: true };
+  });
+  ipcMain.handle("aviary:speech:call-start", (event, request) => startNativeVoiceCall(event, request));
+  ipcMain.handle("aviary:speech:call-stop", async () => {
+    voiceSession?.callStop();
+    return { ok: true };
+  });
+  ipcMain.handle("aviary:speech:call-listen", async () => {
+    voiceSession?.callListen();
     return { ok: true };
   });
   ipcMain.handle("aviary:file:save", saveTransferFile);

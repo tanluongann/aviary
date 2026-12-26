@@ -34,6 +34,7 @@ export class NativeVoiceSession {
     this.starting = undefined;
     this.pending = new Map();
     this.listening = new Map();
+    this.callOwner = undefined;
     this.closed = false;
   }
 
@@ -118,9 +119,9 @@ export class NativeVoiceSession {
     const id = typeof event.id === "string" ? event.id : undefined;
     const pending = id ? this.pending.get(id) : undefined;
     const listening = id ? this.listening.get(id) : undefined;
-    const owner = pending?.owner ?? listening?.owner;
-    const forward = (payload) => {
-      if (owner && !owner.isDestroyed()) owner.send("aviary:speech:event", payload);
+    const owner = pending?.owner ?? listening?.owner ?? this.callOwner;
+    const forward = (payload, target = owner) => {
+      if (target && !target.isDestroyed()) target.send("aviary:speech:event", payload);
     };
     switch (event.event) {
       case "finished":
@@ -143,23 +144,36 @@ export class NativeVoiceSession {
         forward({ type: "barge_in", id });
         return;
       }
+      case "listening": {
+        if (!this.callOwner || !id) return;
+        if (!this.listening.has(id)) {
+          this.listening.set(id, { owner: this.callOwner, captureFile: undefined });
+        }
+        forward({ type: "listening", id }, this.callOwner);
+        return;
+      }
       case "partial": {
-        if (!listening) return;
+        if (!listening && !this.callOwner) return;
         forward({ type: "partial", id, text: String(event.text ?? "") });
         return;
       }
       case "final": {
-        if (!listening) return;
-        this.listening.delete(id);
+        if (!listening && !this.callOwner) return;
+        if (listening) this.listening.delete(id);
         let audio;
-        const captureFile = typeof event.captureFile === "string" && event.captureFile ? event.captureFile : listening.captureFile;
-        try {
-          const bytes = await readFile(captureFile);
-          if (bytes.length > 44) audio = new Uint8Array(bytes);
-        } catch {
-          /* no captured audio for this utterance */
+        const captureFile =
+          typeof event.captureFile === "string" && event.captureFile
+            ? event.captureFile
+            : listening?.captureFile;
+        if (captureFile) {
+          try {
+            const bytes = await readFile(captureFile);
+            if (bytes.length > 44) audio = new Uint8Array(bytes);
+          } catch {
+            /* no captured audio for this utterance */
+          }
+          await this.removeFile(captureFile);
         }
-        await this.removeFile(captureFile);
         forward({
           type: "final",
           id,
@@ -170,9 +184,11 @@ export class NativeVoiceSession {
         return;
       }
       case "recognition_error": {
-        if (!listening) return;
-        this.listening.delete(id);
-        await this.removeFile(listening.captureFile);
+        if (!listening && !this.callOwner) return;
+        if (listening) {
+          this.listening.delete(id);
+          await this.removeFile(listening.captureFile);
+        }
         forward({ type: "error", id, error: String(event.error ?? "speech recognition failed") });
         return;
       }
@@ -181,7 +197,25 @@ export class NativeVoiceSession {
           this.listening.delete(id);
           await this.removeFile(listening.captureFile);
         }
+        if (!listening && !this.callOwner) return;
         forward({ type: "cancelled", id });
+        return;
+      }
+      case "call_error": {
+        if (!this.callOwner) return;
+        forward({ type: "call_error", error: String(event.error ?? "voice call failed") }, this.callOwner);
+        return;
+      }
+      case "call_stopped": {
+        const callOwner = this.callOwner;
+        this.callOwner = undefined;
+        for (const [entryId, entry] of this.listening) {
+          if (entry.owner === callOwner) {
+            this.listening.delete(entryId);
+            void this.removeFile(entry.captureFile);
+          }
+        }
+        if (callOwner) forward({ type: "call_stopped" }, callOwner);
         return;
       }
       default:
@@ -223,6 +257,34 @@ export class NativeVoiceSession {
     });
   }
 
+  async callStart({ owner, lang } = {}) {
+    await this.ensure();
+    this.callOwner = owner;
+    const sent = this.write({
+      cmd: "call_start",
+      lang: typeof lang === "string" && lang ? lang : "en-US",
+      captureDir: this.dir,
+    });
+    if (!sent) {
+      this.callOwner = undefined;
+      return { ok: false, error: "the voice helper is not connected" };
+    }
+    return { ok: true };
+  }
+
+  callListen() {
+    if (!this.client || this.client.destroyed) return;
+    this.write({ cmd: "call_listen" });
+  }
+
+  callStop() {
+    if (!this.client || this.client.destroyed) {
+      this.callOwner = undefined;
+      return;
+    }
+    this.write({ cmd: "call_stop" });
+  }
+
   async stop() {
     if (!this.client || this.client.destroyed) {
       for (const [id, pending] of this.pending) {
@@ -237,6 +299,12 @@ export class NativeVoiceSession {
 
   onClose() {
     this.client = undefined;
+    if (this.callOwner) {
+      if (!this.callOwner.isDestroyed()) {
+        this.callOwner.send("aviary:speech:event", { type: "call_error", error: "the voice helper closed" });
+      }
+      this.callOwner = undefined;
+    }
     for (const [id, pending] of this.pending) {
       pending.resolve({ ok: false, reason: "error", error: "the voice helper closed" });
       void this.removeFile(pending.clipFile);
