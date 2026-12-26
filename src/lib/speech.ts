@@ -109,7 +109,12 @@ function ensureNativeBridge(): void {
       emitBarge(event);
       return;
     }
-    if (event.type === "listening" || event.type === "call_error" || event.type === "call_stopped") {
+    if (
+      event.type === "listening" ||
+      event.type === "call_permission" ||
+      event.type === "call_error" ||
+      event.type === "call_stopped"
+    ) {
       emitBarge(event);
       return;
     }

@@ -117,7 +117,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   /** the utterance a barge-in is capturing, and the draft that was in the field before it began */
   const bargeRef = useRef<{ id?: string; prior: string; active: boolean }>({ prior: "", active: false });
   const [callActive, setCallActive] = useState(false);
-  const [callState, setCallState] = useState<"connecting" | "listening" | "hearing" | "thinking" | "speaking" | "error">("connecting");
+  const [callState, setCallState] = useState<"connecting" | "permission" | "listening" | "hearing" | "thinking" | "speaking" | "error">("connecting");
   const [callText, setCallText] = useState("");
   const [callError, setCallError] = useState<string>();
   const callRef = useRef<{ active: boolean; state: string }>({ active: false, state: "connecting" });
@@ -203,6 +203,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setCallState("listening");
         setCallText("");
         setCallError(undefined);
+        return;
+      }
+      if (event.type === "call_permission") {
+        if (!inCall) return;
+        callRef.current.state = "permission";
+        setCallState("permission");
         return;
       }
       if (event.type === "call_error") {
@@ -802,7 +808,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const status =
       callState === "connecting"
         ? "connecting voice call…"
-        : callState === "listening"
+        : callState === "permission"
+          ? "allow Microphone for Aviary Speech to start the call…"
+          : callState === "listening"
           ? "listening — speak anytime"
           : callState === "hearing"
             ? "hearing you…"

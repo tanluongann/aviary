@@ -1047,6 +1047,7 @@ final class VoiceSession {
     case .authorized:
       startCallListening()
     case .notDetermined:
+      send(["event": "call_permission"])
       requestMicrophoneAccess()
     default:
       send(["event": "call_error", "error": "microphone permission is required for a voice call — allow Aviary Speech in System Settings → Privacy & Security → Microphone"])
@@ -1069,6 +1070,7 @@ final class VoiceSession {
     guard callActive, playingId == nil, listeningId == nil, !callListening else { return }
     guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
       if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+        send(["event": "call_permission"])
         requestMicrophoneAccess()
       } else {
         send(["event": "call_error", "error": "microphone permission is required for a voice call — allow Aviary Speech in System Settings → Privacy & Security → Microphone"])

@@ -89,6 +89,8 @@ describe("voice call mode", () => {
     await startCall();
     expect(screen.getByTestId("voice-call")).toBeInTheDocument();
     expect(screen.getByTestId("voice-call-status")).toHaveTextContent("connecting voice call");
+    emit({ type: "call_permission" });
+    expect(screen.getByTestId("voice-call-status")).toHaveTextContent("allow Microphone for Aviary Speech");
     emit({ type: "listening", id: "utt-1" });
     expect(screen.getByTestId("voice-call-status")).toHaveTextContent("listening — speak anytime");
     emit({ type: "partial", id: "utt-1", text: "check the" });

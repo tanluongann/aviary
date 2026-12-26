@@ -201,6 +201,11 @@ export class NativeVoiceSession {
         forward({ type: "cancelled", id });
         return;
       }
+      case "call_permission": {
+        if (!this.callOwner) return;
+        forward({ type: "call_permission" }, this.callOwner);
+        return;
+      }
       case "call_error": {
         if (!this.callOwner) return;
         forward({ type: "call_error", error: String(event.error ?? "voice call failed") }, this.callOwner);
