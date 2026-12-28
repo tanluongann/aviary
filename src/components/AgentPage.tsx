@@ -11,6 +11,8 @@ import {
   attentionCount,
   currentModel,
   displayTitle,
+  formatAge,
+  formatNext,
   sessionStatusOf,
   filterAgentSessions,
   isClosedSession,
@@ -221,6 +223,10 @@ export function AgentPage({
   const shown = dreamEntry ? [dreamEntry, ...visible] : visible;
   const byAgentId = new Map(agents.map((candidate) => [candidate.id, candidate]));
   const models = agentModels(all);
+  const schedules = agent.runtimes.flatMap((runtime) =>
+    (runtime.schedules ?? []).map((schedule) => ({ schedule, runtimeId: runtime.id })),
+  );
+  const hasSchedules = agent.runtimes.some((runtime) => Array.isArray(runtime.schedules));
   const overview = agentOverview(agent, all, now);
   const avatar = resolveAvatar(agent);
   const multiRuntime = agent.runtimes.length > 1;
@@ -315,6 +321,54 @@ export function AgentPage({
               <p className="agent-fact-empty">no model reported yet</p>
             )}
           </DossierFact>
+          {hasSchedules && (
+            <DossierFact icon="clock" title="schedules">
+              {schedules.length ? (
+                <ul className="agent-schedules" data-testid="agent-schedules">
+                  {schedules.map(({ schedule, runtimeId }) => {
+                    const next = formatNext(schedule.nextAt, now);
+                    const nextLabel = next === "due" ? "due" : next ? `next ${next}` : "";
+                    const lastLabel = schedule.lastAt ? `last ${formatAge(schedule.lastAt, now)}` : "";
+                    const meta = [nextLabel, schedule.cadence, lastLabel].filter(Boolean);
+                    const sessionId = schedule.sessionId;
+                    const content = (
+                      <>
+                        <span className="agent-schedule-title">{schedule.title}</span>
+                        {(meta.length > 0 || schedule.enabled === false) && (
+                          <span className="agent-schedule-meta">
+                            {schedule.enabled === false && <span className="chip chip-muted">off</span>}
+                            {meta.map((part, index) => (
+                              <span key={`${index}:${part}`}>{part}</span>
+                            ))}
+                          </span>
+                        )}
+                      </>
+                    );
+                    return (
+                      <li key={`${runtimeId}:${schedule.id}`}>
+                        {sessionId ? (
+                          <button
+                            type="button"
+                            className="agent-schedule agent-schedule-link"
+                            data-testid={`agent-schedule-${schedule.id}`}
+                            onClick={() => onOpenSession(runtimeId, sessionId)}
+                          >
+                            {content}
+                          </button>
+                        ) : (
+                          <div className="agent-schedule" data-testid={`agent-schedule-${schedule.id}`}>
+                            {content}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="agent-fact-empty">none scheduled</p>
+              )}
+            </DossierFact>
+          )}
           {Array.isArray(tags) && (
             <DossierFact icon="tag" title="tags">
               <div className="agent-tags" role="group" aria-label="tags" data-testid="agent-tags">

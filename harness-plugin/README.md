@@ -22,6 +22,7 @@ Status: **contract 1**, live on DSH instances on agent-host since 2026-12-04.
 | `GET /events` | `text/event-stream` of `status` / `item` / `approval` events, 15 s heartbeat |
 | `GET /debug` | the discovery seam: what the host offers right now (keys, prototypes, store size) — this is how the mapping was measured instead of guessed |
 | `GET\|PUT /tags` | the agent's own tags, from `aviary-tags.json` in its profile; read fresh on every request, so the agent's own edit needs no restart |
+| `GET /schedules` | the profile's active scheduled work (daily, weekly, cron, every, one-shot reminders), read from `@deepseek-ai/dsh-schedule`'s host-wide catalog and filtered to this profile's sessions; advertised only when the profile mounts the schedule service |
 | session `tags` | optional per-session tags from `aviary-session-tags.json` in the profile (`{"sessions": {"<id>": ["nsfw"]}}`), read fresh on the list and detail; see `docs/SESSION-TAGS.md` |
 | `POST /a2a/requests` | the Aviary communication adapter: an idempotent hub-delivered request mapped into the `a2a-<sender>-<agent>` pair session; lifecycle events (`started`, `progress`, `completed`/`failed`) report back to the hub with provenance |
 | `POST /a2a/to-person` | the other half of the adapter: an idempotent hub-delivered line of this agent's to a person, said in a chat chosen by the same session routine (named chat, purpose, context, recent, new) and returned as `sessionId`; its `aviary/say` event carries `notify: true` so the person's window gets a push |

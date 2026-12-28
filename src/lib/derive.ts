@@ -169,6 +169,21 @@ export function formatAge(asOf: string, now = new Date()): string {
   return `${Math.round(sec / 31_536_000)}y ago`;
 }
 
+/** A schedule's next occurrence as a short wait: "in 5m", "in 3h", or "due" once it is past. */
+export function formatNext(at: string | undefined, now = new Date()): string {
+  if (!at) return "";
+  const when = new Date(at).getTime();
+  if (!Number.isFinite(when)) return "";
+  const ms = when - now.getTime();
+  if (ms <= 0) return "due";
+  const sec = Math.max(1, Math.round(ms / 1000));
+  if (sec < 60) return `in ${sec}s`;
+  if (sec < 3600) return `in ${Math.round(sec / 60)}m`;
+  if (sec < 86_400) return `in ${Math.round(sec / 3600)}h`;
+  if (sec < 604_800) return `in ${Math.round(sec / 86_400)}d`;
+  return `in ${Math.round(sec / 604_800)}w`;
+}
+
 /** A session that will not move again on its own: the agent page hides these behind its toggle. */
 const CLOSED_STATUS = new Set([
   "done",

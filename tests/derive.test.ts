@@ -18,6 +18,7 @@ import {
   filterAgentSessions,
   isClosedSession,
   formatAge,
+  formatNext,
   formatTokens,
   formatWaitingOn,
   initialsOf,
@@ -444,6 +445,17 @@ describe("freshness", () => {
     expect(formatAge(at(60 * 24 * 9), NOW)).toBe("1w ago");
     expect(formatAge(at(60 * 24 * 45), NOW)).toBe("2mo ago");
     expect(formatAge(at(60 * 24 * 400), NOW)).toBe("1y ago");
+  });
+
+  it("formats the wait until a schedule's next run", () => {
+    expect(formatNext(undefined, NOW)).toBe("");
+    expect(formatNext("not-a-date", NOW)).toBe("");
+    expect(formatNext(at(1), NOW)).toBe("due");
+    expect(formatNext(new Date(NOW.getTime() + 30_000).toISOString(), NOW)).toBe("in 30s");
+    expect(formatNext(inMin(5), NOW)).toBe("in 5m");
+    expect(formatNext(inMin(180), NOW)).toBe("in 3h");
+    expect(formatNext(inMin(60 * 24), NOW)).toBe("in 1d");
+    expect(formatNext(inMin(60 * 24 * 9), NOW)).toBe("in 1w");
   });
 });
 

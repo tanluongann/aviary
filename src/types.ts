@@ -212,6 +212,29 @@ export interface Session {
   cursor?: string;
 }
 
+/**
+ * One recurring or one-shot job a harness holds for an agent: a cron, a daily brief, a dream pass, a
+ * reminder. The harness plugin formats the cadence and supplies the times; the client only reads them.
+ */
+export interface Schedule {
+  id: string;
+  title: string;
+  /** the harness's own rule kind (`cron`, `daily`, `weekly`, `every`, `at`, `after`, `dreaming.daily`, `a2a.digest`, …) */
+  kind?: string;
+  /** the cadence as the harness words it: "daily 17:00 · Asia/Shanghai", "cron 0 4 * * *" */
+  cadence?: string;
+  /** the next occurrence, when the harness knows it (ISO) */
+  nextAt?: string;
+  /** the most recent delivery or run, when the harness knows it (ISO) */
+  lastAt?: string;
+  /** false when the schedule exists but is switched off; absent means active */
+  enabled?: boolean;
+  /** the session a reminder delivers into, when it is bound to one */
+  sessionId?: string;
+  /** an extra target the schedule names (an aerie digest's peer id) */
+  target?: string;
+}
+
 export interface Runtime {
   id: string;
   kind: "aerie" | "dsh" | "openclaw" | "codex" | string;
@@ -227,6 +250,11 @@ export interface Runtime {
   readVia?: string;
   /** the session the harness calls its main one, when it has one (aerie's conscious, a DSH binding) */
   primarySessionId?: string;
+  /**
+   * What the harness says is scheduled for this agent (`GET /schedules`). Absent means the harness does
+   * not report schedules; an empty list means it reports none.
+   */
+  schedules?: Schedule[];
   capabilities: Capabilities;
 }
 

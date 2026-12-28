@@ -22,6 +22,7 @@ import { healthSummary } from "./health.mjs";
 import { createSpeech } from "./speech.mjs";
 import { extOfType, publicTheme } from "./theme.mjs";
 import { normaliseTags, validateTags } from "./tags.mjs";
+import { normaliseSchedules } from "./schedules.mjs";
 import { pushHiddenFor, sessionIsSensitive } from "./privacy.mjs";
 import { connector as aerieConnector } from "./aerie.mjs";
 import { channelPortFor, createRuntimeChannel, legacyEnabled } from "./runtime-channel.mjs";
@@ -1346,93 +1347,126 @@ async function writePluginTags(agentId, tags) {
   }
 }
 
+/** An agent's scheduled work, read through its plugin; `undefined` means this harness does not report
+ *  schedules (404 or a silent plugin). A short cache keeps the fleet poll from asking every 2.5 s;
+ *  a transient miss keeps the last good answer. */
+const schedulesCache = new Map();
+const SCHEDULES_TTL_MS = 30_000;
+async function pluginSchedules(agentId) {
+  const cached = schedulesCache.get(agentId);
+  if (cached && Date.now() - cached.at < SCHEDULES_TTL_MS) return cached.value;
+  const port = await pluginPortOf(agentId);
+  let value = cached?.value;
+  if (port) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/schedules`, { signal: AbortSignal.timeout(3000) });
+      if (response.ok) value = normaliseSchedules(await response.json());
+      // an older plugin has no route: this harness cannot report schedules, not "none"
+      else if (response.status === 404) value = undefined;
+    } catch {
+      /* a miss keeps the last good answer; the next read tries again */
+    }
+  }
+  schedulesCache.set(agentId, { at: Date.now(), value });
+  return value;
+}
+
 const agentsPayload = async (snap, other, pluginAlive = {}) => {
   const dsh = await Promise.all(
-    fleet().dsh.map(async (agent) => ({
-      id: agent.id,
-      name: agent.name,
-      // tags are the agent's own file, read through its plugin; absent means "cannot hold tags"
-      tags: await pluginTags(agent.id),
-      theme: publicTheme(agent.id, agent.hue, await pluginTheme(agent.id)),
-      runtimes: [
-        {
-          id: `dsh-${agent.id}`,
-          kind: "dsh",
-          // the roster knows which host this harness lives on; the bridge does not guess
-          host: agent.host ?? "localhost",
-          instance: agent.id,
-          // the channel is the runtime's door; the bridge has no loopback address to claim
-          ...(channelPortFor(agent.id) ? { endpoint: "channel" } : {}),
-          reachable: (snap.reach[agent.id] ?? false) || Boolean(pluginAlive[agent.id]),
-          // the plugin is the only reader and writer; a down plugin is `down`, not a fallback
-          implementation: pluginAlive[agent.id] ? "plugin" : undefined,
-          ...(pluginAlive[agent.id]?.primarySessionId ? { primarySessionId: pluginAlive[agent.id].primarySessionId } : {}),
-          capabilities: {
-            sessions: Boolean(pluginAlive[agent.id]),
-            primarySession: false,
-            tasks: false,
-            approvals: false,
-            // whatever the plugin answers in /describe; the bridge does not assume a harness
-            artifacts: (pluginAlive[agent.id]?.capabilities ?? []).includes("artifacts"),
-            modelSwitch: false,
-            steering: (pluginAlive[agent.id]?.capabilities ?? []).includes("steering"),
-            interrupt: (pluginAlive[agent.id]?.capabilities ?? []).includes("interrupt"),
-            // per-task progress (the work rail); a plugin that does not report it stays silent
-            progress: (pluginAlive[agent.id]?.capabilities ?? []).includes("progress"),
-            // a voice note travels as an audio part only where the plugin says it takes one
-            audioInput: (pluginAlive[agent.id]?.capabilities ?? []).includes("voice"),
-            // file bytes, and whether the model itself sees an image (vision) — separate claims
-            files: (pluginAlive[agent.id]?.capabilities ?? []).includes("files"),
-            images: (pluginAlive[agent.id]?.capabilities ?? []).includes("images"),
-            createSession: (pluginAlive[agent.id]?.capabilities ?? []).includes("create"),
-            streaming: (pluginAlive[agent.id]?.capabilities ?? []).includes("stream") ? "sse" : "poll",
-            // a message is delivered by the plugin and nothing else: read from the log, a runtime can be
-            // looked at and not written to
-            send: Boolean(pluginAlive[agent.id]),
+    fleet().dsh.map(async (agent) => {
+      const schedules = await pluginSchedules(agent.id);
+      return {
+        id: agent.id,
+        name: agent.name,
+        // tags are the agent's own file, read through its plugin; absent means "cannot hold tags"
+        tags: await pluginTags(agent.id),
+        theme: publicTheme(agent.id, agent.hue, await pluginTheme(agent.id)),
+        runtimes: [
+          {
+            id: `dsh-${agent.id}`,
+            kind: "dsh",
+            // the roster knows which host this harness lives on; the bridge does not guess
+            host: agent.host ?? "localhost",
+            instance: agent.id,
+            // the channel is the runtime's door; the bridge has no loopback address to claim
+            ...(channelPortFor(agent.id) ? { endpoint: "channel" } : {}),
+            reachable: (snap.reach[agent.id] ?? false) || Boolean(pluginAlive[agent.id]),
+            // the plugin is the only reader and writer; a down plugin is `down`, not a fallback
+            implementation: pluginAlive[agent.id] ? "plugin" : undefined,
+            ...(pluginAlive[agent.id]?.primarySessionId ? { primarySessionId: pluginAlive[agent.id].primarySessionId } : {}),
+            // scheduled work the harness reports; absent means it cannot report any
+            ...(schedules !== undefined ? { schedules } : {}),
+            capabilities: {
+              sessions: Boolean(pluginAlive[agent.id]),
+              primarySession: false,
+              tasks: false,
+              approvals: false,
+              // whatever the plugin answers in /describe; the bridge does not assume a harness
+              artifacts: (pluginAlive[agent.id]?.capabilities ?? []).includes("artifacts"),
+              modelSwitch: false,
+              steering: (pluginAlive[agent.id]?.capabilities ?? []).includes("steering"),
+              interrupt: (pluginAlive[agent.id]?.capabilities ?? []).includes("interrupt"),
+              // per-task progress (the work rail); a plugin that does not report it stays silent
+              progress: (pluginAlive[agent.id]?.capabilities ?? []).includes("progress"),
+              // a voice note travels as an audio part only where the plugin says it takes one
+              audioInput: (pluginAlive[agent.id]?.capabilities ?? []).includes("voice"),
+              // file bytes, and whether the model itself sees an image (vision) — separate claims
+              files: (pluginAlive[agent.id]?.capabilities ?? []).includes("files"),
+              images: (pluginAlive[agent.id]?.capabilities ?? []).includes("images"),
+              createSession: (pluginAlive[agent.id]?.capabilities ?? []).includes("create"),
+              streaming: (pluginAlive[agent.id]?.capabilities ?? []).includes("stream") ? "sse" : "poll",
+              // a message is delivered by the plugin and nothing else: read from the log, a runtime can be
+              // looked at and not written to
+              send: Boolean(pluginAlive[agent.id]),
+            },
           },
-        },
-      ],
-    })),
+        ],
+      };
+    }),
   );
   const others = await Promise.all(
-    otherAgents().map(async (agent) => ({
-      id: agent.id,
-      name: agent.name,
-      tags: await pluginTags(agent.id),
-      theme: publicTheme(agent.id, agent.hue, await pluginTheme(agent.id)),
-      runtimes: [
-        {
-          ...agent.runtime,
-          reachable: other[agent.id]?.ok ?? false,
-          // The aerie plugin advertises what it really serves (it has approvals, unlike DSH today), and
-          // its absence is visible as `file` — the same rule as the DSH runtimes above.
-          ...(pluginAlive[agent.id]
-            ? {
-                implementation: "plugin",
-                readVia: undefined,
-                ...(pluginAlive[agent.id].primarySessionId ? { primarySessionId: pluginAlive[agent.id].primarySessionId } : {}),
-                capabilities: {
-                  ...agent.runtime.capabilities,
-                  sessions: true,
-                  tasks: true,
-                  primarySession: Boolean(pluginAlive[agent.id].primarySessionId),
-                  approvals: (pluginAlive[agent.id].capabilities ?? []).includes("approvals"),
-                  artifacts: (pluginAlive[agent.id].capabilities ?? []).includes("artifacts"),
-                  steering: (pluginAlive[agent.id].capabilities ?? []).includes("steering"),
-                  interrupt: (pluginAlive[agent.id].capabilities ?? []).includes("interrupt"),
-                  progress: (pluginAlive[agent.id].capabilities ?? []).includes("progress"),
-                  files: (pluginAlive[agent.id].capabilities ?? []).includes("files"),
-                  images: (pluginAlive[agent.id].capabilities ?? []).includes("images"),
-                  createSession: (pluginAlive[agent.id].capabilities ?? []).includes("create"),
-                  streaming: (pluginAlive[agent.id].capabilities ?? []).includes("stream") ? "sse" : "poll",
-                  // the plugin is up, and it is the write path: a turn can be sent
-                  send: true,
-                },
-              }
-            : {}),
-        },
-      ],
-    })),
+    otherAgents().map(async (agent) => {
+      const schedules = await pluginSchedules(agent.id);
+      return {
+        id: agent.id,
+        name: agent.name,
+        tags: await pluginTags(agent.id),
+        theme: publicTheme(agent.id, agent.hue, await pluginTheme(agent.id)),
+        runtimes: [
+          {
+            ...agent.runtime,
+            reachable: other[agent.id]?.ok ?? false,
+            ...(schedules !== undefined ? { schedules } : {}),
+            // The aerie plugin advertises what it really serves (it has approvals, unlike DSH today), and
+            // its absence is visible as `file` — the same rule as the DSH runtimes above.
+            ...(pluginAlive[agent.id]
+              ? {
+                  implementation: "plugin",
+                  readVia: undefined,
+                  ...(pluginAlive[agent.id].primarySessionId ? { primarySessionId: pluginAlive[agent.id].primarySessionId } : {}),
+                  capabilities: {
+                    ...agent.runtime.capabilities,
+                    sessions: true,
+                    tasks: true,
+                    primarySession: Boolean(pluginAlive[agent.id].primarySessionId),
+                    approvals: (pluginAlive[agent.id].capabilities ?? []).includes("approvals"),
+                    artifacts: (pluginAlive[agent.id].capabilities ?? []).includes("artifacts"),
+                    steering: (pluginAlive[agent.id].capabilities ?? []).includes("steering"),
+                    interrupt: (pluginAlive[agent.id].capabilities ?? []).includes("interrupt"),
+                    progress: (pluginAlive[agent.id].capabilities ?? []).includes("progress"),
+                    files: (pluginAlive[agent.id].capabilities ?? []).includes("files"),
+                    images: (pluginAlive[agent.id].capabilities ?? []).includes("images"),
+                    createSession: (pluginAlive[agent.id].capabilities ?? []).includes("create"),
+                    streaming: (pluginAlive[agent.id].capabilities ?? []).includes("stream") ? "sse" : "poll",
+                    // the plugin is up, and it is the write path: a turn can be sent
+                    send: true,
+                  },
+                }
+              : {}),
+          },
+        ],
+      };
+    }),
   );
   return [...dsh, ...others];
 };

@@ -2,6 +2,7 @@
 export type IconName =
   | "branch"
   | "chart"
+  | "clock"
   | "external"
   | "chevron"
   | "close"
@@ -63,6 +64,13 @@ const paths: Record<IconName, JSX.Element> = {
       <path d="M4.5 11V7.5" />
       <path d="M7.5 11V4.5" />
       <path d="M10.5 11V8" />
+    </>
+  ),
+  /* a clock: the schedules section's glyph */
+  clock: (
+    <>
+      <circle cx="8" cy="8" r="5.4" />
+      <path d="M8 4.8V8l2.2 1.4" />
     </>
   ),
   external: (

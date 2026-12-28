@@ -623,13 +623,13 @@ session**: back · a 40 px avatar with presence · the agent's name over `harnes
 58 px band and on the same surface. The large avatar belongs to the page, not the chrome. **The body is
 two columns**: on the left, a sticky dossier — a 72 px avatar beside the name, the computed state as a
 `StatusBadge` pill, every `harness · instance · host`, one summary line (*N open · N closed · N need
-you · active Nm ago*), harness, models and tags; on the right, **sessions as a list**, each row an
+you · active Nm ago*), harness, models, schedules and tags; on the right, **sessions as a list**, each row an
 avatar/icon cluster plus two lines — title and age, then cue words and facts: needs-attention (`turn
 failed` rose, `needs you` amber), the sensitive chat's `nsfw`/`intimate` word in the private tint,
 closed, status, kind, source, runtime and model. An open row waiting on a human takes the matching
 warm fill — rose for a failed turn, amber for a decision or overdue wait — and a closed one does not.
 The dossier's section headers are 14 px semibold in the reading tone, each with a quiet glyph (cpu for
-harness, layers for models, tag for tags, thread for sessions), with 14 px medium values below and
+harness, layers for models, clock for schedules, tag for tags, thread for sessions), with 14 px medium values below and
 more air between blocks; each model is on its own line with its session count aligned right, and the
 harness prints as kind · instance · host through `RuntimeFact`. An a2a row names its peer once (the
 source word) rather than twice. Session rows keep their 20/16 px two-line rhythm with 4 px between
@@ -674,6 +674,12 @@ checks them in that order, with a waiting decision after a turn. The state belon
 to the selection: every loaded detail's status and tail and every pending-send count is merged onto its
 own row, open or not, so clicking another session never changes this one's word. A tag is metadata and
 never a status.
+
+**Schedules are the harness's recurring work, read-only.** Beside harness, models and tags the dossier
+carries a `schedules` fact when a harness reports one: each row is the schedule's title over its cadence,
+next and last run in the same faint metadata as model counts (`off` when a stored schedule is disabled);
+a row bound to a session is a quiet link that opens it, otherwise it is plain text. A harness that does
+not advertise `/schedules` has no fact at all; one that reports an empty list says `none scheduled`.
 
 **Tags are words, and an index.** On the agent page they are a third fact beside harness and models: a
 wrapping list of plain `.tag` words — no pill, no colour, the same faint metadata as `main` or a model

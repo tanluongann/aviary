@@ -27,6 +27,7 @@ GET  /theme                         → { hue?, avatar: { hue?, initials?, image
 GET  /avatar                        → the agent's portrait bytes (image/gif, image/png, …)
 GET  /tags                          → { tags: string[] }                                   (when `tags` is advertised)
 PUT  /tags                          { tags: string[] } → { tags: string[] }                 (the full list replaces the old one)
+GET  /schedules                     → { schedules: Schedule[] }                             (when `schedules` is advertised)
 GET  /events                        → text/event-stream: status | item | approval
 GET  /debug                         → what the host offers right now (diagnostic, optional)
 ```
@@ -38,7 +39,7 @@ Rules:
   `revision` string, which changes when the file is edited without changing its ID.
 - **`/describe` is the handshake.** `contract` is an integer; a client refuses a major it does not know.
   `capabilities` is an array — `sessions`, `transcript`, `steering`, `interrupt`, `approvals`,
-  `artifacts`, `progress`, `stream`, `create`, `attachments`, `files`, `images`, `voice`, `theme`, `tags`, `a2a` — and a missing
+  `artifacts`, `progress`, `stream`, `create`, `attachments`, `files`, `images`, `voice`, `theme`, `tags`, `schedules`, `a2a` — and a missing
   capability means the endpoint may answer `501`, never a lie. `voice` means a message may carry an audio
   part (below); without it the window may still dictate text, but it does not promise the sound will
   arrive. It also returns `accepts: {text, images, files, audio}` and a `routes` map of the shapes it
@@ -76,6 +77,17 @@ Rules:
   (an agent may have hand-edited the file); a write **refuses** it with `400` and the reason, so a
   human's editor can say what to fix. The bridge validates again and reports the reason; a plugin
   without the route is an agent with no tags, never an empty list invented by the client.
+- **Scheduled work is read-only.** A plugin that advertises `schedules` answers `GET /schedules` with
+  `{ schedules: Schedule[] }`; one without the capability answers `404`. Each row is the agent's active
+  scheduled work: `id` and `title` are required, and `kind`, `cadence`, `nextAt`, `lastAt`, `enabled`,
+  `sessionId` and `target` are optional — an absent field means the harness does not know, never a
+  guess. `cadence` is the harness's own readable rule (`daily 17:00 · Asia/Shanghai`,
+  `cron 0 4 * * *`, `every 5m`, `one-shot`), the times are ISO 8601 with an offset, `enabled: false`
+  marks a stored schedule that is switched off, and `sessionId` names the session a reminder delivers
+  into when it is bound to one. The plugin filters to this agent's own work (DSH's schedule domain is
+  host-wide, keyed by session id; aerie's rows are per agent) and omits finished one-shots. The bridge
+  normalises the answer onto `Runtime.schedules` in `/api/agents`; absent means this harness cannot
+  report schedules, `[]` means it reports none. Aviary reads schedules and never writes them.
 - **`create` answers `201` with the session as it is**: empty, and without a title until the harness
   chooses one. It must be in the plugin's own `/sessions` from that moment, or the window that made it
   loses the row on its next refresh. **Create through the harness's own creation path** — the one that
@@ -248,8 +260,8 @@ Rules:
 
 | harness | implementation | transport | what it serves |
 |---|---|---|---|
-| DSH | `harness-plugin/` (`dsh-aviary`, cordis) | runtime channel; opt-in debug loopback | the profile's **complete persisted session list** (titles/status from the harness's own `session/list`), transcripts including **cold sessions after a restart**, steering, interrupt, create, attachments (range), files (workspace inbox), artifacts (per-session folder), media (outbound chat/panel), failed-turn `lastError`, `a2a` adapter — approvals not wired; no `voice` or `images` (its providers accept text, and vision is unmeasured) |
-| aerie | `aerie-plugin/` (`aerie`, python) | runtime channel; opt-in debug loopback | sessions, transcript, approvals, steering, interrupt, attachments (inbound + outbound media + uploaded files), files (workspace inbox), artifacts (panel), media, say, close/unclose, progress, failed-turn `lastError`, SSE — no create, no audio input |
+| DSH | `harness-plugin/` (`dsh-aviary`, cordis) | runtime channel; opt-in debug loopback | the profile's **complete persisted session list** (titles/status from the harness's own `session/list`), transcripts including **cold sessions after a restart**, steering, interrupt, create, attachments (range), files (workspace inbox), artifacts (per-session folder), media (outbound chat/panel), failed-turn `lastError`, schedules (from `@deepseek-ai/dsh-schedule`, filtered to the profile's sessions), `a2a` adapter — approvals not wired; no `voice` or `images` (its providers accept text, and vision is unmeasured) |
+| aerie | `aerie-plugin/` (`aerie`, python) | runtime channel; opt-in debug loopback | sessions, transcript, approvals, steering, interrupt, attachments (inbound + outbound media + uploaded files), files (workspace inbox), artifacts (panel), media, say, close/unclose, progress, failed-turn `lastError`, schedules (the `schedules` table + armed timers), SSE — no create, no audio input |
 
 The transport is the **runtime channel**: the plugin opens one outbound WebSocket to
 `<bridge>/api/runtimes/channel`, authenticates with a per-agent runtime token, and answers the same

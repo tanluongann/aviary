@@ -63,6 +63,7 @@ stays on the loopback API instead of failing the agent.
 | `POST /sessions/:id/close` / `unclose` | Aviary visibility flag, not a harness archive; refused while a turn is running |
 | `GET /closed` | the session ids this agent has closed in Aviary |
 | `GET\|PUT /tags` | the agent's own tags, from `aviary-tags-<agent>.json` in the state dir; read per request, so the agent's own edit needs no restart |
+| `GET /schedules` | the agent's recurring schedules from the `schedules` table, with the next armed occurrence and last firing from `timers`; dreaming carries its session id, digests their peer target |
 | session `tags` | optional per-session tags from `aviary-session-tags-<agent>.json` in the state dir (`{"sessions": {"<id>": ["nsfw"]}}`), read fresh on the list and detail; see `docs/SESSION-TAGS.md` |
 | `GET /events` | SSE: `aviary/say`, `aviary/closed`, `aviary/progress` |
 | `GET|POST /sessions/:id/progress` | display-only task progress (per task id), persisted in a per-agent sidecar |
@@ -73,7 +74,7 @@ stays on the loopback API instead of failing the agent.
 | `POST /a2a/send`, `GET /a2a/requests/<id>`, `POST /a2a/requests/<id>/reply\|progress\|cancel`, `GET /a2a/threads` | local agent-facing adapter door; the plugin holds the runtime token and the hub derives identity |
 
 Capabilities advertised: `sessions`, `transcript`, `approvals`, `steering`, `interrupt`, `attachments`,
-`files`, `artifacts`, `media`, `progress`, `stream`, `theme`, `tags`, `a2a`. **Not** `create` (aerie has no way
+`files`, `artifacts`, `media`, `progress`, `stream`, `theme`, `tags`, `schedules`, `a2a`. **Not** `create` (aerie has no way
 to make a session), not `voice` or `images` (the message write takes text; files are pointers into the
 agent's workspace, never model content parts).
 

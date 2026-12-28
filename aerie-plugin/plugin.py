@@ -117,6 +117,27 @@ def _session_title(scope: str, label: str | None = None) -> str:
     return f"session · {scope}"
 
 
+def _schedule_cadence(cron: str, zone_name: str = "") -> str:
+    """A daily cron reads as "daily 04:00 · Asia/Shanghai"; anything else keeps its cron expression."""
+    raw = str(cron or "").strip()
+    suffix = f" · {zone_name}" if zone_name else ""
+    match = re.fullmatch(r"(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*", raw)
+    if match:
+        minute, hour = int(match.group(1)), int(match.group(2))
+        if 0 <= minute <= 59 and 0 <= hour <= 23:
+            return f"daily {hour:02d}:{minute:02d}{suffix}"
+    return f"cron {raw}{suffix}" if raw else ""
+
+
+def _schedule_title(kind: str, target: str = "") -> str:
+    """The words a person knows a scheduled job by; the kind stays the machine fact."""
+    if kind == "dreaming.daily":
+        return "dreaming"
+    if kind == "a2a.digest":
+        return f"digest to {target}" if target else "digest"
+    return kind or "schedule"
+
+
 def _first_line(text: str, limit: int = 120) -> str:
     line = (text or "").strip().split("\n")[0]
     return line if len(line) <= limit else f"{line[: limit - 1]}…"
@@ -738,6 +759,8 @@ class AviaryPlugin:
                 return self._json(200, self.theme())
             if route == "/tags":
                 return self._json(200, {"tags": self.tags()})
+            if route == "/schedules":
+                return self._json(200, {"schedules": self.schedules()})
             if route == "/a2a/threads":
                 query_string = f"?{parsed.query}" if parsed.query else ""
                 status, body = self._a2a_hub("GET", f"/api/a2a/runtime/threads{query_string}")
@@ -1813,6 +1836,73 @@ class AviaryPlugin:
         )
         return rows[0]["session_id"] if rows else None
 
+    def schedules(self) -> list[dict[str, Any]]:
+        """Recurring schedules this agent owns, with the next armed occurrence and last firing.
+
+        Aerie's scheduler is one mechanism for every cron-like job: `schedules` holds the declared
+        intent (kind, target, daily cron, enabled) and the timers derived from it carry the next due
+        and last fired time. Reading both gives the window what the scheduler runs, never a guess.
+        """
+        rows = self._rows(
+            "SELECT schedule_id, kind, target_id, cron, enabled FROM schedules "
+            "WHERE agent_id = ? ORDER BY kind, target_id, schedule_id",
+            (self.agent_id,),
+        )
+        zone = str(getattr(self.ctx.config, "timezone", "") or "")
+        timers = self._rows(
+            "SELECT kind, payload, due_at, fired_at, status FROM timers "
+            "WHERE target_agent = ? AND status IN ('pending','fired')",
+            (self.agent_id,),
+        )
+        next_due: dict[tuple[str, str], str] = {}
+        last_fired: dict[tuple[str, str], str] = {}
+        for timer in timers:
+            payload = _payload(timer.get("payload")) or {}
+            kind = str(payload.get("kind") or "").strip()
+            if not kind:
+                raw = str(timer.get("kind") or "")
+                kind = raw[len("schedule:"):] if raw.startswith("schedule:") else raw
+            target = str(payload.get("target_id") or "")
+            key = (kind, target)
+            due = _iso(timer.get("due_at"))
+            if timer.get("status") == "pending" and due and (key not in next_due or due < next_due[key]):
+                next_due[key] = due
+            fired = _iso(timer.get("fired_at")) or due
+            if timer.get("status") == "fired" and fired and (key not in last_fired or fired > last_fired[key]):
+                last_fired[key] = fired
+        dreaming = self._rows(
+            "SELECT session_id FROM sessions WHERE agent_id = ? AND scope = 'workflow:dreaming' "
+            "ORDER BY created_at DESC LIMIT 1",
+            (self.agent_id,),
+        )
+        dreaming_session = str(dreaming[0].get("session_id") or "") if dreaming else ""
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            kind = str(row.get("kind") or "")
+            target = str(row.get("target_id") or "")
+            key = (kind, target)
+            item: dict[str, Any] = {
+                "id": str(row.get("schedule_id") or ""),
+                "title": _schedule_title(kind, target),
+                "kind": kind,
+                "enabled": bool(row.get("enabled")),
+            }
+            cadence = _schedule_cadence(str(row.get("cron") or ""), zone)
+            if cadence:
+                item["cadence"] = cadence
+            if key in next_due:
+                item["nextAt"] = next_due[key]
+            if key in last_fired:
+                item["lastAt"] = last_fired[key]
+            if kind == "dreaming.daily" and dreaming_session:
+                item["sessionId"] = dreaming_session
+            if target:
+                item["target"] = target
+            if item["id"]:
+                out.append(item)
+        out.sort(key=lambda item: (item.get("nextAt") or "9999", item["title"], item["id"]))
+        return out
+
     @staticmethod
     def _image_name(value: Any) -> str | None:
         """A bare image file name (no path), with an image extension; anything else is not an avatar."""
@@ -2224,7 +2314,7 @@ class AviaryPlugin:
                 "endpoint": "channel" if self.bridge else (f"{self.host}:{self.port}" if self.port is not None else "none"),
             },
             "primarySessionId": self.primary_session_id(),
-            "capabilities": ["sessions", "transcript", "approvals", "steering", "interrupt", "attachments", "files", "artifacts", "media", "progress", "stream", "theme", "tags", "a2a"],
+            "capabilities": ["sessions", "transcript", "approvals", "steering", "interrupt", "attachments", "files", "artifacts", "media", "progress", "stream", "theme", "tags", "schedules", "a2a"],
             # This harness writes text and reads inbound media/files; it does not accept an audio part,
             # so a window must not offer one.
             "accepts": {"text": True, "images": False, "files": True, "audio": False},
@@ -2247,6 +2337,7 @@ class AviaryPlugin:
                 "theme": "GET /theme",
                 "avatar": "GET /avatar",
                 "tags": "GET|PUT /tags",
+                "schedules": "GET /schedules",
                 "a2aRequests": "POST /a2a/requests",
                 "a2aToPerson": "POST /a2a/to-person",
                 "a2aSend": "POST /a2a/send",

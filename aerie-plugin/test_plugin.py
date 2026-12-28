@@ -107,7 +107,10 @@ def plugin_with(rows, blobs=None):
     workspace = Path(tempfile.mkdtemp())
     instance.ctx = types.SimpleNamespace(
         card={"model_policy": {"pinned_model": "deepseek/deepseek-flash"}},
-        config=types.SimpleNamespace(agent_workspace_dir=lambda _agent: workspace),
+        config=types.SimpleNamespace(
+            agent_workspace_dir=lambda _agent: workspace,
+            timezone="Asia/Shanghai",
+        ),
     )
     return instance
 
@@ -544,6 +547,112 @@ class SessionTags(unittest.TestCase):
         self.assertNotIn("tags", plugin.read_session("s1"))
 
 
+class Schedules(unittest.TestCase):
+    """The agent's recurring schedules, with the timer each one is currently armed for."""
+
+    class DB:
+        def query(self, sql, _params=()):
+            if "FROM schedules" in sql:
+                return [
+                    {
+                        "schedule_id": "sched-dream",
+                        "kind": "dreaming.daily",
+                        "target_id": "",
+                        "cron": "0 4 * * *",
+                        "enabled": 1,
+                    },
+                    {
+                        "schedule_id": "sched-digest",
+                        "kind": "a2a.digest",
+                        "target_id": "peer-a",
+                        "cron": "30 8 * * *",
+                        "enabled": 0,
+                    },
+                ]
+            if "FROM timers" in sql:
+                return [
+                    {
+                        "kind": "schedule:dreaming.daily",
+                        "payload": json.dumps({
+                            "agent_id": "coral",
+                            "kind": "dreaming.daily",
+                            "target_id": "",
+                            "scheduled_for": "2026-12-28T20:00:00.000000Z",
+                        }),
+                        "due_at": "2026-12-28T20:00:00.000000Z",
+                        "fired_at": None,
+                        "status": "pending",
+                    },
+                    {
+                        "kind": "schedule:dreaming.daily",
+                        "payload": json.dumps({
+                            "agent_id": "coral",
+                            "kind": "dreaming.daily",
+                            "target_id": "",
+                            "scheduled_for": "2026-12-27T20:00:00.000000Z",
+                        }),
+                        "due_at": "2026-12-27T20:00:00.000000Z",
+                        "fired_at": "2026-12-27T20:00:00.335973Z",
+                        "status": "fired",
+                    },
+                ]
+            if "FROM sessions" in sql:
+                return [{"session_id": "01DREAM"}]
+            return []
+
+    def test_reads_schedules_with_next_and_last(self):
+        instance = plugin_with([])
+        instance._db = self.DB()
+        status, _headers, body = instance.dispatch("GET", "/schedules")
+        self.assertEqual(status, 200)
+        rows = json.loads(body)["schedules"]
+        self.assertEqual(
+            rows,
+            [
+                {
+                    "id": "sched-dream",
+                    "title": "dreaming",
+                    "kind": "dreaming.daily",
+                    "enabled": True,
+                    "cadence": "daily 04:00 · Asia/Shanghai",
+                    "nextAt": "2026-12-28T20:00:00.000000Z",
+                    "lastAt": "2026-12-27T20:00:00.335973Z",
+                    "sessionId": "01DREAM",
+                },
+                {
+                    "id": "sched-digest",
+                    "title": "digest to peer-a",
+                    "kind": "a2a.digest",
+                    "enabled": False,
+                    "cadence": "daily 08:30 · Asia/Shanghai",
+                    "target": "peer-a",
+                },
+            ],
+        )
+
+    def test_keeps_an_unknown_cron_expression_verbatim(self):
+        instance = plugin_with([])
+        instance._db = self.FakeCronDB()
+        _status, _headers, body = instance.dispatch("GET", "/schedules")
+        row = json.loads(body)["schedules"][0]
+        self.assertEqual(row["cadence"], "cron */15 9-17 * * 1-5 · Asia/Shanghai")
+        self.assertEqual(row["kind"], "backup.daily")
+
+    class FakeCronDB:
+        def query(self, sql, _params=()):
+            if "FROM schedules" in sql:
+                return [
+                    {
+                        "schedule_id": "sched-cron",
+                        "kind": "backup.daily",
+                        "target_id": "",
+                        "cron": "*/15 9-17 * * 1-5",
+                        "enabled": 1,
+                    }
+                ]
+            return []
+
+
 class SteeringAndFiles(unittest.TestCase):
     class DB:
         def __init__(self, running=False, items=None):
@@ -716,6 +825,8 @@ class ContractDispatch(unittest.TestCase):
         self.assertEqual(payload["agent"], "coral")
         self.assertIn("tags", payload["capabilities"])
         self.assertEqual(payload["routes"]["tags"], "GET|PUT /tags")
+        self.assertIn("schedules", payload["capabilities"])
+        self.assertEqual(payload["routes"]["schedules"], "GET /schedules")
         status, _headers, body = instance.dispatch("GET", "/sessions/nope")
         self.assertEqual(status, 404)
         self.assertEqual(json.loads(body)["error"], "no such session")

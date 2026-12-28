@@ -42,6 +42,9 @@ let stops: string[];
 let cancels: unknown[][];
 /** the harness's in-memory session service: deliberately NOT this plugin's index (it can be global) */
 let sessionStore: Map<string, unknown>;
+/** the host-wide schedule service's catalog: entries from every profile share this one store */
+let scheduleEntries: Array<Record<string, unknown>>;
+let scheduleServicePresent: boolean;
 
 type Part = { type: string; text?: string; mimeType?: string; data?: string; durationMs?: number; path?: string; name?: string };
 type Message = { content: Part[]; source: { kind: string; rpcId?: string; clientTimeZone?: string } };
@@ -79,6 +82,8 @@ const request = async (method: string, path: string, body?: unknown) => {
 beforeEach(() => {
   live = new Map();
   sessionStore = new Map();
+  scheduleEntries = [];
+  scheduleServicePresent = true;
   // A real live session this agent owns has its profile store directory; the send guard reads that
   // ownership. Make the fake's `live.set` create it, so a live session is an owned session.
   const setLive = live.set.bind(live);
@@ -109,6 +114,9 @@ beforeAll(async () => {
     get(name: string) {
       if (name === "agents") return { get: (id: string) => live.get(id) };
       if (name === "sessions") return { store: sessionStore };
+      if (name === "schedule") {
+        return scheduleServicePresent ? { catalog: async () => scheduleEntries } : undefined;
+      }
       if (name === "agentDefaultModel") return { currentSelection: () => ({ provider: "p", model: "m" }) };
       if (name === "sessionController") {
         return {
@@ -226,6 +234,113 @@ describe("the DSH plugin answers the harness contract", () => {
     // tags are the agent's own file; the plugin serves them on the same handshake
     expect(body.capabilities).toContain("tags");
     expect(body.routes.tags).toBe("GET|PUT /tags");
+    expect(body.capabilities).toContain("schedules");
+    expect(body.routes.schedules).toBe("GET /schedules");
+  });
+
+  it("does not advertise schedules when the profile has no schedule service", async () => {
+    scheduleServicePresent = false;
+    const { body } = await request("GET", "/describe");
+    expect(body.capabilities).not.toContain("schedules");
+    expect(body.routes.schedules).toBeUndefined();
+    expect((await request("GET", "/schedules")).status).toBe(404);
+  });
+
+  it("lists this profile's active scheduled work, with cadence and next/last times", async () => {
+    emit({ sessionId: "aviary-s-list" }, { type: "session/title", seq: 1, time: Date.now(), data: { title: "scheduled session" } });
+    scheduleEntries = [
+      {
+        id: "schedule-other",
+        sessionId: "aviary-other-profile",
+        status: "active",
+        kind: "daily",
+        title: "Willow's brief",
+        time: "07:00:00.000",
+        timeZone: "UTC",
+        scheduledAt: "2026-12-28T23:00:00.000Z",
+      },
+      {
+        id: "schedule-daily",
+        sessionId: "aviary-s-list",
+        status: "active",
+        kind: "daily",
+        title: "Daily brief",
+        prompt: "read the brief",
+        time: "17:00:00.000",
+        timeZone: "Asia/Shanghai",
+        scheduledAt: "2026-12-28T09:00:00.000Z",
+        lastDelivery: { scheduledAt: "2026-12-27T09:00:00.000Z", deliveredAt: "2026-12-27T09:00:00.012Z", messageId: "m1" },
+      },
+      {
+        id: "schedule-cron",
+        sessionId: "aviary-s-list",
+        status: "active",
+        kind: "cron",
+        title: "Deploy check",
+        expression: "*/15 9-17 * * 1-5",
+        timeZone: "UTC",
+        scheduledAt: "2026-12-28T10:00:00.000Z",
+      },
+      {
+        id: "schedule-every",
+        sessionId: "aviary-s-list",
+        status: "active",
+        kind: "every",
+        title: "Queue check",
+        everySeconds: 300,
+        scheduledAt: "2026-12-28T10:05:00.000Z",
+      },
+      {
+        id: "schedule-weekly",
+        sessionId: "aviary-s-list",
+        status: "active",
+        kind: "weekly",
+        title: "Weekly review",
+        time: "09:00:00.000",
+        timeZone: "Asia/Shanghai",
+        weekdays: [1, 3],
+        scheduledAt: "2026-12-29T01:00:00.000Z",
+      },
+      {
+        id: "schedule-once",
+        sessionId: "aviary-s-list",
+        status: "active",
+        kind: "at",
+        title: "Release review",
+        scheduledAt: "2026-12-29T09:00:00.000Z",
+      },
+      {
+        id: "schedule-ended",
+        sessionId: "aviary-s-list",
+        status: "inactive",
+        kind: "daily",
+        title: "Old brief",
+        time: "08:00:00.000",
+        timeZone: "UTC",
+        scheduledAt: "2026-12-01T08:00:00.000Z",
+      },
+    ];
+    const { status, body } = await request("GET", "/schedules");
+    expect(status).toBe(200);
+    expect(body.schedules).toEqual([
+      expect.objectContaining({
+        id: "schedule-daily",
+        title: "Daily brief",
+        kind: "daily",
+        cadence: "daily 17:00 · Asia/Shanghai",
+        nextAt: "2026-12-28T09:00:00.000Z",
+        lastAt: "2026-12-27T09:00:00.012Z",
+        enabled: true,
+        sessionId: "aviary-s-list",
+      }),
+      expect.objectContaining({ id: "schedule-cron", cadence: "cron */15 9-17 * * 1-5 · UTC" }),
+      expect.objectContaining({ id: "schedule-every", cadence: "every 5m" }),
+      expect.objectContaining({ id: "schedule-weekly", cadence: "weekly Mon, Wed 09:00 · Asia/Shanghai" }),
+      expect.objectContaining({ id: "schedule-once", cadence: "one-shot" }),
+    ]);
+    // the prompt is for the model, not the dossier; other profiles' and inactive tasks are not this agent's
+    expect(JSON.stringify(body.schedules)).not.toContain("read the brief");
+    expect(body.schedules.some((row: { id: string }) => row.id === "schedule-other" || row.id === "schedule-ended")).toBe(false);
   });
 
   it("lists what it can name, with the transcript on demand", async () => {

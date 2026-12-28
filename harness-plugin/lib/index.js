@@ -439,6 +439,16 @@ export function apply(ctx, config = {}) {
   }
 
   const agents = () => ctx.get?.("agents");
+  // The harness's durable schedule service, when this profile mounts `@deepseek-ai/dsh-schedule`.
+  // It is looked up lazily: plugins mount in order, and a profile without the service is an agent
+  // with no schedules rather than a failed boot.
+  const scheduleService = () => {
+    try {
+      return ctx.get?.("schedule");
+    } catch {
+      return undefined;
+    }
+  };
   const profileDir = ctx.profileContext?.dir;
   // `profileContext.home` is the DSH root (~/.dsh); the profile's workspace is one level under it, and
   // that is the cwd a session's store directory (and its persisted header) is keyed by
@@ -1089,6 +1099,38 @@ export function apply(ctx, config = {}) {
     const temp = `${target}.tmp`;
     writeFileSync(temp, JSON.stringify({ tags }));
     renameSync(temp, target);
+  };
+
+  // ---- the harness's own scheduled work ----
+  // DSH's `schedule` service holds durable reminders (one-shot, every, daily, weekly, cron) bound to
+  // a Session id, but the domain is host-wide: another profile's tasks share the same store. Only
+  // this agent's own sessions are listed, using the same ownership rule as its sessions list.
+  const shortClock = (value) => {
+    const match = /^(\d{2}):(\d{2})/.exec(String(value ?? ""));
+    return match ? `${match[1]}:${match[2]}` : String(value ?? "");
+  };
+  const WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const formatEvery = (seconds) => {
+    const n = Number(seconds);
+    if (!Number.isFinite(n) || n <= 0) return "";
+    if (n < 60) return `${Math.round(n)}s`;
+    if (n < 3600) return `${Math.round(n / 60)}m`;
+    if (n < 86_400) return `${Math.round(n / 3600)}h`;
+    return `${Math.round(n / 86_400)}d`;
+  };
+  const cadenceOf = (entry) => {
+    const zone = typeof entry.timeZone === "string" && entry.timeZone ? ` · ${entry.timeZone}` : "";
+    if (entry.kind === "daily") return `daily ${shortClock(entry.time)}${zone}`;
+    if (entry.kind === "weekly") {
+      const days = Array.isArray(entry.weekdays)
+        ? entry.weekdays.map((day) => WEEKDAY_NAMES[Number(day) - 1]).filter(Boolean).join(", ")
+        : "";
+      return `weekly ${days ? `${days} ` : ""}${shortClock(entry.time)}${zone}`;
+    }
+    if (entry.kind === "cron") return `cron ${entry.expression ?? ""}${zone}`.trim();
+    if (entry.kind === "every") return `every ${formatEvery(entry.everySeconds)}`.trim();
+    if (entry.kind === "at" || entry.kind === "after") return "one-shot";
+    return typeof entry.kind === "string" ? entry.kind : "";
   };
 
   /** attachment bodies seen while projecting, keyed `${sessionId}/${id}` */
@@ -1815,7 +1857,9 @@ export function apply(ctx, config = {}) {
     }
   };
 
-  const describe = () => ({
+  const describe = () => {
+    const schedules = scheduleService() !== undefined;
+    return {
     contract: 1,
     agent: ctx.profileContext?.name ?? ctx.profileContext?.instance ?? "dsh",
     runtime: {
@@ -1829,7 +1873,7 @@ export function apply(ctx, config = {}) {
     // no `voice`: DSH's providers accept text and image content. An audio part is unrepresentable
     // (`UNSUPPORTED_CONTENT`, measured live 2026-12-07) and poisons every later turn in that session;
     // the browser dictates instead. The contract keeps `voice` for a harness whose model takes audio.
-    capabilities: ["sessions", "transcript", "steering", "interrupt", "progress", "stream", "create", "attachments", "files", "artifacts", "media", "theme", "tags", "a2a"],
+    capabilities: ["sessions", "transcript", "steering", "interrupt", "progress", "stream", "create", "attachments", "files", "artifacts", "media", "theme", "tags", "a2a", ...(schedules ? ["schedules"] : [])],
     // What a message may carry. `files` is the plugin making bytes readable to the agent; `images`
     // would mean the model sees the picture, which this fleet has not measured, so it is false.
     accepts: { text: true, images: false, files: true, audio: false },
@@ -1853,6 +1897,7 @@ export function apply(ctx, config = {}) {
       theme: "GET /theme",
       avatar: "GET /avatar",
       tags: "GET|PUT /tags",
+      ...(schedules ? { schedules: "GET /schedules" } : {}),
       a2aRequests: "POST /a2a/requests",
       a2aToPerson: "POST /a2a/to-person",
       a2aSend: "POST /a2a/send",
@@ -1875,9 +1920,11 @@ export function apply(ctx, config = {}) {
       agents: agents() !== undefined,
       approval: ctx.get?.("approval") !== undefined,
       userQuestions: ctx.get?.("userQuestions") !== undefined,
+      schedule: schedules,
     },
     uptimeMs: Date.now() - startedAt,
-  });
+    };
+  };
 
   // ---- the harness's persisted store (owned here, not by the bridge) ----
   const logFile = (sessionId) => {
@@ -2120,6 +2167,44 @@ export function apply(ctx, config = {}) {
   const knownIds = () => [...new Set([...ring.ids(), ...persistedIds()])];
   /** Is this id one of this agent's own sessions? Content writes must not reach another agent's. */
   const ownsSession = (id) => knownIds().includes(id);
+  /**
+   * This agent's active scheduled tasks, read from the harness's schedule catalog and filtered to the
+   * sessions this profile owns. Undefined means the profile has no schedule service (unsupported);
+   * inactive rows are finished one-shots or ended rules and are not upcoming work.
+   */
+  const schedulesForAgent = async () => {
+    const service = scheduleService();
+    if (!service || typeof service.catalog !== "function") return undefined;
+    const entries = await service.catalog();
+    if (!Array.isArray(entries)) return [];
+    const owned = new Set(knownIds());
+    const out = [];
+    for (const entry of entries) {
+      if (!entry || entry.status !== "active") continue;
+      const sessionId = typeof entry.sessionId === "string" ? entry.sessionId : "";
+      if (!sessionId || !owned.has(sessionId)) continue;
+      const id = typeof entry.id === "string" ? entry.id.trim() : "";
+      const title = typeof entry.title === "string" ? entry.title.trim() : "";
+      if (!id || !title) continue;
+      const cadence = cadenceOf(entry);
+      const last = entry.lastDelivery && typeof entry.lastDelivery === "object" ? entry.lastDelivery : undefined;
+      const lastAt = typeof last?.deliveredAt === "string" && last.deliveredAt ? last.deliveredAt : undefined;
+      out.push({
+        id: id.slice(0, 200),
+        title: title.slice(0, 200),
+        kind: typeof entry.kind === "string" ? entry.kind : "schedule",
+        ...(cadence ? { cadence } : {}),
+        ...(typeof entry.scheduledAt === "string" && entry.scheduledAt ? { nextAt: entry.scheduledAt } : {}),
+        ...(lastAt ? { lastAt } : {}),
+        enabled: true,
+        sessionId,
+      });
+    }
+    return out.sort(
+      (a, b) =>
+        String(a.nextAt ?? "9999").localeCompare(String(b.nextAt ?? "9999")) || a.id.localeCompare(b.id),
+    );
+  };
   const order = (a, b) =>
     (a.status === "running") !== (b.status === "running")
       ? a.status === "running"
@@ -2409,6 +2494,13 @@ export function apply(ctx, config = {}) {
           return json(res, 200, { tags: checked.tags });
         }
         return json(res, 405, { error: "use GET or PUT" });
+      }
+      // Recurring and one-shot work the harness holds for this agent's sessions (a cron, a daily
+      // brief, a reminder). Read-only here: the harness owns the schedule service and its writers.
+      if (url.pathname === "/schedules" && req.method === "GET") {
+        const schedules = await schedulesForAgent();
+        if (schedules === undefined) return json(res, 404, { error: "this harness has no schedule service" });
+        return json(res, 200, { schedules });
       }
       if (url.pathname === "/avatar") {
         const { name } = appearance();

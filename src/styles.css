@@ -1444,6 +1444,15 @@ button.attachment-file { cursor: pointer; }
 .agent-fact-number { margin: 0; color: var(--text); font-size: var(--text-md); }
 .agent-fact-muted, .agent-fact-empty { color: var(--text-faint); font-size: var(--text-md); line-height: 20px; }
 .agent-fact-empty { margin: 0; }
+/* Scheduled work is a list of quiet rows in the dossier: title over the cadence and next/last run;
+   a row bound to a session is a link that opens it. */
+.agent-schedules { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
+.agent-schedule { display: grid; gap: 2px; width: 100%; min-width: 0; padding: 0; text-align: left; }
+.agent-schedule-link { border-radius: var(--radius-sm); }
+.agent-schedule-title { color: var(--text); font-size: var(--text-md); font-weight: 500; line-height: 20px; overflow-wrap: anywhere; }
+@media (hover: hover) { .agent-schedule-link:hover .agent-schedule-title { color: var(--text-accent); } }
+.agent-schedule-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); color: var(--text-faint); font-size: var(--text-xs); line-height: 16px; }
+.agent-schedule-meta > span + span::before { content: "·"; margin-right: var(--space-2); color: var(--text-faint); }
 /* The card leads with who is talking: a human and the agent, two agents, or the agent and its
    nightly moon / a branch for a delegation. Explicit 22 px so the phone's global 34 px avatar rule
    does not inflate the fixed card. The glyph is a quiet disc, never an accent (these are read-only). */
