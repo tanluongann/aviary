@@ -52,8 +52,10 @@ here clears 4.5 : 1 on every surface it is used on, so Aviary's secondary text i
 the reference's.
 
 **Borders.** A 1 px stroke costs two more to make it read and turns a page into a table. Rules survive
-only on the things that are genuinely fields: the composer, the sheet edge, the popover. Everything
-else separates by tone step and air. The operator, 2026-12-04: *"too many borders, objects don't use space
+only on the things that are genuinely fields — the composer, the sheet edge, the popover — and on
+**list cards** (2026-12-29): a list in settings, the agent page or the content home is one bordered
+card holding its rows, with one 1 px rule between items; it is the card that groups the list, not a
+border around every row. Everything else separates by tone step and air. The operator, 2026-12-04: *"too many borders, objects don't use space
 wisely, colors are not harmonious"* — the version before this one had 30-odd outlined chips, pills and
 tiles and four competing hues. The lines themselves were softened 2026-12-10 (*"the borders are too
 contrasty with the backgrounds"*), then reduced to one rule: **every edge is the text colour at
@@ -680,6 +682,9 @@ carries a `schedules` fact when a harness reports one: each row is the schedule'
 next and last run in the same faint metadata as model counts (`off` when a stored schedule is disabled);
 a row bound to a session is a quiet link that opens it, otherwise it is plain text. A harness that does
 not advertise `/schedules` has no fact at all; one that reports an empty list says `none scheduled`.
+The dossier's lists (harness, models, schedules, tags) and the sessions list are each one bordered
+card (`list-card`) with a single rule between rows; the settings rows and the content home's facts,
+tasks and files follow the same card, so a list reads as one grouped object everywhere.
 
 **Tags are words, and an index.** On the agent page they are a third fact beside harness and models: a
 wrapping list of plain `.tag` words — no pill, no colour, the same faint metadata as `main` or a model

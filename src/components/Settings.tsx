@@ -109,7 +109,7 @@ function DevicesSection() {
       {devices === undefined ? (
         <p className="settings-hint" role="status">loading devices…</p>
       ) : devices.length ? (
-        <ul className="settings-device-list">
+        <ul className="settings-device-list list-card">
           {devices.map((device) => (
             <li key={device.id} className="settings-device-row">
               <span className="settings-device-main">
@@ -522,6 +522,7 @@ export function Settings({
         <div className="settings-column">
         <section className="settings-section" aria-label="appearance">
           <SectionHeader icon="palette">appearance</SectionHeader>
+          <div className="list-card">
           <Row label="theme">
             {SCHEMES.map((option) => {
               const value = option.key === "system" ? null : option.key;
@@ -568,6 +569,7 @@ export function Settings({
               groupLabel="accent colour"
             />
           </Row>
+          </div>
           <p className="settings-note">
             the accent is the app's own colour (live, main, send). a conversation's colour is set from the
             home tab of its content panel, per session.
@@ -576,6 +578,7 @@ export function Settings({
 
         <section className="settings-section" aria-label="voice">
           <SectionHeader icon="mic">voice</SectionHeader>
+          <div className="list-card">
           <Row label="read aloud">
             <select
               className="settings-select"
@@ -623,6 +626,7 @@ export function Settings({
               <option value="pt-BR">Português (Brasil)</option>
             </select>
           </Row>
+          </div>
           <p className="settings-hint">
             {!speechCatalog
               ? "checking the bridge for read-aloud voices…"
@@ -641,7 +645,7 @@ export function Settings({
           <SectionHeader icon="sidebar">agents in the left panel</SectionHeader>
           <p className="settings-hint">Hidden agents stay reachable with ⌘K and from their overview.</p>
           {agents.length ? (
-            <ul className="settings-agent-list">
+            <ul className="settings-agent-list list-card">
               {agents.map((agent) => {
                 const visible = !hiddenAgents.includes(agent.id);
                 const avatar = resolveAvatar(agent);

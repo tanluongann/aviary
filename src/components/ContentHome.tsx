@@ -384,7 +384,7 @@ export function ContentHome({
             </p>
           )
         )}
-        <dl className="content-home-facts">
+        <dl className="content-home-facts list-card">
           {self ? (
             <>
               <FactGroup>
@@ -477,7 +477,7 @@ export function ContentHome({
           <SectionHeader icon="tag" count={tags.length > 0 ? tags.length : undefined}>
             tags
           </SectionHeader>
-          <div className="agent-tags" role="group" aria-label="tags" data-testid="note-tag-list">
+          <div className="agent-tags agent-tags-card" role="group" aria-label="tags" data-testid="note-tag-list">
             {tags.map((tag) => (
               <span className="tag agent-tag" key={tag}>
                 {tag}
@@ -555,7 +555,7 @@ export function ContentHome({
       {!self && hasLiveProgress(progress) && (
         <section className="content-home-tasks" aria-label="tasks from the agent">
           <SectionHeader icon="list">tasks</SectionHeader>
-          <ProgressStack tasks={progress ?? []} bare />
+          <ProgressStack tasks={progress ?? []} bare card />
         </section>
       )}
 

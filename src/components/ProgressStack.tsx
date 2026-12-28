@@ -11,7 +11,7 @@ import { ProgressRing } from "./ProgressRing";
 
 const VISIBLE = 3;
 
-export function ProgressStack({ tasks, bare = false, all = false }: { tasks?: TaskProgress[]; bare?: boolean; all?: boolean }) {
+export function ProgressStack({ tasks, bare = false, all = false, card = false }: { tasks?: TaskProgress[]; bare?: boolean; all?: boolean; /** the rows sit in a bordered list card (the content home) */ card?: boolean }) {
   const [now, setNow] = useState(() => new Date());
   const [expanded, setExpanded] = useState(false);
   const list = tasks ?? [];
@@ -32,7 +32,7 @@ export function ProgressStack({ tasks, bare = false, all = false }: { tasks?: Ta
   const hidden = candidates.length - shown.length;
   return (
     <div className={`progress-stack${bare ? " is-bare" : ""}`} data-testid="progress-stack" aria-label="task progress">
-      <ul>
+      <ul className={card ? "list-card" : undefined}>
         {shown.map((task) => {
           const done = task.state === "done";
           const view = progressView(task, now);

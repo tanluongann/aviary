@@ -25,7 +25,7 @@ export function ArtifactList({
   actionTestIdPrefix?: string;
 }) {
   return (
-    <ul>
+    <ul className="list-card">
       {artifacts.map((artifact) => {
         const source = artifactSource(artifact);
         return (

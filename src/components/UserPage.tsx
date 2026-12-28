@@ -262,7 +262,7 @@ export function UserPage({
 
             <section className="agent-facts" aria-label="your information">
               <DossierFact icon="people" title="identity">
-                <ul className="agent-models">
+                <ul className="agent-models list-card">
                   <li className="agent-model">
                     <span className="agent-model-id">{user.name}</span>
                     <span className="agent-model-count">{user.role}</span>
@@ -275,7 +275,7 @@ export function UserPage({
                 </ul>
               </DossierFact>
               <DossierFact icon="note" title="notes">
-                <ul className="agent-models">
+                <ul className="agent-models list-card">
                   <li className="agent-model">
                     <span className="agent-model-id">
                       {noteCount} note{noteCount === 1 ? "" : "s"}
@@ -289,7 +289,7 @@ export function UserPage({
                 </ul>
               </DossierFact>
               <DossierFact icon="tag" title="note tags">
-                <div className="agent-tags" role="group" aria-label="note tags" data-testid="user-note-tags">
+                <div className="agent-tags agent-tags-card" role="group" aria-label="note tags" data-testid="user-note-tags">
                   {tagCounts.map(([tag, count]) => (
                     <span
                       className="tag agent-tag"
@@ -309,7 +309,7 @@ export function UserPage({
             <DossierSessionsHead query={query} onQuery={setQuery} />
 
             {shown.length ? (
-              <ul className="agent-session-list" data-testid="user-session-list">
+              <ul className="agent-session-list list-card" data-testid="user-session-list">
                 {shown.map(({ agent, runtime, session }) => {
                   const avatar = resolveAvatar(agent);
                   const model = currentModel(session) ?? session.model;

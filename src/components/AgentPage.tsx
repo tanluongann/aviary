@@ -294,7 +294,7 @@ export function AgentPage({
 
           <section className="agent-facts" aria-label="agent information">
           <DossierFact icon="cpu" title="harness">
-            <ul className="agent-harnesses">
+            <ul className="agent-harnesses list-card">
               {agent.runtimes.map((runtime) => (
                 <li key={runtime.id}>
                   <RuntimeFact runtime={runtime} />
@@ -305,7 +305,7 @@ export function AgentPage({
           </DossierFact>
           <DossierFact icon="layers" title="models">
             {models.length ? (
-              <ul className="agent-models">
+              <ul className="agent-models list-card">
                 {models.map(({ model, count }) => (
                   <li key={`${model.provider}/${model.model}`} className="agent-model">
                     <span className="agent-model-id">
@@ -324,7 +324,7 @@ export function AgentPage({
           {hasSchedules && (
             <DossierFact icon="clock" title="schedules">
               {schedules.length ? (
-                <ul className="agent-schedules" data-testid="agent-schedules">
+                <ul className="agent-schedules list-card" data-testid="agent-schedules">
                   {schedules.map(({ schedule, runtimeId }) => {
                     const next = formatNext(schedule.nextAt, now);
                     const nextLabel = next === "due" ? "due" : next ? `next ${next}` : "";
@@ -371,7 +371,7 @@ export function AgentPage({
           )}
           {Array.isArray(tags) && (
             <DossierFact icon="tag" title="tags">
-              <div className="agent-tags" role="group" aria-label="tags" data-testid="agent-tags">
+              <div className="agent-tags agent-tags-card" role="group" aria-label="tags" data-testid="agent-tags">
                 {tags.map((tag) => (
                   <span className="tag agent-tag" key={tag}>
                     {tag}
@@ -488,7 +488,7 @@ export function AgentPage({
           ) : null}
 
           {shown.length ? (
-            <ul className="agent-session-list">
+            <ul className="agent-session-list list-card">
               {shown.map(({ session, runtimeId, runtimeKind, runtimeInstance, thread }) => {
                 const model = currentModel(session) ?? session.model;
                 const attention = needsAttention(session, now);
