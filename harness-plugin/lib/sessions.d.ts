@@ -29,8 +29,10 @@ export interface SessionError {
   turn?: number;
 }
 
+export function attachmentMime(part: unknown): string | undefined;
 export function attachmentKind(part: unknown): AttachmentKind | undefined;
 export function attachmentsOf(sessionId: string, seq: number, content: unknown): Attachment[];
+export function withUploads(events: unknown[], uploads: Map<string, unknown[]>): unknown[];
 export function textOf(content: unknown): string;
 export function toolSummary(name: unknown, rawArgs: unknown): string;
 export function isHumanMessage(data: unknown): boolean;

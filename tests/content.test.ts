@@ -138,7 +138,7 @@ describe("Attachments become tabs — pictures, payloads and readable files", ()
     expect(tabFromAttachment(attachment({ mime: "application/pdf", title: "report.pdf" }))?.kind).toBe("pdf");
   });
 
-  it("opens a clip and a PDF as their own kinds, but not a voice note", () => {
+  it("opens a clip, an audio file and a PDF as their own kinds", () => {
     expect(tabFromAttachment(attachment({ kind: "video", mime: "video/mp4", title: "walkthrough.mp4" }))).toMatchObject({
       kind: "video",
       title: "walkthrough.mp4",
@@ -148,7 +148,11 @@ describe("Attachments become tabs — pictures, payloads and readable files", ()
       kind: "pdf",
       title: "report.pdf",
     });
-    expect(tabFromAttachment(attachment({ kind: "audio", mime: "audio/ogg" }))).toBeUndefined();
+    expect(tabFromAttachment(attachment({ kind: "audio", mime: "audio/ogg", title: "song.ogg" }))).toMatchObject({
+      kind: "audio",
+      title: "song.ogg",
+      url: "/attachments/s/at-1",
+    });
   });
 
   it("classifies files from the MIME first, the name second", () => {
@@ -161,6 +165,10 @@ describe("Attachments become tabs — pictures, payloads and readable files", ()
     expect(fileKind("", "report.PDF")).toBe("pdf");
     expect(fileKind("video/mp4", "walkthrough.mp4")).toBe("video");
     expect(fileKind("application/octet-stream", "clip.webm")).toBe("video");
+    expect(fileKind("audio/mpeg", "song.mp3")).toBe("audio");
+    expect(fileKind("audio/webm;codecs=opus", "voice.webm")).toBe("audio");
+    expect(fileKind("", "track.flac")).toBe("audio");
+    expect(fileKind("application/octet-stream", "song.m4a")).toBe("audio");
   });
 });
 

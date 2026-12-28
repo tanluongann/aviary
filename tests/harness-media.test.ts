@@ -2,7 +2,7 @@
 // mime, and a voice note has no caption at all. Both must become rows the window can render.
 
 import { describe, expect, it } from "vitest";
-import { attachmentKind, attachmentsOf, projectEvents } from "../harness-plugin/lib/sessions.js";
+import { attachmentKind, attachmentMime, attachmentsOf, projectEvents, withUploads } from "../harness-plugin/lib/sessions.js";
 
 const t = (n: number) => 1796339924000 + n * 1000;
 
@@ -13,6 +13,17 @@ describe("attachment kinds", () => {
     expect(attachmentKind({ type: "file", mime: "audio/ogg" })).toBe("audio");
     expect(attachmentKind({ type: "file", mime: "image/png" })).toBe("image");
     expect(attachmentKind({ type: "file", mime: "application/pdf" })).toBe("file");
+  });
+
+  it("infers the kind and mime from the filename when the host sent octet-stream", () => {
+    expect(attachmentMime({ type: "file", mimeType: "application/octet-stream", name: "song.mp3" })).toBe("audio/mpeg");
+    expect(attachmentMime({ type: "file", mimeType: "application/octet-stream", path: "/inbox/s/abc-0-shot.png" })).toBe("image/png");
+    expect(attachmentKind({ type: "file", mimeType: "application/octet-stream", name: "song.mp3" })).toBe("audio");
+    expect(attachmentKind({ type: "file", mimeType: "application/octet-stream", name: "screenshot.png" })).toBe("image");
+    expect(attachmentsOf("s1", 2, [{ type: "file", mimeType: "application/octet-stream", name: "shot.png" }])[0]).toMatchObject({
+      kind: "image",
+      mime: "image/png",
+    });
   });
 
   it("ignores a ui part without markup, and anything unknown", () => {
@@ -32,6 +43,55 @@ describe("attachment kinds", () => {
         durationMs: 9000,
       },
     ]);
+  });
+});
+
+describe("uploaded files in a human message", () => {
+  it("drops the model's Attached pointer from the shown words and keeps the file as an attachment", () => {
+    const path = "/home/agent/workspace/inbox/aviary-s1/abc-0-shot.png";
+    const events = withUploads(
+      [
+        {
+          type: "user/message",
+          seq: 5,
+          time: t(5),
+          data: {
+            id: "msg-1",
+            source: { kind: "user" },
+            content: [{ type: "text", text: `look at this\n\nAttached:\n- shot.png: ${path}` }],
+          },
+        },
+      ],
+      new Map([["msg-1", [{ name: "shot.png", mime: "application/octet-stream", kind: "image", path }]]]),
+    );
+    const { items } = projectEvents(events, "s1");
+    expect(items).toHaveLength(1);
+    expect(items[0].text).toBe("look at this");
+    expect(items[0].attachments).toEqual([
+      expect.objectContaining({ kind: "image", mime: "image/png", title: "shot.png", url: "/attachments/s1/5-1" }),
+    ]);
+  });
+
+  it("keeps a file-only message as an attachment row with no pointer bubble", () => {
+    const path = "/home/agent/workspace/inbox/aviary-s1/abc-0-song.mp3";
+    const events = withUploads(
+      [
+        {
+          type: "user/message",
+          seq: 6,
+          time: t(6),
+          data: {
+            id: "msg-2",
+            source: { kind: "user" },
+            content: [{ type: "text", text: `Attached:\n- song.mp3: ${path}` }],
+          },
+        },
+      ],
+      new Map([["msg-2", [{ name: "song.mp3", mime: "audio/mpeg", kind: "audio", path }]]]),
+    );
+    const { items } = projectEvents(events, "s1");
+    expect(items[0].text).toBe("");
+    expect(items[0].attachments?.[0]).toMatchObject({ kind: "audio", mime: "audio/mpeg", title: "song.mp3" });
   });
 });
 

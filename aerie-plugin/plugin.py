@@ -672,7 +672,7 @@ class AviaryPlugin:
     ) -> tuple[int, dict[str, str], bytes]:
         size = len(data)
         span = _parse_range(range_header, size)
-        media = mime.startswith(("image/", "audio/", "video/"))
+        media = mime.startswith(("image/", "audio/", "video/")) or mime in ("application/pdf", "application/x-pdf")
         headers = {
             "content-type": mime,
             "cache-control": "no-store",

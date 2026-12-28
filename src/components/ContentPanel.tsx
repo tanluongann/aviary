@@ -157,7 +157,7 @@ export function ContentPanel({
         menu.push({ label: "Copy address", onSelect: () => copyText(value), testId: "content-context-copy-address" });
       }
     }
-    if (!link && active?.url && target.closest(".content-video, .content-pdf, .content-file")) {
+    if (!link && active?.url && target.closest(".content-video, .content-audio, .content-pdf, .content-file")) {
       menu.push({
         label: "Copy link address",
         onSelect: () => copyText(copyableLink(active.url!)),

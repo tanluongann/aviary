@@ -216,7 +216,8 @@ function ImageTab({ tab }: { tab: ContentTab }) {
 
 function VideoTab({ tab }: { tab: ContentTab }) {
   const [failed, setFailed] = useState(false);
-  const src = useDesktopMedia(tab.url, tab.mime);
+  // never swap a playing element's source to the cached copy: that resets metadata and aborts play
+  const src = useDesktopMedia(tab.url, tab.mime, { swap: false });
   if (failed || !tab.url) {
     return <FileCard tab={tab} fallback reason="this video could not be played here." />;
   }
@@ -230,6 +231,40 @@ function VideoTab({ tab }: { tab: ContentTab }) {
           preload="metadata"
           src={src ?? tab.url}
           aria-label={tab.title || "video"}
+          onError={() => setFailed(true)}
+        />
+      </div>
+      <div className="content-caption">
+        <span className="content-title" title={tab.title}>
+          {tab.title}
+        </span>
+        <a href={src ?? tab.url} target="_blank" rel="noopener noreferrer">
+          open original
+        </a>
+      </div>
+    </div>
+  );
+}
+
+/** An audio file or song: a full-width player with its title, the same shape as a clip. */
+function AudioTab({ tab }: { tab: ContentTab }) {
+  const [failed, setFailed] = useState(false);
+  const src = useDesktopMedia(tab.url, tab.mime, { swap: false });
+  if (failed || !tab.url) {
+    return <FileCard tab={tab} fallback reason="this audio could not be played here." />;
+  }
+  const source = tabSource(tab);
+  return (
+    <div className="content-audio" {...fileDragProps(source?.url && src ? { ...source, url: src } : source)}>
+      <div className="content-audio-stage">
+        <span className="content-audio-glyph" aria-hidden="true">
+          <Icon name="volume" size={26} />
+        </span>
+        <audio
+          controls
+          preload="metadata"
+          src={src ?? tab.url}
+          aria-label={tab.title || "audio"}
           onError={() => setFailed(true)}
         />
       </div>
@@ -362,6 +397,8 @@ export function ContentBody({
       return <UrlTab tab={tab} />;
     case "image":
       return <ImageTab tab={tab} />;
+    case "audio":
+      return <AudioTab tab={tab} />;
     case "video":
       return <VideoTab tab={tab} />;
     case "pdf":

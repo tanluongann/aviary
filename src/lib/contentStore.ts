@@ -18,7 +18,7 @@ const CONTENT = "content";
 const scopedKey = (userId: string) => `aviary.user.${userId}.${CONTENT}`;
 const MAX_TABS = 100;
 const MAX_CLOSED = 500;
-const KINDS: readonly ContentKind[] = ["html", "url", "image", "video", "pdf", "markdown", "text", "file"];
+const KINDS: readonly ContentKind[] = ["html", "url", "image", "audio", "video", "pdf", "markdown", "text", "file"];
 
 export interface StoredTab {
   id: string;

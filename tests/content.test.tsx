@@ -200,6 +200,38 @@ describe("A document tab reads its bytes", () => {
     );
   });
 
+  it("plays an audio attachment in the panel with controls", () => {
+    const song = tabFromAttachment({
+      id: "song-1",
+      kind: "audio",
+      url: "/attachments/song-1",
+      mime: "audio/mpeg",
+      title: "track.mp3",
+    })!;
+    render(<ContentPanel tabs={[song]} activeId={song.id} {...panelProps()} />);
+    const audio = within(screen.getByRole("tabpanel")).getByLabelText("track.mp3");
+    expect(audio.tagName).toBe("AUDIO");
+    expect(audio).toHaveAttribute("src", "/attachments/song-1");
+    expect(audio).toHaveAttribute("controls");
+    expect(within(screen.getByRole("tabpanel")).getByRole("link", { name: "open original" })).toHaveAttribute(
+      "href",
+      "/attachments/song-1",
+    );
+  });
+
+  it("falls back to a file card when audio cannot be played", () => {
+    const song = tabFromAttachment({
+      id: "song-2",
+      kind: "audio",
+      url: "/attachments/song-2",
+      mime: "audio/mpeg",
+      title: "broken.mp3",
+    })!;
+    render(<ContentPanel tabs={[song]} activeId={song.id} {...panelProps()} />);
+    fireEvent.error(within(screen.getByRole("tabpanel")).getByLabelText("broken.mp3"));
+    expect(within(screen.getByRole("tabpanel")).getByText("this audio could not be played here.")).toBeInTheDocument();
+  });
+
   it("plays a video attachment in the panel with controls", () => {
     const clip = tabFromAttachment({
       id: "clip-1",

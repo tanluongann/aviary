@@ -20,7 +20,18 @@ export async function resolveDesktopMediaUrl(url: string, mime?: string | null):
   }
 }
 
-export function useDesktopMedia(url: string | undefined, mime?: string): string | undefined {
+/**
+ * Resolve a media URL against the macOS shell's blob cache. `swap: false` is for players: a cached
+ * copy is used when it is already there, but the source is never replaced while the element is
+ * loading or playing — a source swap resets metadata (0:00 / 0:00) and rejects a pending `play()`
+ * with AbortError. The cache is still warmed in the background for the next visit.
+ */
+export function useDesktopMedia(
+  url: string | undefined,
+  mime?: string,
+  options: { swap?: boolean } = {},
+): string | undefined {
+  const swap = options.swap ?? true;
   const media = desktopBridge()?.media;
   const cacheable = Boolean(url && media && !isLocal(url));
   const [src, setSrc] = useState<string | undefined>(() => {
@@ -48,6 +59,10 @@ export function useDesktopMedia(url: string | undefined, mime?: string): string 
       return;
     }
     setSrc(url);
+    if (!swap) {
+      void media.cache(url, url, mime ?? null).catch(() => undefined);
+      return;
+    }
     let alive = true;
     void media
       .cache(url, url, mime ?? null)
@@ -58,7 +73,7 @@ export function useDesktopMedia(url: string | undefined, mime?: string): string 
     return () => {
       alive = false;
     };
-  }, [url, mime, media]);
+  }, [url, mime, media, swap]);
 
   return src;
 }

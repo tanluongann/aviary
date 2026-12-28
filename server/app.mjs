@@ -33,6 +33,7 @@ import { createPush } from "./push.mjs";
 import { noticeFor } from "./push-notice.mjs";
 import { createEventLog } from "./event-log.mjs";
 import { createObjectStore } from "./object-store.mjs";
+import { attachmentCacheIds, attachmentMimeOfName, isInlineAttachmentMime, reusableLegacyAttachment } from "./attachment-cache.mjs";
 import { createA2A } from "./a2a.mjs";
 import { createDeviceAuth } from "./device-auth.mjs";
 import { createA2APolicy } from "./a2a-policy.mjs";
@@ -921,12 +922,16 @@ function pumpWarm() {
   }
 }
 
+function cachedAttachmentFile(agentId, sessionId, attachmentId) {
+  const { objectId, legacyId } = attachmentCacheIds(agentId, sessionId, attachmentId);
+  return OBJECT_STORE.getFile(objectId) ?? reusableLegacyAttachment(OBJECT_STORE.getFile(legacyId));
+}
+
 /** Download a plugin attachment once and keep it in the object store behind the CDN. */
 async function attachmentFile(agentId, sessionId, attachmentId) {
-  const cacheKey = `att:${agentId}:${sessionId}:${attachmentId}`;
-  const objectId = `att_${createHash("sha256").update(cacheKey).digest("hex").slice(0, 32)}`;
+  const { cacheKey, objectId } = attachmentCacheIds(agentId, sessionId, attachmentId);
   return cachedDetail(cacheKey, async () => {
-    const existing = OBJECT_STORE.getFile(objectId);
+    const existing = cachedAttachmentFile(agentId, sessionId, attachmentId);
     if (existing) return existing;
     let lastError;
     for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -946,11 +951,12 @@ async function attachmentFile(agentId, sessionId, attachmentId) {
         const data = Buffer.from(await response.arrayBuffer());
         if (data.length === 0) throw Object.assign(new Error("no such attachment"), { status: 404 });
         if (data.length > OBJECT_STORE.maxBytes) throw Object.assign(new Error("attachment is too large"), { status: 413 });
-        const type = response.headers.get("content-type") ?? "application/octet-stream";
-        const inline = /^(image|audio|video)\//.test(type);
+        let type = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase() || "application/octet-stream";
         const disp = response.headers.get("content-disposition") ?? "";
         const match = /filename="?([^";]+)"?/i.exec(disp);
         const name = match?.[1] ?? `${attachmentId}${extnameOf(type)}`;
+        if (type === "application/octet-stream") type = attachmentMimeOfName(name) ?? type;
+        const inline = isInlineAttachmentMime(type);
         return OBJECT_STORE.cacheObject({
           id: objectId,
           agent: agentId,
@@ -1005,8 +1011,7 @@ function warmAttachments(agentId, sessionId, items) {
       if (typeof url !== "string" || !url.startsWith("/attachments/")) continue;
       const attachmentId = url.split("/").pop();
       if (!attachmentId) continue;
-      const objectId = `att_${createHash("sha256").update(`att:${agentId}:${sessionId}:${attachmentId}`).digest("hex").slice(0, 32)}`;
-      if (OBJECT_STORE.getFile(objectId)) continue;
+      if (cachedAttachmentFile(agentId, sessionId, attachmentId)) continue;
       warmQueue.push(() => attachmentFile(agentId, sessionId, attachmentId));
     }
   }

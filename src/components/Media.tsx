@@ -1,7 +1,7 @@
 import { useRef, useState, type MouseEvent } from "react";
 import type { Attachment } from "../types";
 import { formatClock } from "../lib/voice";
-import { INLINE_SANDBOX, tabFromAttachment } from "../lib/content";
+import { INLINE_SANDBOX, fileKind, tabFromAttachment } from "../lib/content";
 import { useContentTheme } from "../lib/useContentTheme";
 import { Icon } from "../ui/Icon";
 import { useDesktopMedia } from "../lib/desktopMedia";
@@ -14,13 +14,15 @@ import { DownloadButton, ShareButton } from "./Transfer";
  * element is hidden and its events drive the controls, so the anatomy matches the rest of the window.
  * A codec the browser cannot decode is a download link, never a dead button.
  */
-export function VoicePlayer({ attachment }: { attachment: Attachment }) {
+export function VoicePlayer({ attachment, onOpen }: { attachment: Attachment; onOpen?: (attachment: Attachment) => void }) {
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState((attachment.durationMs ?? 0) / 1000);
   const [failed, setFailed] = useState(false);
-  const src = useDesktopMedia(attachment.url, attachment.mime);
+  // Keep the element's source stable while it loads or plays: swapping to the cached blob mid-play
+  // resets metadata to 0:00 and rejects a pending play() with AbortError.
+  const src = useDesktopMedia(attachment.url, attachment.mime, { swap: false });
   const source = attachmentSource(attachment, src ?? attachment.url);
 
   const toggle = () => {
@@ -30,7 +32,18 @@ export function VoicePlayer({ attachment }: { attachment: Attachment }) {
       element.pause();
       return;
     }
-    void element.play().catch(() => setFailed(true));
+    void element.play().catch((error: unknown) => {
+      // A load interrupted by a source/effect change is not a dead codec; leave the player alive.
+      if ((error as { name?: string } | undefined)?.name === "AbortError") return;
+      if ((error as { name?: string } | undefined)?.name === "NotSupportedError") setFailed(true);
+    });
+  };
+
+  const retry = () => {
+    setCurrent(0);
+    setDuration((attachment.durationMs ?? 0) / 1000);
+    setPlaying(false);
+    setFailed(false);
   };
 
   const seek = (seconds: number) => {
@@ -72,9 +85,14 @@ export function VoicePlayer({ attachment }: { attachment: Attachment }) {
         <Icon name={playing ? "pause" : "play"} size={14} />
       </button>
       {failed ? (
-        <a className="voice-download" href={src ?? attachment.url} download={attachment.title || "voice-message"}>
-          open voice note
-        </a>
+        <span className="voice-failed">
+          <button type="button" className="voice-retry" onClick={retry}>
+            try again
+          </button>
+          <a className="voice-download" href={src ?? attachment.url} download={attachment.title || "voice-message"}>
+            open voice note
+          </a>
+        </span>
       ) : (
         <>
           <input
@@ -94,10 +112,52 @@ export function VoicePlayer({ attachment }: { attachment: Attachment }) {
         </>
       )}
       <span className="voice-actions">
+        <OpenContent attachment={attachment} onOpen={onOpen} />
         <ShareButton source={source} title={label} className="voice-action" size={13} testId={`share-attachment-${attachment.id}`} />
         <DownloadButton source={source} title={label} className="voice-action" size={13} testId={`download-attachment-${attachment.id}`} />
       </span>
     </div>
+  );
+}
+
+const isPdf = (attachment: Attachment) => {
+  const mime = (attachment.mime ?? "").split(";")[0].trim().toLowerCase();
+  return mime === "application/pdf" || mime === "application/x-pdf" || /\.pdf$/i.test(attachment.title ?? attachment.alt ?? "");
+};
+
+/**
+ * A document in the thread: a quiet PDF card. Clicking it reads in the content panel (the same
+ * place the explicit open pill goes); without a panel it falls back to a download.
+ */
+function PdfCard({ attachment, onOpen }: { attachment: Attachment; onOpen?: (attachment: Attachment) => void }) {
+  const title = attachment.title || attachment.alt || "document.pdf";
+  const src = useDesktopMedia(attachment.url, attachment.mime);
+  const source = attachmentSource(attachment, src ?? attachment.url);
+  const activate = () => {
+    if (onOpen) onOpen(attachment);
+    else if (source) void downloadSource(source);
+  };
+  return (
+    <span className="attachment-file-row">
+      <button
+        type="button"
+        className="attachment-file attachment-pdf"
+        onClick={activate}
+        aria-label={onOpen ? `open ${title}` : `download ${title}`}
+        data-testid={`pdf-attachment-${attachment.id}`}
+        {...fileDragProps(source)}
+      >
+        <Icon name="pdf" size={16} className="attachment-pdf-icon" />
+        <span className="attachment-pdf-text">
+          <span className="attachment-pdf-title">{title}</span>
+          <span className="attachment-pdf-kind">PDF</span>
+        </span>
+        <Icon name={onOpen ? "panel" : "download"} size={12} className="attachment-file-download" />
+      </button>
+      <ShareButton source={source} title={title} className="attachment-action" size={13} testId={`share-attachment-${attachment.id}`} />
+      <DownloadButton source={source} title={title} className="attachment-action" size={13} testId={`download-attachment-${attachment.id}`} />
+      <OpenContent attachment={attachment} onOpen={onOpen} />
+    </span>
   );
 }
 
@@ -170,15 +230,23 @@ function InlineUi({ attachment, onOpen }: { attachment: Attachment; onOpen?: (at
   );
 }
 
+/** A connector may hand over a file part whose MIME or name says it is media; render the media. */
+function mediaKind(attachment: Attachment): Attachment["kind"] {
+  if (attachment.kind !== "file") return attachment.kind;
+  const kind = fileKind(attachment.mime, attachment.title ?? attachment.alt);
+  return kind === "image" || kind === "audio" || kind === "video" ? kind : "file";
+}
+
 function Media({ attachment, onOpen }: { attachment: Attachment; onOpen?: (attachment: Attachment) => void }) {
   const [failed, setFailed] = useState(false);
+  const kind = mediaKind(attachment);
   const svg = attachment.mime?.toLowerCase() === "image/svg+xml";
   const src = useDesktopMedia(attachment.url, attachment.mime);
   const source = attachmentSource(attachment, src ?? attachment.url);
   const title = attachment.title || attachment.alt || attachment.mime || "attachment";
 
-  if (attachment.kind === "ui") return <InlineUi attachment={attachment} onOpen={onOpen} />;
-  if (attachment.kind === "image" && !svg && !failed) {
+  if (kind === "ui") return <InlineUi attachment={attachment} onOpen={onOpen} />;
+  if (kind === "image" && !svg && !failed) {
     return (
       <span className="attachment-image-wrap">
         <a
@@ -208,7 +276,7 @@ function Media({ attachment, onOpen }: { attachment: Attachment; onOpen?: (attac
       </span>
     );
   }
-  if (attachment.kind === "image" || (attachment.kind === "file" && attachment.mime?.toLowerCase().startsWith("image/"))) {
+  if (kind === "image") {
     // an image that could not load (or an SVG) is still a file the reader can take
     return (
       <span className="attachment-file-row">
@@ -218,7 +286,7 @@ function Media({ attachment, onOpen }: { attachment: Attachment; onOpen?: (attac
       </span>
     );
   }
-  if (attachment.kind === "video") {
+  if (kind === "video") {
     return (
       <span className="attachment-video-wrap" {...fileDragProps(source)}>
         <video
@@ -237,7 +305,8 @@ function Media({ attachment, onOpen }: { attachment: Attachment; onOpen?: (attac
       </span>
     );
   }
-  if (attachment.kind === "audio") return <VoicePlayer attachment={attachment} />;
+  if (kind === "audio") return <VoicePlayer attachment={attachment} onOpen={onOpen} />;
+  if (isPdf(attachment) && onOpen && attachment.url) return <PdfCard attachment={attachment} onOpen={onOpen} />;
   return (
     <span className="attachment-file-row">
       <FileLink attachment={attachment} />

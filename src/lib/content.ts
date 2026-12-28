@@ -6,7 +6,7 @@
 import type { Artifact, Attachment, Session } from "../types";
 import { safeHref } from "./markdown";
 
-export type ContentKind = "html" | "url" | "image" | "video" | "pdf" | "markdown" | "text" | "file";
+export type ContentKind = "html" | "url" | "image" | "audio" | "video" | "pdf" | "markdown" | "text" | "file";
 
 /**
  * One open document. `html` is inline markup (a pushed payload or a `ui` part); `html` tabs with a
@@ -129,6 +129,16 @@ export function tabFromAttachment(attachment: Attachment): ContentTab | undefine
       mime: attachment.mime,
     };
   }
+  if (attachment.kind === "audio") {
+    if (!attachment.url) return undefined;
+    return {
+      id: attachmentTabId(attachment.id),
+      kind: "audio",
+      title: attachment.title || attachment.alt || "audio",
+      url: attachment.url,
+      mime: attachment.mime,
+    };
+  }
   if (attachment.kind === "file") {
     if (!attachment.url) return undefined;
     return {
@@ -144,9 +154,10 @@ export function tabFromAttachment(attachment: Attachment): ContentTab | undefine
 
 /** What a file is, from its MIME first and its name second; anything unknown stays a file. */
 export function fileKind(mime?: string, name?: string): ContentKind {
-  const type = (mime ?? "").toLowerCase();
+  const type = (mime ?? "").split(";")[0].trim().toLowerCase();
   const lower = (name ?? "").toLowerCase();
   if (type.startsWith("image/") || /\.(png|jpe?g|gif|webp|avif|svg)$/.test(lower)) return "image";
+  if (type.startsWith("audio/") || /\.(mp3|m4a|wav|ogg|oga|opus|flac|aac|weba)$/.test(lower)) return "audio";
   if (type.startsWith("video/") || /\.(mp4|m4v|webm|mov|ogv)$/.test(lower)) return "video";
   if (type === "application/pdf" || type === "application/x-pdf" || /\.pdf$/.test(lower)) return "pdf";
   if (type === "text/html" || type === "application/xhtml+xml" || /\.html?$/.test(lower)) return "html";

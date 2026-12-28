@@ -21,6 +21,22 @@ describe("attachments in a message", () => {
     expect(container.querySelector(".attachments")).not.toBeNull();
   });
 
+  it("previews a file part whose MIME is an image, and plays file-kind audio", () => {
+    const item: SessionItem = {
+      id: "file-media",
+      role: "assistant",
+      text: "",
+      at: new Date().toISOString(),
+      attachments: [
+        { id: "f-0", kind: "file", url: "/attachments/f-0", mime: "image/png", title: "shot.png" },
+        { id: "f-1", kind: "file", url: "/attachments/f-1", mime: "audio/mpeg", title: "song.mp3" },
+      ],
+    };
+    show([item]);
+    expect(screen.getByAltText("shot.png")).toHaveAttribute("src", "/attachments/f-0");
+    expect(document.querySelector("audio")).toHaveAttribute("src", "/attachments/f-1");
+  });
+
   it("renders a clip with controls", () => {
     const { container } = show();
     const video = container.querySelector("video");
@@ -82,6 +98,8 @@ describe("attachments in a message", () => {
   it("offers pictures, clips, PDFs, payloads and readable files to the content panel", async () => {
     const onOpen = vi.fn();
     render(<Items items={mediaSession.items} agent={agent} onOpenAttachment={onOpen} />);
+    await userEvent.click(screen.getByTestId("open-attachment-md-1-0"));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "md-1-0", kind: "audio" }));
     await userEvent.click(screen.getByTestId("open-attachment-md-2-0"));
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "md-2-0", kind: "image" }));
     await userEvent.click(screen.getByTestId("open-attachment-md-3-0"));
@@ -92,8 +110,43 @@ describe("attachments in a message", () => {
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "md-5-0", kind: "ui" }));
     await userEvent.click(screen.getByTestId("open-attachment-md-6-0"));
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "md-6-0", mime: "text/markdown" }));
-    // a voice note is read in place, not opened beside the conversation
-    expect(screen.queryByTestId("open-attachment-md-1-0")).toBeNull();
+  });
+
+  it("renders a PDF as a card that opens the panel", async () => {
+    const onOpen = vi.fn();
+    render(<Items items={mediaSession.items} agent={agent} onOpenAttachment={onOpen} />);
+    const card = screen.getByTestId("pdf-attachment-md-4-0");
+    expect(card).toHaveTextContent("report.pdf");
+    expect(card).toHaveTextContent("PDF");
+    await userEvent.click(card);
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "md-4-0", mime: "application/pdf" }));
+  });
+
+  it("warms the desktop blob cache without swapping a playing audio source", async () => {
+    const cache = vi.fn().mockResolvedValue("aviary-blob://media/1234");
+    window.aviaryDesktop = { media: { cached: () => null, cache } };
+    try {
+      show([mediaSession.items[0]]);
+      const audio = document.querySelector("audio")!;
+      expect(audio).toHaveAttribute("src", "/attachments/sess-media/md-1-0");
+      await vi.waitFor(() => expect(cache).toHaveBeenCalled());
+      // the source stays stable for the mounted player; the cached copy is for the next visit
+      expect(audio).toHaveAttribute("src", "/attachments/sess-media/md-1-0");
+    } finally {
+      delete window.aviaryDesktop;
+    }
+  });
+
+  it("keeps the audio player when play() is interrupted by a load, and offers retry on a failed source", async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockRejectedValue(Object.assign(new Error("aborted"), { name: "AbortError" }));
+    show();
+    await userEvent.click(screen.getByRole("button", { name: "play voice message" }));
+    expect(play).toHaveBeenCalled();
+    // still a player, not collapsed to a link
+    expect(screen.getByRole("slider", { name: "seek voice message" })).toBeInTheDocument();
+    fireEvent.error(document.querySelector("audio")!);
+    expect(screen.getByRole("link", { name: "open voice note" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "try again" })).toBeInTheDocument();
   });
 
   it("does not draw an empty bubble around a media-only row", () => {

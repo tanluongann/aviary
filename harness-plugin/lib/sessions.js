@@ -85,6 +85,52 @@ export function toolSummary(name, rawArgs) {
  * Events → items. Same shape the DSH log projection produces, so switching a runtime from `file` to
  * `plugin` is invisible to the UI (the parity test compares the two).
  */
+/** The MIME a filename implies; used only when the host sent none or a generic octet-stream. */
+const EXTENSION_TYPES = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  avif: "image/avif",
+  svg: "image/svg+xml",
+  mp4: "video/mp4",
+  m4v: "video/x-m4v",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  ogv: "video/ogg",
+  mp3: "audio/mpeg",
+  m4a: "audio/mp4",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  oga: "audio/ogg",
+  opus: "audio/ogg",
+  flac: "audio/flac",
+  aac: "audio/aac",
+  weba: "audio/webm",
+  pdf: "application/pdf",
+};
+
+const extensionOf = (value) => {
+  const match = /\.([A-Za-z0-9]{1,8})(?:$|[?#])/.exec(String(value ?? ""));
+  return match ? match[1].toLowerCase() : "";
+};
+
+/**
+ * The effective MIME of a content part. A browser or an older sidecar may record a screenshot as
+ * `application/octet-stream`; the name (or the path the plugin wrote it to) still says what it is.
+ */
+export function attachmentMime(part) {
+  if (!part || typeof part !== "object") return undefined;
+  const raw = String(part.mimeType ?? part.mime ?? "").split(";")[0].trim().toLowerCase();
+  if (raw && raw !== "application/octet-stream") return raw;
+  for (const candidate of [part.name, part.title, part.path]) {
+    const inferred = EXTENSION_TYPES[extensionOf(candidate)];
+    if (inferred) return inferred;
+  }
+  return raw || undefined;
+}
+
 /**
  * The attachment a content part becomes, if any. A host may call a video a `file` with a video mime;
  * the window still needs to know it can play it, so the mime is the deciding fact in that case.
@@ -94,7 +140,7 @@ export function attachmentKind(part) {
   if (part.type === "ui") return typeof part.html === "string" ? "ui" : undefined;
   // a panel-placed file leaves a link in the timeline: a file row, not an inline image
   if (part.type === "link") return "file";
-  const mime = String(part.mimeType ?? part.mime ?? "").toLowerCase();
+  const mime = attachmentMime(part) ?? "";
   if (part.type === "image") return "image";
   if (part.type === "audio") return "audio";
   if (part.type === "video") return "video";
@@ -126,7 +172,7 @@ export function attachmentsOf(sessionId, seq, content) {
       id,
       kind,
       url: `/attachments/${encodeURIComponent(sessionId)}/${id}`,
-      mime: part.mimeType ?? part.mime,
+      mime: attachmentMime(part),
       alt: part.alt ?? part.name,
       title: part.name ?? part.title,
       durationMs: typeof part.durationMs === "number" ? part.durationMs : undefined,
@@ -140,10 +186,36 @@ export function attachmentsOf(sessionId, seq, content) {
 const carries = (content) =>
   Array.isArray(content) && content.some((part) => attachmentKind(part) !== undefined);
 
+/** The pointer block the plugin appended for the model: `Attached:\n- name: /path`. */
+function pointerBlock(files) {
+  const entries = files.filter((file) => typeof file?.name === "string" && typeof file?.path === "string");
+  if (!entries.length) return undefined;
+  return `Attached:\n${entries.map((file) => `- ${file.name}: ${file.path}`).join("\n")}`;
+}
+
+/**
+ * Remove the upload pointer from the words the window shows. The model needs the path; the person
+ * already has the file as an attachment (and does not need their bubble read back as a filesystem).
+ * A trailing block naming an inbox path is also removed when no sidecar record matches.
+ */
+function withoutPointer(text, pointer) {
+  if (typeof text !== "string" || !text) return text;
+  let next = text;
+  if (pointer) {
+    const after = `\n\n${pointer}`;
+    if (next.endsWith(after)) next = next.slice(0, -after.length);
+    else if (next.endsWith(pointer)) next = next.slice(0, -pointer.length);
+    else next = next.replace(`\n\n${pointer}`, "");
+  }
+  next = next.replace(/(?:^|\n{2,})Attached:\n(?:- [^\n]+: [^\n]*[\\/]inbox[\\/][^\n]*\n?)+$/, "");
+  return next.replace(/\s+$/, "");
+}
+
 /**
  * A message's uploaded files are bytes the plugin wrote for its agent, not content the model saw. They
  * are merged into the human event only for projection, so the window shows what was attached without
- * putting an unsupported part into the session history (the audio lesson, SPEC §4.2.3).
+ * putting an unsupported part into the session history (the audio lesson, SPEC §4.2.3). The pointer
+ * text is dropped from the projected words at the same time.
  */
 export function withUploads(events, uploads) {
   if (!uploads || uploads.size === 0) return events;
@@ -153,19 +225,29 @@ export function withUploads(events, uploads) {
     const files = id === undefined ? undefined : uploads.get(String(id));
     if (!files?.length) return event;
     const content = Array.isArray(event.data?.content) ? event.data.content : [];
+    const pointer = pointerBlock(files);
+    const shown = content.map((part) =>
+      part?.type === "text" && typeof part.text === "string"
+        ? { ...part, text: withoutPointer(part.text, pointer) }
+        : part,
+    );
     return {
       ...event,
       data: {
         ...event.data,
         content: [
-          ...content,
-          ...files.map((file) => ({
-            // the window's kind is the mime's; the model still sees only the pointer text
-            type: file.kind === "image" ? "image" : "file",
-            path: file.path,
-            mimeType: file.mime,
-            name: file.name,
-          })),
+          ...shown,
+          ...files.map((file) => {
+            // the mime is the kind's authority: an old record written as octet-stream still names its file
+            const mime = attachmentMime({ name: file.name, mimeType: file.mime });
+            const kind = attachmentKind({ type: "file", mimeType: mime, name: file.name });
+            return {
+              type: kind === "image" ? "image" : "file",
+              path: file.path,
+              mimeType: mime,
+              name: file.name,
+            };
+          }),
         ],
       },
     };

@@ -863,7 +863,12 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 .attachment-image { display: block; max-width: 100%; border-radius: var(--radius-lg); overflow: hidden; background: var(--surface-1); }
 .attachment-image img { display: block; max-width: min(32rem, 100%); max-height: 24rem; width: auto; height: auto; object-fit: contain; }
 .attachment-video { display: block; width: min(32rem, 100%); max-height: 24rem; border-radius: var(--radius-lg); background: var(--surface-1); }
-.attachment-file { display: inline-flex; align-items: center; gap: var(--space-2); max-width: 100%; padding: var(--space-2) var(--space-4); border-radius: var(--radius-lg); background: var(--surface-1); color: var(--text-muted); font-size: var(--text-sm); }
+.attachment-file { display: inline-flex; align-items: center; gap: var(--space-2); max-width: 100%; padding: var(--space-2) var(--space-4); border-radius: var(--radius-lg); background: var(--surface-1); color: var(--text-muted); border: 0; font: inherit; font-size: var(--text-sm); text-align: left; }
+button.attachment-file { cursor: pointer; }
+.attachment-file .attachment-pdf-text { display: grid; gap: 1px; min-width: 0; overflow: visible; white-space: normal; }
+.attachment-file .attachment-pdf-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.attachment-file .attachment-pdf-kind { display: block; color: var(--text-faint); font-size: 10px; letter-spacing: 0.04em; line-height: 14px; text-transform: uppercase; }
+.attachment-pdf-icon { flex: 0 0 auto; color: var(--text-muted); }
 .attachment-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attachment-file-download { flex: 0 0 auto; color: var(--text-faint); }
 @media (hover: hover) { .attachment-file:hover { color: var(--text); } }
@@ -880,6 +885,8 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 .voice-seek { flex: 1 1 auto; min-width: 64px; accent-color: var(--chat-accent, var(--accent)); }
 .voice-time { font-size: var(--text-xs); color: var(--text-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .voice-download { color: var(--text-accent); font-size: var(--text-sm); }
+.voice-failed { display: inline-flex; align-items: center; gap: var(--space-2); flex: 1 1 auto; min-width: 0; }
+.voice-retry { color: var(--text-accent); font-size: var(--text-sm); }
 .voice-actions { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
 .voice-action { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: var(--radius-md); color: var(--text-faint); }
 @media (hover: hover) { .voice-action:hover { color: var(--text); background: var(--fill-hover); } }
@@ -1358,9 +1365,12 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 .content-caption a { flex: 0 0 auto; color: var(--text-accent); }
 
 /* a file the window cannot preview: still a document with a way to open it */
-.content-video, .content-pdf { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
+.content-video, .content-audio, .content-pdf { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
 .content-video-stage { flex: 1 1 auto; min-height: 0; display: grid; place-items: center; overflow: auto; padding: var(--space-5); background: var(--surface-1); }
 .content-video-stage video { display: block; width: min(100%, 64rem); max-width: 100%; max-height: 100%; border-radius: var(--radius-md); background: var(--surface-1); }
+.content-audio-stage { flex: 1 1 auto; min-height: 0; display: grid; place-items: center; align-content: center; gap: var(--space-4); overflow: auto; padding: var(--space-5); background: var(--surface-1); }
+.content-audio-glyph { display: inline-flex; align-items: center; justify-content: center; width: 56px; height: 56px; border-radius: 50%; background: var(--surface-2); color: var(--text-muted); }
+.content-audio-stage audio { width: min(100%, 32rem); }
 .content-pdf-stage { flex: 1 1 auto; min-height: 0; background: var(--surface-1); }
 .content-pdf-stage .content-frame { width: 100%; height: 100%; }
 .content-file { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); padding: var(--space-6); text-align: center; color: var(--text-muted); }

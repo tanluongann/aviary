@@ -20,7 +20,7 @@ import { promisify } from "node:util";
 import { zstdDecompress } from "node:zlib";
 import { WebSocket } from "ws";
 import { rpc as dshRpc } from "./rpc.js";
-import { attachmentsOf, lastErrorOf, normaliseSender, projectEvents, withUploads } from "./sessions.js";
+import { attachmentMime, attachmentsOf, lastErrorOf, normaliseSender, projectEvents, withUploads } from "./sessions.js";
 
 const unzstd = promisify(zstdDecompress);
 
@@ -90,6 +90,8 @@ const ATTACHMENT_TYPES = {
   ogg: "audio/ogg",
   oga: "audio/ogg",
   opus: "audio/ogg",
+  flac: "audio/flac",
+  aac: "audio/aac",
   weba: "audio/webm",
   txt: "text/plain",
   md: "text/markdown",
@@ -365,8 +367,7 @@ function parseRange(header, size) {
 /** The bytes and metadata of an attachment response, or a reason it cannot be served. */
 function attachmentBody(part) {
   const mime =
-    (typeof part.mimeType === "string" && part.mimeType) ||
-    (typeof part.mime === "string" && part.mime) ||
+    attachmentMime(part) ||
     ATTACHMENT_TYPES[extname(String(part.path ?? "")).slice(1).toLowerCase()] ||
     "application/octet-stream";
   const headers = {
@@ -375,7 +376,7 @@ function attachmentBody(part) {
     "x-content-type-options": "nosniff",
     // a top-level HTML/SVG attachment must not run script on the bridge's origin
     "content-security-policy": "sandbox",
-    "content-disposition": /^(image|audio|video)\//.test(mime) ? "inline" : "attachment",
+    "content-disposition": /^(image|audio|video)\//.test(mime) || mime === "application/pdf" || mime === "application/x-pdf" ? "inline" : "attachment",
   };
   if (typeof part.path === "string" && part.path.startsWith("/")) {
     try {
@@ -683,9 +684,12 @@ export function apply(ctx, config = {}) {
     mkdirSync(dir, { recursive: true });
     return files.map((file, index) => {
       const name = safeFileName(file.name);
+      // A screenshot pasted from the clipboard can arrive with an empty or generic mime; the name
+      // still says what it is, and the attachment route plus the window both need the right type.
+      const mime = attachmentMime({ name, mimeType: file.mime }) || "application/octet-stream";
       const path = join(dir, `${randomUUID()}-${index}-${name}`);
       writeFileSync(path, file.bytes, { flag: "wx" });
-      return { name, mime: file.mime, kind: file.mime.startsWith("image/") ? "image" : "file", path };
+      return { name, mime, kind: mediaKind(mime), path };
     });
   };
   const rememberUploads = (sessionId, messageId, records) => {
@@ -1943,6 +1947,48 @@ export function apply(ctx, config = {}) {
       return undefined;
     }
   };
+  /** Remember every part whose bytes an attachment request may ask for. */
+  const indexAttachmentParts = (sessionId, events) => {
+    for (const event of events) {
+      const content = event?.data?.content ?? event?.data?.message?.content;
+      if (!Array.isArray(content) || typeof event?.seq !== "number") continue;
+      for (const [index, part] of content.entries()) {
+        if (!part || typeof part !== "object") continue;
+        if (part.data || part.path) attachmentBodies.set(`${sessionId}/${event.seq}-${index}`, part);
+      }
+    }
+  };
+  /**
+   * The decorated, projection-ready events of a session: the live ring and the persisted log merged
+   * by seq, with the sidecars (uploads and outbound media) applied, and their parts indexed for the
+   * attachment route. Reading the transcript is not a precondition for a live delta's media: the
+   * attachment route calls this lazily when bytes are asked for before the next detail read.
+   */
+  const decoratedEvents = async (sessionId) => {
+    const entry = ring.read(sessionId);
+    const persisted = await readPersisted(sessionId);
+    if (!entry && !persisted) return undefined;
+    let rawEvents;
+    if (entry && persisted) {
+      const bySeq = new Map();
+      const rest = [];
+      for (const event of persisted.events) {
+        if (typeof event?.seq === "number") bySeq.set(event.seq, event);
+        else rest.push(event);
+      }
+      for (const event of entry.events) {
+        if (typeof event?.seq === "number") bySeq.set(event.seq, event);
+        else rest.push(event);
+      }
+      rawEvents = [...rest, ...[...bySeq.entries()].sort((a, b) => a[0] - b[0]).map(([, event]) => event)];
+    } else {
+      rawEvents = entry ? entry.events : persisted.events;
+    }
+    // The sidecar files are merged for projection only: the model's history stays text.
+    const events = withOutbound(sessionId, withUploads(rawEvents, uploadsFor(sessionId)));
+    indexAttachmentParts(sessionId, events);
+    return { entry, persisted, events };
+  };
   /**
    * The harness's own `session/list`. It is global, so the rows are keyed by id and only the ids this
    * store owns are used; a harness without the grant still lists its persisted ids (titles absent).
@@ -2422,39 +2468,12 @@ export function apply(ctx, config = {}) {
       if (one) {
         const id = decodeURIComponent(one[1]);
         const withArtifacts = url.searchParams.get("artifacts") !== "0";
-        const entry = ring.read(id);
         // Cold after a restart: the persisted log is this store's own history, read here—not the
         // bridge, and not by building a second database of observations. A session that receives a
-        // live event after a restart has a ring with only the new events, so merge both by seq.
-        const persisted = await readPersisted(id);
-        if (!entry && !persisted) return json(res, 404, { error: "no such session seen by this instance" });
-        let rawEvents;
-        if (entry && persisted) {
-          const bySeq = new Map();
-          const rest = [];
-          for (const event of persisted.events) {
-            if (typeof event?.seq === "number") bySeq.set(event.seq, event);
-            else rest.push(event);
-          }
-          for (const event of entry.events) {
-            if (typeof event?.seq === "number") bySeq.set(event.seq, event);
-            else rest.push(event);
-          }
-          rawEvents = [...rest, ...[...bySeq.entries()].sort((a, b) => a[0] - b[0]).map(([, event]) => event)];
-        } else {
-          rawEvents = entry ? entry.events : persisted.events;
-        }
-        // The sidecar files are merged for projection only: the model's history stays text.
-        const events = withOutbound(id, withUploads(rawEvents, uploadsFor(id)));
-        for (const event of events) {
-          const content = event?.data?.content ?? event?.data?.message?.content;
-          if (Array.isArray(content)) {
-            for (const [index, part] of content.entries()) {
-              if (!part || typeof part !== "object") continue;
-              if (part.data || part.path) attachmentBodies.set(`${id}/${event.seq}-${index}`, part);
-            }
-          }
-        }
+        // live event after a restart has a ring with only the new events, so both merge by seq.
+        const read = await decoratedEvents(id);
+        if (!read) return json(res, 404, { error: "no such session seen by this instance" });
+        const { entry, events } = read;
         // absent means "the newest page": Number(null) is 0, which is a real seq and would page past the end
         const rawBefore = url.searchParams.get("before");
         const before = rawBefore === null || rawBefore === "" ? undefined : Number(rawBefore);
@@ -2678,8 +2697,19 @@ export function apply(ctx, config = {}) {
 
       const attachment = url.pathname.match(/^\/attachments\/([^/]+)\/([^/]+)$/);
       if (attachment && (req.method === "GET" || req.method === "HEAD")) {
-        const key = `${decodeURIComponent(attachment[1])}/${decodeURIComponent(attachment[2])}`;
-        const part = attachmentBodies.get(key);
+        const sessionId = decodeURIComponent(attachment[1]);
+        const attachmentId = decodeURIComponent(attachment[2]);
+        const key = `${sessionId}/${attachmentId}`;
+        let part = attachmentBodies.get(key);
+        if (!part) {
+          // A live delta can render its picture or audio before any transcript read indexed it, and a
+          // restarted plugin has an empty index for a cached transcript. Resolve the part from the
+          // ring or the persisted log on demand: an attachment request must not race the detail read.
+          if (/^\d+-\d+$/.test(attachmentId) && safeSessionId(sessionId)) {
+            await decoratedEvents(sessionId);
+            part = attachmentBodies.get(key);
+          }
+        }
         if (!part) return json(res, 404, { error: "no such attachment" });
         const served = attachmentBody(part);
         if (!served) return json(res, 404, { error: "attachment has no bytes this plugin can read" });
@@ -3175,7 +3205,9 @@ export function apply(ctx, config = {}) {
         if (typeof candidate === "string" && candidate) {
           if (!insideWorkspace(candidate) && !ownsSession(sessionId)) return;
         } else if (!ownsSession(sessionId)) return;
-        ring.push(sessionId, attachMedia(sessionId, event));
+        const pushed = attachMedia(sessionId, event);
+        ring.push(sessionId, pushed);
+        indexAttachmentParts(sessionId, [pushed]);
         try {
           a2aOnSessionEvent(sessionId, event);
         } catch (error) {

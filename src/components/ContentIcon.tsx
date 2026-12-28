@@ -8,6 +8,7 @@ const ICONS: Record<ContentKind, IconName> = {
   html: "chart",
   url: "external",
   image: "image",
+  audio: "volume",
   video: "video",
   pdf: "pdf",
   markdown: "file",

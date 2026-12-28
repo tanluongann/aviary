@@ -1087,6 +1087,84 @@ describe("the DSH plugin answers the harness contract", () => {
     expect(Buffer.from(await ranged.arrayBuffer())).toEqual(Buffer.from([2, 3, 4, 5]));
   });
 
+  it("serves a cold attachment before the transcript has been read, and a PDF inline", async () => {
+    // The window can render a cached transcript (or a live delta) and request bytes before the next
+    // GET /sessions has indexed this plugin's attachment map. The route must resolve the part itself.
+    const coldId = "aviary-cold-attach";
+    const cwd = join(root, "fennel");
+    const storeDir = join(root, "sessions", `--${cwd.slice(1).replaceAll("/", "-")}--`, coldId);
+    const outboundDir = join(cwd, "inbox", coldId, "outbound");
+    mkdirSync(storeDir, { recursive: true });
+    mkdirSync(outboundDir, { recursive: true });
+    const at = Date.now() - 3000;
+    const events = [
+      { type: "session/title", seq: 1, time: at, data: { title: "Cold attach" } },
+      { type: "assistant/message", seq: 2, time: at + 2000, data: { message: { content: [{ type: "text", text: "here" }] } } },
+    ];
+    writeFileSync(
+      join(storeDir, "session.v4.jsonl.zstd"),
+      zstdCompressSync(Buffer.from(events.map((event) => JSON.stringify(event)).join("\n") + "\n")),
+    );
+    const bytes = Buffer.from("%PDF-1.4 cold");
+    const path = join(outboundDir, "cold.pdf");
+    writeFileSync(path, bytes);
+    const record = { id: "cold-pdf", name: "cold.pdf", mime: "application/pdf", kind: "file", title: "cold pdf", alt: "cold pdf", path };
+    writeFileSync(
+      join(cwd, "inbox", coldId, "outbound.jsonl"),
+      `${JSON.stringify({ type: "queued", at, ...record })}\n${JSON.stringify({ type: "attached", id: record.id, seq: 2, at: new Date(at + 2000).toISOString() })}\n`,
+    );
+
+    // no GET /sessions/:id before the attachment request
+    const served = await fetch(`${base}/attachments/${coldId}/2-1`);
+    expect(served.status).toBe(200);
+    expect(served.headers.get("content-type")).toBe("application/pdf");
+    expect(served.headers.get("content-disposition")).toContain("inline");
+    expect(Buffer.from(await served.arrayBuffer())).toEqual(bytes);
+  });
+
+  it("serves a live outbound media attachment before any transcript read", async () => {
+    const id = "aviary-s-live-media";
+    live.set(id, agentOf("idle"));
+    const outbox = join(root, "fennel", "outbox");
+    mkdirSync(outbox, { recursive: true });
+    const bytes = Buffer.from("ID3-live-song");
+    const song = join(outbox, "song.mp3");
+    writeFileSync(song, bytes);
+    emit({ sessionId: id }, { type: "assistant/message", seq: 21, time: Date.now(), data: { message: { content: [{ type: "text", text: "before" }] } } });
+    const queued = await request("POST", `/sessions/${id}/media`, {
+      path: song,
+      mime: "audio/mpeg",
+      title: "song.mp3",
+      placement: "chat",
+    });
+    expect(queued.status).toBe(202);
+    emit({ sessionId: id }, { type: "assistant/message", seq: 22, time: Date.now(), data: { message: { content: [{ type: "text", text: "listen" }] } } });
+    // no GET /sessions/:id after the media arrived: a live delta's bytes must already be resolvable
+    const served = await fetch(`${base}/attachments/${id}/22-1`);
+    expect(served.status).toBe(200);
+    expect(served.headers.get("content-type")).toBe("audio/mpeg");
+    expect(served.headers.get("content-disposition")).toContain("inline");
+    expect(Buffer.from(await served.arrayBuffer())).toEqual(bytes);
+  });
+
+  it("drops the Attached pointer from a sent file's projected words", async () => {
+    live.set("aviary-s-pointer", agentOf("idle"));
+    const sent = await request("POST", "/sessions/aviary-s-pointer/messages", {
+      text: "see this",
+      mode: "turn",
+      files: [{ name: "shot.png", mime: "image/png", data: Buffer.from("png-bytes").toString("base64") }],
+    });
+    expect(sent.status).toBe(200);
+    emit(
+      { sessionId: "aviary-s-pointer" },
+      { type: "user/message", seq: 31, time: Date.now(), data: { ...followups[0] } },
+    );
+    const read = await request("GET", "/sessions/aviary-s-pointer");
+    const item = (read.body.items as Array<{ text: string; attachments?: Array<{ kind: string; title: string }> }>)[0];
+    expect(item.text).toBe("see this");
+    expect(item.attachments?.[0]).toMatchObject({ kind: "image", title: "shot.png" });
+  });
+
   it("loads a cold session through the harness's own path before delivering", async () => {
     // measured live 2026-12-08: after an instance restart every send answered 409. A cold session this
     // agent owns still has its store directory; that is the ownership fact the send guard reads.
