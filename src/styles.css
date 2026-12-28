@@ -1429,7 +1429,7 @@ button.attachment-file { cursor: pointer; }
 .agent-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-4) var(--space-5) var(--space-6); }
 /* Two columns: the agent's dossier stays on the left while the session list on the right scrolls.
    No new breakpoint — the columns fold at the phone breakpoint. */
-.agent-layout { display: grid; grid-template-columns: minmax(16rem, 20rem) minmax(0, 1fr); gap: var(--space-6); align-items: start; }
+.agent-layout { display: grid; grid-template-columns: minmax(16rem, 20rem) minmax(0, 1fr); gap: var(--space-5); align-items: start; }
 .agent-profile { position: sticky; top: 0; display: grid; gap: var(--space-5); min-width: 0; }
 .agent-profile .agent-facts { grid-template-columns: 1fr; gap: var(--space-5); }
 .agent-hero { display: flex; align-items: flex-start; gap: var(--space-4); min-width: 0; }
