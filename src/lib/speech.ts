@@ -619,7 +619,6 @@ async function streamNativeClip(
       if (!sent?.ok) {
         await reader.cancel().catch(() => undefined);
         nativePlaying = false;
-        nativeActiveId = undefined;
         return { ok: false, reason: sent?.reason || "barge_in" };
       }
     }
@@ -711,6 +710,7 @@ export async function speakItem(
         typeof nativeSpeech?.playStreamChunk === "function" &&
         typeof nativeSpeech?.playStreamEnd === "function"
       ) {
+        publish({ status: "speaking", itemId, provider: "elevenlabs", voiceId });
         for (const chunk of chunks) {
           if (token !== generation) return;
           const result = await streamNativeClip(chunk, voiceId, token, lang, nativeSpeech);
@@ -724,8 +724,7 @@ export async function speakItem(
             }
             if (result.reason === "stopped") {
               nativePlaying = false;
-              nativeCapture = false;
-              nativeActiveId = undefined;
+              if (!nativeCapture) nativeActiveId = undefined;
               publish({ status: "idle" });
               return;
             }
