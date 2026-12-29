@@ -2717,12 +2717,16 @@ const server = createServer(async (req, res) => {
         const audio = await SPEECH.synthesize({
           text: body.text,
           voiceId: typeof body.voiceId === "string" ? body.voiceId : undefined,
+          purpose: body.purpose === "call" ? "call" : undefined,
           signal: abort.signal,
         });
         res.writeHead(200, {
           "content-type": audio.contentType,
           "cache-control": "private, no-store",
           "x-content-type-options": "nosniff",
+          ...(audio.sampleRate ? { "x-audio-sample-rate": String(audio.sampleRate) } : {}),
+          ...(audio.channels ? { "x-audio-channels": String(audio.channels) } : {}),
+          ...(audio.encoding ? { "x-audio-encoding": audio.encoding } : {}),
           ...SECURITY_HEADERS,
         });
         const stream = Readable.fromWeb(audio.stream);
@@ -2733,6 +2737,7 @@ const server = createServer(async (req, res) => {
         controlPlane.audit("speech.tts", principal.id, audio.voiceId, {
           chars: audio.chars,
           model: audio.modelId,
+          ...(audio.outputFormat ? { format: audio.outputFormat } : {}),
         });
         return;
       } catch (error) {
@@ -3851,6 +3856,8 @@ const server = createServer(async (req, res) => {
         return json(res, 415, { error: "this harness cannot accept audio; send the transcript" });
       }
       const payload = { text: String(body.text ?? ""), mode: body.mode === "steer" ? "steer" : "turn" };
+      // A spoken turn asks the harness to answer in short, first-person speech; the transcript stays clean.
+      if (body.voice === true) payload.voice = true;
       // The human behind this send travels with it; the plugin records it on the user message's
       // source so a multi-participant transcript can name the actor rather than assuming the reader.
       payload.sender = {

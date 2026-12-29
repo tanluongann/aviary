@@ -135,7 +135,7 @@ describe("native barge-in in the composer", () => {
     await waitFor(() => expect(listeners).toHaveLength(1));
     emit({ type: "barge_in", id: "c5" });
     emit({ type: "final", id: "c5", text: "words only", durationMs: 0 });
-    expect(onSend).toHaveBeenCalledWith("words only", undefined, undefined);
+    expect(onSend).toHaveBeenCalledWith("words only", undefined, undefined, { voice: true });
     expect(screen.getByLabelText("message")).toHaveValue("");
   });
 

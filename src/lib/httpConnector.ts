@@ -320,6 +320,7 @@ export class HttpConnector implements Connector {
     audio?: OutgoingAudio,
     files?: OutgoingFile[],
     uploaded?: UploadedFile[],
+    options?: { voice?: boolean },
   ): Promise<boolean | "turn" | "steer"> {
     const wire = audio
       ? {
@@ -346,6 +347,7 @@ export class HttpConnector implements Connector {
           ...(wire ? { audio: wire } : {}),
           ...(wireFiles ? { files: wireFiles } : {}),
           ...(clientTimeZone ? { clientTimeZone } : {}),
+          ...(options?.voice ? { voice: true } : {}),
         }),
         // a hand-over that never answers must not leave the session focusing for ever; a cold session
         // load can take ~20 s, and the bridge waits up to 50 s, so leave room for its answer to win

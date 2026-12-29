@@ -1640,7 +1640,7 @@ export function App({
   );
 
   const onSend = useCallback(
-    (text: string, audio?: OutgoingAudio, files?: OutgoingFile[]) => {
+    (text: string, audio?: OutgoingAudio, files?: OutgoingFile[], options?: { voice?: boolean }) => {
       // A note and a conversation share the same optimistic line, outbox, refusal and resend shape;
       // only delivery differs — the self source returns the stored session, the harness acknowledges.
       const self = view === "note";
@@ -1746,7 +1746,8 @@ export function App({
       // a steer is only offered to a harness that advertises it (aerie refuses one by design);
       // sending a steer a harness cannot take would put "not delivered" on a message that is fine
       const canSteer = agents.find((a) => a.id === fleetAgent)?.runtimes.find((r) => r.id === fleetRuntime)?.capabilities.steering !== false;
-      const mode: "turn" | "steer" = wasRunning && canSteer ? "steer" : "turn";
+      // A spoken turn is a fresh request: it supersedes a pending turn rather than steering into it.
+      const mode: "turn" | "steer" = !options?.voice && wasRunning && canSteer ? "steer" : "turn";
       // a note describes one running turn: a new turn retires it before the harness has answered
       if (mode === "turn") setSteers((prev) => withoutSteer(prev, scope));
       if (!connector.sendMessage) {
@@ -1762,7 +1763,7 @@ export function App({
           connector.uploadFile && files?.length
             ? await Promise.all(files.map((file) => connector.uploadFile!(fleetAgent, fleetRuntime, fleetSession, file)))
             : undefined;
-        return connector.sendMessage!(fleetAgent, fleetRuntime, fleetSession, text, mode, audio, files, uploaded);
+        return connector.sendMessage!(fleetAgent, fleetRuntime, fleetSession, text, mode, audio, files, uploaded, options);
       };
       void deliver()
         .then((delivered) => {

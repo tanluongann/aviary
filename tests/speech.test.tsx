@@ -182,6 +182,79 @@ describe("speakItem", () => {
     expect(speechSnapshot()).toEqual({ status: "idle" });
   });
 
+  it("streams a voice-call reply into the native helper as PCM chunks", async () => {
+    const started: unknown[] = [];
+    const chunks: number[][] = [];
+    const ends: unknown[] = [];
+    const playStreamStart = vi.fn(async (request: { id: string; sampleRate: number; channels?: number }) => {
+      started.push(request);
+      return { ok: true };
+    });
+    const playStreamChunk = vi.fn(async (request: { id: string; audio: Uint8Array }) => {
+      chunks.push([...request.audio]);
+      return { ok: true };
+    });
+    const playStreamEnd = vi.fn(async (request: { id: string }) => {
+      ends.push(request);
+      return { ok: true, reason: "finished" };
+    });
+    (window as unknown as { aviaryDesktop?: unknown }).aviaryDesktop = {
+      platform: "darwin",
+      speech: { playStreamStart, playStreamChunk, playStreamEnd, stop: vi.fn(), onEvent: vi.fn(), transcribe: vi.fn() },
+    };
+    const requests: Array<{ url: string; body?: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        requests.push({ url, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+        if (url === "/api/speech/voices") return jsonBody(catalog);
+        if (url === "/api/speech/tts") {
+          const parts = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6])];
+          return {
+            ok: true,
+            status: 200,
+            headers: {
+              get: (name: string) =>
+                name === "content-type"
+                  ? "audio/pcm"
+                  : name === "x-audio-sample-rate"
+                    ? "24000"
+                    : name === "x-audio-channels"
+                      ? "1"
+                      : null,
+            },
+            body: {
+              getReader: () => {
+                let index = 0;
+                return {
+                  read: async () =>
+                    index < parts.length
+                      ? { value: parts[index++], done: false }
+                      : { value: undefined, done: true },
+                  cancel: async () => undefined,
+                };
+              },
+            },
+          };
+        }
+        throw new Error(`unexpected ${url}`);
+      }),
+    );
+
+    await speakItem("item-call", "Call reply", { voiceId: "voice-warm", purpose: "call" });
+    expect(requests.find((entry) => entry.url === "/api/speech/tts")?.body).toMatchObject({
+      text: "Call reply",
+      voiceId: "voice-warm",
+      purpose: "call",
+    });
+    expect(started[0]).toMatchObject({ sampleRate: 24000, channels: 1 });
+    expect(chunks).toEqual([[1, 2], [3, 4, 5, 6]]);
+    expect(ends).toEqual([{ id: expect.stringMatching(/^clip-/) }]);
+    expect(speechSnapshot()).toEqual({ status: "idle" });
+    delete (window as unknown as { aviaryDesktop?: unknown }).aviaryDesktop;
+  });
+
   it("uses the person's stored voice, and stops the audio when asked", async () => {
     writeSpeechVoiceId("voice-warm", "avery");
     vi.stubGlobal(

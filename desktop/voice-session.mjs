@@ -267,6 +267,65 @@ export class NativeVoiceSession {
     });
   }
 
+  /** Start a streamed PCM clip: chunks arrive over playStreamChunk and end with playStreamEnd. */
+  async playStreamStart({ owner, id, sampleRate, channels = 1, lang } = {}) {
+    const clipId = typeof id === "string" && /^[A-Za-z0-9_.:-]{1,120}$/.test(id) ? id : voiceCryptoId("clip");
+    if (!Number.isFinite(Number(sampleRate)) || Number(sampleRate) < 8000 || Number(sampleRate) > 96000) {
+      return { ok: false, reason: "error", error: "a valid streaming sample rate is required" };
+    }
+    await this.ensure();
+    if (!this.dir) return { ok: false, reason: "error", error: "the voice session is unavailable" };
+    let settle;
+    const done = new Promise((resolve) => { settle = resolve; });
+    const entry = {
+      resolve: settle,
+      owner,
+      clipFile: undefined,
+      captureFile: undefined,
+      kind: "stream",
+      done,
+    };
+    this.pending.set(clipId, entry);
+    const sent = this.write({
+      cmd: "speak_stream_start",
+      id: clipId,
+      sampleRate: Number(sampleRate),
+      channels: Number(channels) || 1,
+      lang: typeof lang === "string" && lang ? lang : "en-US",
+    });
+    if (!sent) {
+      this.pending.delete(clipId);
+      settle({ ok: false, reason: "error", error: "the voice helper is not connected" });
+      return { ok: false, reason: "error", error: "the voice helper is not connected" };
+    }
+    return { ok: true, id: clipId };
+  }
+
+  async playStreamChunk({ id, audio } = {}) {
+    const pending = typeof id === "string" ? this.pending.get(id) : undefined;
+    if (!pending || pending.kind !== "stream") return { ok: false, reason: "stopped" };
+    const raw = audio instanceof Uint8Array ? audio : audio instanceof ArrayBuffer ? new Uint8Array(audio) : undefined;
+    if (!raw || raw.length < 2 || raw.length > 2 * 1024 * 1024) return { ok: false, reason: "error" };
+    const sent = this.write({
+      cmd: "speak_stream_chunk",
+      id,
+      pcm: Buffer.from(raw).toString("base64"),
+    });
+    return sent ? { ok: true } : { ok: false, reason: "error" };
+  }
+
+  async playStreamEnd({ id } = {}) {
+    const pending = typeof id === "string" ? this.pending.get(id) : undefined;
+    if (!pending) return { ok: false, reason: "stopped" };
+    const sent = this.write({ cmd: "speak_stream_end", id });
+    if (!sent) {
+      this.pending.delete(id);
+      pending.resolve({ ok: false, reason: "error", error: "the voice helper is not connected" });
+      return { ok: false, reason: "error", error: "the voice helper is not connected" };
+    }
+    return pending.done;
+  }
+
   async callStart({ owner, lang } = {}) {
     await this.ensure();
     this.callOwner = owner;

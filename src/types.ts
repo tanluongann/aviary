@@ -758,7 +758,7 @@ export interface Connector {
    * steer refused because its turn had just ended may be resent as a turn, and the caller must not
    * claim it landed inside a running turn. `true` means the requested mode (no fallback happened).
    */
-  sendMessage?(agentId: string, runtimeId: string, sessionId: string, text: string, mode: "turn" | "steer", audio?: OutgoingAudio, files?: OutgoingFile[], uploaded?: UploadedFile[]): Promise<boolean | "turn" | "steer">;
+  sendMessage?(agentId: string, runtimeId: string, sessionId: string, text: string, mode: "turn" | "steer", audio?: OutgoingAudio, files?: OutgoingFile[], uploaded?: UploadedFile[], options?: { voice?: boolean }): Promise<boolean | "turn" | "steer">;
   /**
    * Upload one file straight to object storage through a bridge-issued ticket. Resolves the object
    * reference the message carries; a connector without object delivery leaves this absent and the

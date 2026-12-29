@@ -47,7 +47,9 @@ export interface ComposerHandle {
 
 interface ComposerProps {
   session: Session;
-  onSend: (text: string, audio?: OutgoingAudio, files?: OutgoingFile[]) => void;
+  onSend: (text: string, audio?: OutgoingAudio, files?: OutgoingFile[], options?: { voice?: boolean }) => void;
+  /** stop a running turn when the human speaks again during a pending voice call turn */
+  onInterrupt?: () => Promise<boolean> | void;
   /** the session scope for the local draft; absent keeps the text only while mounted */
   draftKey?: string;
   /** a reason that outranks the session's own state — e.g. the harness is unreachable (SPEC §5.4) */
@@ -69,7 +71,7 @@ interface ComposerProps {
 }
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  { session, onSend, blockedReason, canSteer = true, audioInput = false, filesInput = false, autoFocus = false, draftKey, placeholder, agentName, voiceCall = true },
+  { session, onSend, onInterrupt, blockedReason, canSteer = true, audioInput = false, filesInput = false, autoFocus = false, draftKey, placeholder, agentName, voiceCall = true },
   ref,
 ) {
   const user = useUser();
@@ -110,6 +112,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   filesRef.current = files;
   const onSendRef = useRef(onSend);
   onSendRef.current = onSend;
+  const onInterruptRef = useRef(onInterrupt);
+  onInterruptRef.current = onInterrupt;
   const audioInputRef = useRef(audioInput);
   audioInputRef.current = audioInput;
   const filesInputRef = useRef(filesInput);
@@ -120,7 +124,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [callState, setCallState] = useState<"connecting" | "permission" | "listening" | "hearing" | "thinking" | "speaking" | "error">("connecting");
   const [callText, setCallText] = useState("");
   const [callError, setCallError] = useState<string>();
-  const callRef = useRef<{ active: boolean; state: string }>({ active: false, state: "connecting" });
+  const callRef = useRef<{ active: boolean; state: string; awaitingReply: boolean }>({
+    active: false,
+    state: "connecting",
+    awaitingReply: false,
+  });
   callRef.current.active = callActive;
   callRef.current.state = callState;
   const spokenCallIds = useRef<Set<string>>(new Set());
@@ -199,6 +207,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       const inCall = callRef.current.active;
       if (event.type === "listening") {
         if (!inCall) return;
+        // While the agent is working the helper listens for an interrupting utterance; keep the
+        // UI in "waiting" rather than claiming the turn is over.
+        if (callRef.current.awaitingReply) return;
         callRef.current.state = "listening";
         setCallState("listening");
         setCallText("");
@@ -226,9 +237,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setCallError(event.error || "voice call failed");
         return;
       }
-      if (event.type === "call_stopped") return;
+      if (event.type === "call_stopped") {
+        callRef.current.awaitingReply = false;
+        return;
+      }
       if (event.type === "barge_in") {
         if (callRef.current.active) {
+          callRef.current.awaitingReply = false;
           callRef.current.state = "hearing";
           setCallState("hearing");
           setCallText("");
@@ -262,7 +277,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             callRef.current.state = "error";
             setCallState("error");
             setCallError(event.error || "could not hear that — try again");
-          } else {
+          } else if (callRef.current.state !== "speaking") {
+            // Starting playback cancels any idle listening; that cancellation is not a turn ending.
             callRef.current.state = "listening";
             setCallState("listening");
             void listenVoiceCall();
@@ -280,43 +296,50 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       if (event.type !== "final") return;
       if (callRef.current.active) {
         const heard = event.text.trim();
-        const audioBytes = ArrayBuffer.isView(event.audio)
-          ? new Uint8Array(event.audio.buffer, event.audio.byteOffset, event.audio.byteLength)
-          : undefined;
-        const hasAudio = Boolean(audioBytes && audioBytes.byteLength > 0);
-        if (!heard && !hasAudio) {
+        const stopWord = /^(stop|stop (reading|talking|speaking)|cancel|never ?mind|quiet|silence)[.!]?$/i.test(heard);
+        if (stopWord) {
+          const pending = callRef.current.awaitingReply;
+          callRef.current.awaitingReply = false;
+          if (pending) void onInterruptRef.current?.();
           callRef.current.state = "listening";
           setCallState("listening");
           setCallText("");
+          setCallError(undefined);
           void listenVoiceCall();
           return;
         }
-        if (heard && /^(stop|stop (reading|talking|speaking)|cancel|never ?mind|quiet|silence)[.!]?$/i.test(heard)) {
-          callRef.current.state = "listening";
-          setCallState("listening");
-          setCallText("");
-          void listenVoiceCall();
-          return;
-        }
-        if (hasAudio) {
-          const mime = event.mime || "audio/wav";
-          const blob = new Blob([audioBytes as unknown as BlobPart], { type: mime });
-          const durationMs = Number.isFinite(Number(event.durationMs)) ? Math.max(0, Number(event.durationMs)) : 0;
-          if (audioInputRef.current) {
-            onSendRef.current(heard, { blob, mime, durationMs });
-          } else if (filesInputRef.current) {
-            const ext = mime.includes("wav") ? "wav" : "webm";
-            onSendRef.current(heard, undefined, [{ blob, name: `voice-note-${Date.now()}.${ext}`, mime }]);
+        if (!heard) {
+          // Call turns are transcript turns: no speech means nothing to send; keep listening.
+          if (callRef.current.awaitingReply) {
+            callRef.current.state = "thinking";
+            setCallState("thinking");
           } else {
-            onSendRef.current(heard);
+            callRef.current.state = "listening";
+            setCallState("listening");
+            setCallText("");
           }
-        } else {
-          onSendRef.current(heard);
+          void listenVoiceCall();
+          return;
         }
+        const wasAwaiting = callRef.current.awaitingReply || callRef.current.state === "thinking";
+        callRef.current.awaitingReply = true;
         callRef.current.state = "thinking";
         setCallState("thinking");
         setCallText(heard);
         setCallError(undefined);
+        const deliver = async () => {
+          if (wasAwaiting) {
+            try {
+              await onInterruptRef.current?.();
+            } catch {
+              /* still send the new voice turn; the harness can supersede it if needed */
+            }
+          }
+          onSendRef.current(heard, undefined, undefined, { voice: true });
+          // Keep the helper listening while the agent thinks so speaking again can supersede it.
+          if (callRef.current.active) void listenVoiceCall();
+        };
+        void deliver();
         return;
       }
       if (!barge.active || (barge.id && event.id !== barge.id)) return;
@@ -357,7 +380,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           setNote("no speech was heard — try again");
           return;
         }
-        onSendRef.current(full, undefined, existing.length ? existing : undefined);
+        onSendRef.current(full, undefined, existing.length ? existing : undefined, { voice: true });
         setText("");
         setFiles([]);
         return;
@@ -366,15 +389,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       const blob = new Blob([audioBytes as unknown as BlobPart], { type: mime });
       const durationMs = Number.isFinite(Number(event.durationMs)) ? Math.max(0, Number(event.durationMs)) : 0;
       if (audioInputRef.current) {
-        onSendRef.current(full, { blob, mime, durationMs }, existing.length ? existing : undefined);
+        onSendRef.current(full, { blob, mime, durationMs }, existing.length ? existing : undefined, { voice: true });
       } else if (filesInputRef.current) {
         const ext = mime.includes("wav") ? "wav" : "webm";
         onSendRef.current(full, undefined, [
           ...existing,
           { blob, name: `voice-note-${Date.now()}.${ext}`, mime },
-        ]);
+        ], { voice: true });
       } else {
-        onSendRef.current(full);
+        onSendRef.current(full, undefined, undefined, { voice: true });
       }
       setText("");
       setFiles([]);
@@ -400,6 +423,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     stopSpeech();
     callRef.current.active = true;
     callRef.current.state = "connecting";
+    callRef.current.awaitingReply = false;
     setCallActive(true);
     setCallState("connecting");
     setCallText("");
@@ -426,6 +450,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     if (!callRef.current.active) return;
     callRef.current.active = false;
     callRef.current.state = "connecting";
+    callRef.current.awaitingReply = false;
     setCallActive(false);
     setCallState("connecting");
     setCallText("");
@@ -443,11 +468,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     if (fresh.length === 0) return;
     for (const item of fresh) spokenCallIds.current.add(item.id);
     const reply = fresh[fresh.length - 1];
+    callRef.current.awaitingReply = false;
     callRef.current.state = "speaking";
     setCallState("speaking");
     setCallText(reply.text.trim());
     setCallError(undefined);
-    void speakItem(reply.id, reply.text, { userId: user.id }).then(() => {
+    void speakItem(reply.id, reply.text, { userId: user.id, purpose: "call" }).then(() => {
       if (!callRef.current.active || callRef.current.state !== "speaking") return;
       void listenVoiceCall();
     });

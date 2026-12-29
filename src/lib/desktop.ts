@@ -87,6 +87,15 @@ export interface DesktopSpeech {
     mime?: string;
     lang?: string;
   }): Promise<DesktopSpeechPlayResult>;
+  /** Start a streamed PCM clip played by the native helper while network chunks arrive. */
+  playStreamStart?(request: {
+    id: string;
+    sampleRate: number;
+    channels?: number;
+    lang?: string;
+  }): Promise<{ ok: boolean; error?: string; reason?: string }>;
+  playStreamChunk?(request: { id: string; audio: Uint8Array }): Promise<{ ok: boolean; reason?: string }>;
+  playStreamEnd?(request: { id: string }): Promise<DesktopSpeechPlayResult>;
   /** Stop native playback and any barge-in capture. */
   stop?(): Promise<void>;
   /** Enter/leave hands-free voice-call mode (continuous listening + barge-in). */

@@ -936,6 +936,43 @@ async function startNativeVoiceCall(event, request) {
   }
 }
 
+async function playNativeStreamStart(event, request) {
+  const session = nativeVoiceSession();
+  if (!session) return { ok: false, reason: "unavailable" };
+  try {
+    return await session.playStreamStart({
+      owner: event.sender,
+      id: typeof request?.id === "string" ? request.id : undefined,
+      sampleRate: Number(request?.sampleRate),
+      channels: Number(request?.channels) || 1,
+      lang: typeof request?.lang === "string" ? request.lang : undefined,
+    });
+  } catch (error) {
+    return { ok: false, reason: "error", error: error?.message || "native streaming playback failed" };
+  }
+}
+
+async function playNativeStreamChunk(_event, request) {
+  if (!voiceSession) return { ok: false, reason: "unavailable" };
+  const raw = request?.audio;
+  const audio = raw instanceof Uint8Array ? raw : raw instanceof ArrayBuffer ? new Uint8Array(raw) : raw && raw.type === "Buffer" ? new Uint8Array(raw) : undefined;
+  if (!audio) return { ok: false, reason: "error" };
+  try {
+    return await voiceSession.playStreamChunk({ id: typeof request?.id === "string" ? request.id : undefined, audio });
+  } catch {
+    return { ok: false, reason: "error" };
+  }
+}
+
+async function playNativeStreamEnd(_event, request) {
+  if (!voiceSession) return { ok: false, reason: "unavailable" };
+  try {
+    return await voiceSession.playStreamEnd({ id: typeof request?.id === "string" ? request.id : undefined });
+  } catch (error) {
+    return { ok: false, reason: "error", error: error?.message || "native streaming playback failed" };
+  }
+}
+
 async function playNativeSpeech(event, request) {
   const session = nativeVoiceSession();
   if (!session) return { ok: false, reason: "unavailable" };
@@ -1075,6 +1112,9 @@ function installIpc() {
   });
   ipcMain.handle("aviary:speech:transcribe", (_event, request) => transcribeSpeech(request));
   ipcMain.handle("aviary:speech:play", (event, request) => playNativeSpeech(event, request));
+  ipcMain.handle("aviary:speech:play-stream-start", (event, request) => playNativeStreamStart(event, request));
+  ipcMain.handle("aviary:speech:play-stream-chunk", (event, request) => playNativeStreamChunk(event, request));
+  ipcMain.handle("aviary:speech:play-stream-end", (event, request) => playNativeStreamEnd(event, request));
   ipcMain.handle("aviary:speech:stop", async () => {
     await voiceSession?.stop();
     return { ok: true };

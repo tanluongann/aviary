@@ -101,11 +101,15 @@ The session persists in Electron, so this is a one-time bootstrap per install.
   permission together when its session starts. On macOS 26+ streaming barge-in uses
   `SpeechAnalyzer`/`SpeechTranscriber` as well, so it works without the Siri & Dictation switch.
 - **voice call mode** (Mac app): the composer popover starts a hands-free call over the same helper
-  (`call_start`): the helper keeps listening while idle, captures a turn on speech activity, sends
-  the transcript + WAV to the chat automatically, auto-reads new agent replies, and lets the human
-  barge in by speaking. The composer collapses to a small control square (mic + chevron); the
-  voice-note/transcript/both choice and "voice call" live in the popover. The browser/PWA keeps HTML
-  audio + system voices and push-to-interrupt.
+  (`call_start`): the helper keeps listening while idle and while the agent is thinking, captures a
+  turn on speech activity, and sends the transcript as a text-only session message marked `voice: true`
+  (no WAV attachment); the helper stays open for an interruption, and a new spoken turn interrupts the
+  pending turn. New agent replies are auto-read through the bridge's ElevenLabs call stream
+  (`purpose: "call"`, PCM 24 kHz, progressive playback with `speak_stream_*` helper commands into the
+  voice-processing AVAudioEngine); barge-in stops playback and captures the next turn. The composer
+  collapses to a small control square (mic + chevron); the voice-note/transcript/both choice and
+  "voice call" live in the popover. The browser/PWA keeps HTML audio + system voices and
+  push-to-interrupt.
 - optional **Open at Login** in the tray menu
 - **Check for Updates… / Restart to Update** in the app and tray menus; a staged shell update installs
   when Aviary quits (see *Updates and releases* below)

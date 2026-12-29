@@ -67,6 +67,20 @@ const desktop = {
               mime: request?.mime,
               lang: String(request?.lang ?? ""),
             }),
+          playStreamStart: (request) =>
+            ipcRenderer.invoke("aviary:speech:play-stream-start", {
+              id: request?.id,
+              sampleRate: request?.sampleRate,
+              channels: request?.channels,
+              lang: String(request?.lang ?? ""),
+            }),
+          playStreamChunk: (request) =>
+            ipcRenderer.invoke("aviary:speech:play-stream-chunk", {
+              id: request?.id,
+              audio: request?.audio,
+            }),
+          playStreamEnd: (request) =>
+            ipcRenderer.invoke("aviary:speech:play-stream-end", { id: request?.id }),
           stop: () => ipcRenderer.invoke("aviary:speech:stop"),
           callStart: (request) =>
             ipcRenderer.invoke("aviary:speech:call-start", {

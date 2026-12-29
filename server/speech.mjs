@@ -10,9 +10,11 @@ import { readFileSync } from "node:fs";
 
 const DEFAULT_BASE_URL = "https://api.elevenlabs.io";
 const DEFAULT_MODEL_ID = "eleven_v3";
+const DEFAULT_CALL_MODEL_ID = "eleven_turbo_v2_5";
 // River — relaxed, neutral, informative; used only until the account's own list/default is read.
 const FALLBACK_VOICE_ID = "SAz9YHcvj6GT2YYXdXww";
 const DEFAULT_OUTPUT_FORMAT = "mp3_44100_128";
+const DEFAULT_CALL_OUTPUT_FORMAT = "pcm_24000";
 export const MAX_SPEECH_CHARS = 3000;
 const VOICE_CACHE_MS = 10 * 60 * 1000;
 const VOICE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -57,6 +59,11 @@ function contentTypeFor(outputFormat) {
   return "application/octet-stream";
 }
 
+function pcmSampleRate(outputFormat) {
+  const match = /^pcm_(\d{4,5})$/.exec(outputFormat);
+  return match ? Number(match[1]) : undefined;
+}
+
 function mapVoice(voice) {
   if (!voice || typeof voice.voice_id !== "string" || !voice.voice_id) return undefined;
   const labels = voice.labels && typeof voice.labels === "object" ? voice.labels : {};
@@ -91,10 +98,18 @@ export function createSpeech({ env = process.env, fetchImpl = fetch, now = Date.
   const baseUrl = String(env.ELEVENLABS_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, "");
   const configuredModel = String(env.ELEVENLABS_MODEL_ID ?? "").trim();
   const modelId = MODEL_ID_RE.test(configuredModel) ? configuredModel : DEFAULT_MODEL_ID;
+  const configuredCallModel = String(env.ELEVENLABS_CALL_MODEL_ID ?? "").trim();
+  const callModelId = MODEL_ID_RE.test(configuredCallModel) ? configuredCallModel : DEFAULT_CALL_MODEL_ID;
   const configuredVoice = String(env.ELEVENLABS_VOICE_ID ?? "").trim();
   const defaultVoiceId = VOICE_ID_RE.test(configuredVoice) ? configuredVoice : FALLBACK_VOICE_ID;
+  const configuredCallVoice = String(env.ELEVENLABS_CALL_VOICE_ID ?? "").trim();
+  const callVoiceId = VOICE_ID_RE.test(configuredCallVoice) ? configuredCallVoice : "";
   const requestedFormat = String(env.ELEVENLABS_OUTPUT_FORMAT ?? "").trim();
   const outputFormat = FORMAT_RE.test(requestedFormat) ? requestedFormat : DEFAULT_OUTPUT_FORMAT;
+  const requestedCallFormat = String(env.ELEVENLABS_CALL_OUTPUT_FORMAT ?? "").trim();
+  const callOutputFormat = /^pcm_\d{4,5}$/.test(requestedCallFormat)
+    ? requestedCallFormat
+    : DEFAULT_CALL_OUTPUT_FORMAT;
   const allowedVoices = parseAllowedVoices(env.ELEVENLABS_ALLOWED_VOICE_IDS);
   let voiceCache = { at: 0, voices: [] };
   let voiceFetch;
@@ -104,7 +119,16 @@ export function createSpeech({ env = process.env, fetchImpl = fetch, now = Date.
   function describe() {
     return {
       enabled,
-      ...(enabled ? { modelId, defaultVoiceId, outputFormat } : {}),
+      ...(enabled
+        ? {
+            modelId,
+            defaultVoiceId,
+            outputFormat,
+            callModelId,
+            callOutputFormat,
+            ...(callVoiceId ? { callVoiceId } : {}),
+          }
+        : {}),
       ...(enabled && allowedVoices ? { allowedVoices: [...allowedVoices] } : {}),
     };
   }
@@ -166,13 +190,20 @@ export function createSpeech({ env = process.env, fetchImpl = fetch, now = Date.
     };
   }
 
-  async function synthesize({ text, voiceId, signal } = {}) {
+  async function synthesize({ text, voiceId, purpose, signal } = {}) {
     if (!enabled) throw new SpeechError("read aloud is not configured", 503, "disabled");
     const clean = cleanSpeechText(text);
-    let voice = typeof voiceId === "string" && voiceId.trim() ? voiceId.trim() : "";
-    if (voice) {
-      if (!VOICE_ID_RE.test(voice)) throw new SpeechError("unknown voice", 400, "bad-voice");
-      if (allowedVoices && !allowedVoices.has(voice)) throw new SpeechError("unknown voice", 400, "bad-voice");
+    const call = purpose === "call";
+    const selectedModel = call ? callModelId : modelId;
+    const selectedFormat = call ? callOutputFormat : outputFormat;
+    const requestedVoice = typeof voiceId === "string" && voiceId.trim() ? voiceId.trim() : "";
+    let voice = "";
+    if (call && callVoiceId && (!allowedVoices || allowedVoices.has(callVoiceId))) {
+      voice = callVoiceId;
+    } else if (requestedVoice) {
+      if (!VOICE_ID_RE.test(requestedVoice)) throw new SpeechError("unknown voice", 400, "bad-voice");
+      if (allowedVoices && !allowedVoices.has(requestedVoice)) throw new SpeechError("unknown voice", 400, "bad-voice");
+      voice = requestedVoice;
     } else if (allowedVoices && !allowedVoices.has(defaultVoiceId)) {
       const listed = await listVoices();
       voice = listed.defaultVoiceId ?? "";
@@ -185,16 +216,16 @@ export function createSpeech({ env = process.env, fetchImpl = fetch, now = Date.
     let response;
     try {
       response = await fetchImpl(
-        `${baseUrl}/v1/text-to-speech/${encodeURIComponent(voice)}/stream?output_format=${encodeURIComponent(outputFormat)}`,
+        `${baseUrl}/v1/text-to-speech/${encodeURIComponent(voice)}/stream?output_format=${encodeURIComponent(selectedFormat)}`,
         {
           method: "POST",
           headers: {
             "xi-api-key": apiKey,
             "content-type": "application/json",
-            accept: contentTypeFor(outputFormat),
+            accept: contentTypeFor(selectedFormat),
             "accept-encoding": "identity",
           },
-          body: JSON.stringify({ text: clean, model_id: modelId }),
+          body: JSON.stringify({ text: clean, model_id: selectedModel }),
           signal: upstreamSignal,
         },
       );
@@ -215,12 +246,15 @@ export function createSpeech({ env = process.env, fetchImpl = fetch, now = Date.
       throw new SpeechError("the speech provider could not synthesize this reply", 502, "tts-refused");
     }
     if (!response.body) throw new SpeechError("the speech provider returned no audio", 502, "tts-empty");
+    const sampleRate = pcmSampleRate(selectedFormat);
     return {
       stream: response.body,
-      contentType: contentTypeFor(outputFormat),
+      contentType: contentTypeFor(selectedFormat),
       voiceId: voice,
-      modelId,
+      modelId: selectedModel,
+      outputFormat: selectedFormat,
       chars: clean.length,
+      ...(sampleRate ? { sampleRate, channels: 1, encoding: "pcm_s16le" } : {}),
     };
   }
 

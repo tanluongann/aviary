@@ -88,7 +88,7 @@ export function SessionDetail({
   backLabel?: string;
   now: Date;
   onDecide: (id: string, choice: string) => void;
-  onSend: (text: string, audio?: OutgoingAudio, files?: OutgoingFile[]) => void;
+  onSend: (text: string, audio?: OutgoingAudio, files?: OutgoingFile[], options?: { voice?: boolean }) => void;
   /** an undelivered line can be sent again or taken back */
   onResendItem?: (item: SessionItem) => void;
   onCancelItem?: (item: SessionItem) => void;
@@ -597,6 +597,7 @@ export function SessionDetail({
           session={session}
           draftKey={draftKey}
           onSend={onSend}
+          onInterrupt={onStop}
           blockedReason={blockedReason}
           canSteer={self ? false : runtime?.capabilities.steering !== false}
           audioInput={audioInput ?? runtime?.capabilities.audioInput === true}

@@ -11,6 +11,9 @@
 //     -> {"cmd":"speak","id":"…","file":"/tmp/…mp3","captureFile":"/tmp/…wav","lang":"en-US"}
 //     -> {"cmd":"stop"} / {"cmd":"shutdown"}
 //     <- {"event":"started","id":…} / {"event":"finished","id":…}
+//     streaming PCM: {"cmd":"speak_stream_start","id":…,"sampleRate":24000,"lang":"en-US"}
+//                    {"cmd":"speak_stream_chunk","id":…,"pcm":"<base64 s16le mono>"}
+//                    {"cmd":"speak_stream_end","id":…}
 //     <- {"event":"barge_in","id":…} / {"event":"partial","id":…,"text":…}
 //     <- {"event":"final","id":…,"text":…,"durationMs":…,"captureFile":…}
 //     <- {"event":"stopped","id":…} / {"event":"cancelled","id":…}
@@ -750,6 +753,10 @@ final class VoiceSession {
   private var playSerial = 0
   private var pendingCaptureFile: String?
   private var playingCaptureFile: String?
+  private var streamFormat: AVAudioFormat?
+  private var streamEnded = false
+  private var streamPending = 0
+  private var streamHadAudio = false
 
   private var listeningId: String?
   private var recognizer: SFSpeechRecognizer?
@@ -896,6 +903,12 @@ final class VoiceSession {
     switch command["cmd"] as? String {
     case "speak":
       startSpeak(command)
+    case "speak_stream_start":
+      startSpeakStream(command)
+    case "speak_stream_chunk":
+      appendSpeakStreamChunk(command)
+    case "speak_stream_end":
+      endSpeakStream(command)
     case "stop":
       stopEverything(emitStopped: true)
     case "call_start":
@@ -1035,6 +1048,10 @@ final class VoiceSession {
     playSerial += 1
     let serial = playSerial
     playingId = nil
+    streamFormat = nil
+    streamEnded = false
+    streamPending = 0
+    streamHadAudio = false
     player.stop()
     if engine.isRunning { engine.stop() }
 
@@ -1072,6 +1089,10 @@ final class VoiceSession {
     guard serial == playSerial, playingId == id else { return }
     playingId = nil
     playingCaptureFile = nil
+    streamFormat = nil
+    streamEnded = false
+    streamPending = 0
+    streamHadAudio = false
     if callActive {
       if voiceProcessingEnabled { engine.inputNode.isVoiceProcessingInputMuted = false }
       preRoll = []
@@ -1082,6 +1103,112 @@ final class VoiceSession {
     }
     stopEngine()
     send(["event": "finished", "id": id])
+  }
+
+  // ---- streaming PCM playback ----
+
+  private func startSpeakStream(_ command: [String: Any]) {
+    guard let id = command["id"] as? String,
+          let rate = (command["sampleRate"] as? NSNumber)?.doubleValue,
+          rate >= 8000, rate <= 96000,
+          let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false)
+    else {
+      send(["event": "error", "error": "speak_stream_start needs id and a valid sampleRate"])
+      return
+    }
+    let channels = (command["channels"] as? NSNumber)?.intValue ?? 1
+    guard channels == 1 else {
+      send(["event": "error", "error": "speak_stream_start supports mono PCM only"])
+      return
+    }
+    let lang = normalizedLocale(command["lang"] as? String ?? pendingLanguage)
+    pendingLanguage = lang
+    callListening = false
+    callPendingId = nil
+    if let previous = playingId {
+      send(["event": "stopped", "id": previous])
+    }
+    cancelListening(emitCancelled: true)
+    playSerial += 1
+    playingId = nil
+    streamFormat = format
+    streamEnded = false
+    streamPending = 0
+    streamHadAudio = false
+    player.stop()
+    if engine.isRunning { engine.stop() }
+    do {
+      try prepareEngine(format: format)
+      try startEngine()
+      playingId = id
+      playingStartedAt = Date()
+      pendingCaptureFile = command["captureFile"] as? String
+      playingCaptureFile = pendingCaptureFile
+      preRoll = []
+      vadRun = 0
+      if voiceProcessingEnabled {
+        engine.inputNode.isVoiceProcessingInputMuted = false
+      }
+      player.play()
+      send(["event": "started", "id": id])
+    } catch {
+      streamFormat = nil
+      send(["event": "error", "id": id, "error": error.localizedDescription])
+      stopEverything(emitStopped: false)
+    }
+  }
+
+  private func appendSpeakStreamChunk(_ command: [String: Any]) {
+    let serial = playSerial
+    guard let id = command["id"] as? String,
+          id == playingId,
+          !streamEnded,
+          let format = streamFormat,
+          let encoded = command["pcm"] as? String,
+          let data = Data(base64Encoded: encoded),
+          data.count >= 2
+    else { return }
+    let frames = data.count / 2
+    guard frames > 0, frames <= 240_000,
+          let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames))
+    else { return }
+    buffer.frameLength = AVAudioFrameCount(frames)
+    guard let channel = buffer.floatChannelData?[0] else { return }
+    data.withUnsafeBytes { raw in
+      for index in 0..<frames {
+        let low = UInt16(raw[index * 2])
+        let high = UInt16(raw[index * 2 + 1]) << 8
+        let value = Int16(bitPattern: low | high)
+        channel[index] = Float(value) / 32768.0
+      }
+    }
+    streamPending += 1
+    streamHadAudio = true
+    player.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
+      self?.queue.async { self?.streamChunkPlayed(serial: serial, id: id) }
+    }
+  }
+
+  private func streamChunkPlayed(serial: Int, id: String) {
+    guard serial == playSerial, playingId == id else { return }
+    streamPending = max(0, streamPending - 1)
+    if streamEnded && streamPending == 0 {
+      playbackFinished(serial: serial, id: id)
+    }
+  }
+
+  private func endSpeakStream(_ command: [String: Any]) {
+    guard let id = command["id"] as? String, id == playingId, !streamEnded else { return }
+    streamEnded = true
+    let serial = playSerial
+    if streamPending == 0 {
+      if streamHadAudio {
+        playbackFinished(serial: serial, id: id)
+      } else {
+        send(["event": "error", "id": id, "error": "the speech stream had no audio"])
+        stopEverything(emitStopped: false)
+      }
+    }
   }
 
   // ---- voice call mode: idle listening and automatic turn capture ----
@@ -1205,6 +1332,10 @@ final class VoiceSession {
     playSerial += 1
     playingId = nil
     playingCaptureFile = nil
+    streamFormat = nil
+    streamEnded = false
+    streamPending = 0
+    streamHadAudio = false
     player.stop()
     cancelListening(emitCancelled: true)
     stopEngine()
@@ -1267,6 +1398,10 @@ final class VoiceSession {
     guard Date().timeIntervalSince(playingStartedAt) >= 0.2 else { return }
     playSerial += 1
     playingId = nil
+    streamFormat = nil
+    streamEnded = false
+    streamPending = 0
+    streamHadAudio = false
     player.stop()
     listeningId = id
     playingCaptureFile = pendingCaptureFile

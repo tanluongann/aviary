@@ -623,6 +623,23 @@ the outbox.
 Microphone capture needs a secure context. The deployment's HTTPS door is `tailscale serve` on the app
 host (SPEC §6, M1–M4); the plain LAN `http://` URL keeps working for text and offers no mic.
 
+**Voice calls are local loops around ordinary sessions, not a separate media service.** On the macOS
+shell the composer's popover starts a hands-free call over `AviarySpeech.app`: voice-processing echo
+cancellation, VAD, on-device recognition (`SpeechAnalyzer` on macOS 26+, `SFSpeechRecognizer` otherwise)
+and barge-in stay on the laptop; only transcript text crosses the bridge, as a normal message with
+`voice: true`. The helper keeps listening while the agent works; a new spoken turn interrupts the
+pending turn through the existing `/interrupt` route and is sent as a fresh turn. The DSH plugin
+attaches a short first-person spoken-reply instruction as non-user next-step context
+(`source.kind: "voice-call"`), so the stored user message and transcript stay clean and ordinary
+session history — the same history the agent's memory/dreaming reads. Call turns send transcript text
+only (a WAV per turn is not attached). Replies are auto-read through the bridge's ElevenLabs
+`/api/speech/tts` with `purpose: "call"`: the bridge selects the call model/voice (default
+`eleven_turbo_v2_5`, optional fixed `ELEVENLABS_CALL_VOICE_ID`) and `pcm_24000`, streams PCM through
+`x-audio-sample-rate`/`x-audio-channels` headers, and the renderer feeds chunks into the native helper
+for progressive playback instead of waiting for a complete audio blob. Barge-in still stops playback
+immediately. The browser/PWA keeps its HTML audio + system-voice fallback; no tailnet or local plugin
+process is required.
+
 **Files are bytes the agent can read, not a part the model must accept.** A message may carry `files =
 [{name, mime, data}]` (at most 8 files, 8 MiB decoded in total, 12 MiB envelope). The plugin writes them
 into the agent's own workspace (`<workspace>/inbox/<session>/…`), puts the absolute path in the text the
@@ -1267,6 +1284,7 @@ A2A/communication hub log is channel state, not a harness transcript).
 
 | date | decision | why |
 |---|---|---|
+| 2026-12-29 | **Voice calls are a local loop in the Mac client over ordinary Aviary sessions: no separate voice plugin, no Aviary-hosted ASR.** `AviarySpeech.app` owns capture/AEC/VAD/on-device ASR/barge-in; spoken turns are normal session messages with `voice: true` (text only), the DSH plugin hides a short voice prompt in non-user context, the bridge selects ElevenLabs call model/voice and streams PCM for progressive native playback, and a new spoken turn interrupts a pending turn. Transcripts therefore live in the same session history that dreaming reads. | Quality of the working DSH Voice demo came from local Mac capture plus ElevenLabs; the Aviary Mac client already had the native call loop and bridge message path. A separate local plugin would add a daemon/tunnel without benefit, and duplicating transcripts outside sessions would starve memory/dreaming. |
 | 2026-12-29 | **Lists are one card with item separators.** A shared `.list-card` is a 1 px bordered, rounded card on the card tone whose direct items are separated by a single 1 px rule. Applied to settings (appearance and voice rows, agents-in-rail list, devices), the agent and user pages (harness, models, schedules, sessions; tags block) and the content home (properties/facts, tasks, files; note tags), so lists read as grouped objects instead of loose rows. | Feedback: *"Can we group lists in settings, agents page and content panel in a single card with borders and each item with a single border separator?"* — e.g. the agent page's properties, schedules and sessions as list cards |
 | 2026-12-28 | **Harness schedules are read and shown per agent on its page.** Both plugins add `GET /schedules` (a `schedules` capability): aerie maps its `schedules` table + armed/fired `timers` (dreaming session, digest peer target, daily cron cadence, next/last); DSH maps `@deepseek-ai/dsh-schedule`'s host-wide catalog filtered to this profile's session ids (daily, weekly, cron, every, one-shot; cadence and next/last delivery). The bridge normalises the answer onto `Runtime.schedules` in `GET /api/agents` (absent when the plugin predates the route; 30 s cache), and the agent page's dossier shows a read-only **schedules** fact (title, cadence, next/last, off; clicking a session-bound row opens that session). | Feedback: *"Can we extract recurrent tasks, automations, crons from the harnesses and display them per agent in the agent page?"* — the harnesses already own the schedules; Aviary should read them through the contract rather than duplicate or guess |
 | 2026-12-22 | **Native Android/iOS client on Compose Multiplatform with browser-approved device sign-in.** The TWA wrapper is replaced by a shared Compose Multiplatform app under `mobile/` (Android + iOS host, same `com.aviary.app` id/signing/assetlinks). The bridge adds `POST /api/devices/code|token`, `GET /api/devices/request`, session-only `POST /api/devices/approve|deny`, and `GET/DELETE /api/me/devices*`; approval mints a revocable `avd_…` bearer stored only as SHA-256 in `AVIARY_DEVICES` (0600), accepted on every human `/api/*` route including SSE but never on `/api/admin/*` (admin stays web-only). Devices are listed/revoked in web Settings and in-app; disabling a person or revoking a device invalidates immediately and closes open streams. The app ports the web domain rules (derive/unread/acks/privacy/progress/safe Markdown/theme tokens) with common tests, uses foreground SSE + polling, and defers background push and iOS device signing. | Feedback: *"The apk looks like not native, just a shell"*; *"I think we need to go with a native app. the experience now clunky"*; approved scope: Compose Multiplatform Android+iOS, near-full parity, Custom Tab + device token, admin web-only, foreground live updates first, iOS simulator first |

@@ -31,6 +31,21 @@ const unzstd = promisify(zstdDecompress);
  */
 const createUserMessage = (input) => Object.freeze({ ...input, role: "user", id: randomUUID() });
 
+/** Attach the voice-turn instruction as DSH's injected next-step context, not inside the user's words. */
+const voiceContextMessage = () =>
+  createUserMessage({
+    content: [{ type: "text", text: VOICE_TURN_INSTRUCTION }],
+    source: {
+      kind: "voice-call",
+      form: "instructions",
+      sections: [{ name: "voice-call", text: VOICE_TURN_INSTRUCTION }],
+    },
+  });
+
+const injectVoiceContext = (agent) => {
+  if (agent && typeof agent.inject === "function") agent.inject(voiceContextMessage());
+};
+
 export const name = "aviary";
 /** The one seam we cannot work without; everything else is feature-detected. */
 export const inject = ["agents"];
@@ -56,6 +71,13 @@ const MAX_ARTIFACTS = 8;
 const MAX_ARTIFACT_BYTES = 256 * 1024;
 /** A mid-turn line from the agent: heard now, not at the end of the turn. */
 const MAX_SAY_CHARS = 4000;
+/** The context attached to a spoken turn; source.kind is non-user, so Aviary's transcript hides it. */
+const VOICE_TURN_INSTRUCTION =
+  "[Voice call — the user is speaking to you live and your reply will be read aloud. " +
+  "Reply in the first person as yourself in one or two short, natural spoken sentences. " +
+  "Use plain speech: no markdown, lists, tables, code, URLs, file paths, tool names, or raw tool output. " +
+  "Do not narrate your process or mention this note. Never refer to yourself as an assistant, a voice model, or a layer behind the voice. " +
+  "If something failed or is uncertain, say so briefly.]";
 
 // The agent's own appearance: a small file in its profile dir, with the portrait beside it. The plugin
 // reads it (the harness owns the agent's machine); Aviary only ever asks the plugin. A missing or broken
@@ -1234,7 +1256,7 @@ export function apply(ctx, config = {}) {
     throw new Error(`could not download file ${index + 1}: ${String(lastError?.message ?? lastError)}`);
   };
 
-  const deliverUploadMessage = async ({ sessionId, text, zone, sender, inline, remote }) => {
+  const deliverUploadMessage = async ({ sessionId, text, zone, sender, inline, remote, voice }) => {
     pendingUploadMark(sessionId, 1);
     try {
       const downloaded = await Promise.all(remote.map((file, index) => downloadUploadFile(file, index)));
@@ -1257,8 +1279,18 @@ export function apply(ctx, config = {}) {
       if (!agent) agent = await loadColdAgent(sessionId);
       if (!agent) throw new Error("this harness could not load that session");
       if (records.length) rememberUploads(sessionId, message.id, records);
-      if (agent.status === "running") agent.steer?.(message);
-      else agent.followup?.(message);
+      if (voice) injectVoiceContext(agent);
+      if (agent.status === "running") {
+        if (voice) {
+          if (typeof agent.cancel === "function") agent.cancel({ kind: "user" }, { keepInbox: true });
+          else if (typeof agent.interrupt === "function") agent.interrupt();
+          else if (typeof agent.stop === "function") agent.stop();
+          if (typeof agent.followup === "function") agent.followup(message);
+          else agent.steer?.(message);
+        } else {
+          agent.steer?.(message);
+        }
+      } else agent.followup?.(message);
     } finally {
       pendingUploadMark(sessionId, -1);
     }
@@ -2858,6 +2890,7 @@ export function apply(ctx, config = {}) {
         }
         if (!text && inline.length + remote.length === 0) return json(res, 400, { error: "text or a file is required" });
         const mode = body.mode === "steer" ? "steer" : "turn";
+        const voice = body.voice === true;
         let agent = liveOf(id);
         if (!agent) agent = await loadColdAgent(id);
         // `409` now means the harness could not load it either — a genuine miss, not a cold session
@@ -2871,7 +2904,7 @@ export function apply(ctx, config = {}) {
         if (remote.length > 0) {
           // Acknowledge now and fetch the signed URLs in the background; a slow link must not make
           // the sender's already-accepted message look refused.
-          void deliverUploadMessage({ sessionId: id, text, zone, sender, inline, remote }).catch((error) =>
+          void deliverUploadMessage({ sessionId: id, text, zone, sender, inline, remote, voice }).catch((error) =>
             log.warn?.(`aviary: could not deliver files for ${id}: ${String(error?.message ?? error)}`),
           );
           return json(res, 202, { accepted: true, mode: running ? "steer" : "turn", pendingFiles: remote.length });
@@ -2888,6 +2921,17 @@ export function apply(ctx, config = {}) {
         };
         const message = createUserMessage({ content: [{ type: "text", text: content }], source });
         if (records.length) rememberUploads(id, message.id, records);
+        if (voice) injectVoiceContext(agent);
+        // A spoken turn is a fresh request: stop the running turn and queue this one as a new turn
+        // rather than steering into the old one.
+        if (running && voice && mode === "turn") {
+          if (typeof agent.cancel === "function") agent.cancel({ kind: "user" }, { keepInbox: true });
+          else if (typeof agent.interrupt === "function") agent.interrupt();
+          else if (typeof agent.stop === "function") agent.stop();
+          if (typeof agent.followup === "function") agent.followup(message);
+          else agent.steer?.(message);
+          return json(res, 200, { accepted: true, mode: "turn", interrupted: true });
+        }
         if (running) agent.steer?.(message);
         else agent.followup?.(message);
         return json(res, 200, { accepted: true, mode: running ? "steer" : "turn" });

@@ -15,7 +15,7 @@ Status: **contract 1**, live on DSH instances on agent-host since 2026-12-04.
 | `GET /describe` | the handshake: agent, runtime, `primarySessionId`, capabilities, and which services the host actually offered |
 | `GET /sessions` | every session in the profile's persisted store, plus the live ring; titles/status/model come from the harness's own `session/list` when the `rpc` port is configured |
 | `GET /sessions/:id` | the live transcript when the ring has it, else the persisted log (a cold session after a restart) — projected from the harness's own events |
-| `POST /sessions/:id/messages` | `{ text, mode }`: `turn` starts one (`agent.followup`), `steer` goes into the running one (`agent.steer`), and `409` when there is no turn to steer. An `audio` part is refused with `415`: DSH's providers cannot represent it |
+| `POST /sessions/:id/messages` | `{ text, mode, voice? }`: `turn` starts one (`agent.followup`), `steer` goes into the running one (`agent.steer`), and `409` when there is no turn to steer. `voice: true` injects a short spoken-reply instruction as next-step context (`source.kind: "voice-call"`, hidden from Aviary's transcript projection) and, for a running turn, cancels it and queues the spoken turn as a fresh turn instead of steering. An `audio` part is refused with `415`: DSH's providers cannot represent it |
 | `POST /sessions/:id/interrupt` | stops the running turn (one method, never both `interrupt` and `stop`) |
 | `POST /sessions` | creates a session (`aviary-<uuid>`) when the host's `agents` service can |
 | `GET /attachments/:session/:id` | the bytes of an image / video / file / voice part, or a `ui` part's markup; honours `Range` (206) so a clip can seek |

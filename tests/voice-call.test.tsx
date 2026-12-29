@@ -17,6 +17,7 @@ const catalog = {
 type Listener = (event: BargeInEvent) => void;
 
 let listeners: Listener[];
+let ttsBodies: Array<Record<string, unknown>>;
 let stub: {
   transcribe: ReturnType<typeof vi.fn>;
   play: ReturnType<typeof vi.fn>;
@@ -29,6 +30,7 @@ let stub: {
 
 beforeEach(() => {
   listeners = [];
+  ttsBodies = [];
   resetSpeechForTests();
   stub = {
     transcribe: vi.fn(async () => ({ ok: false, error: "unused", code: "unavailable" })),
@@ -49,9 +51,10 @@ beforeEach(() => {
   });
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === "/api/speech/voices") return { ok: true, status: 200, json: async () => catalog };
+      if (init?.body) ttsBodies.push(JSON.parse(String(init.body)));
       return { ok: true, status: 200, blob: async () => new Blob(["ID3"], { type: "audio/mpeg" }) };
     }),
   );
@@ -81,7 +84,7 @@ const startCall = async () => {
 };
 
 describe("voice call mode", () => {
-  it("starts from the popover, listens hands-free and sends an utterance with its audio", async () => {
+  it("starts from the popover, listens hands-free and sends the transcript as a voice turn", async () => {
     const onSend = vi.fn();
     draw(onSend);
     await waitFor(() => expect(listeners).toHaveLength(1));
@@ -107,10 +110,47 @@ describe("voice call mode", () => {
       audio: new Uint8Array([1, 2, 3]),
     });
     expect(onSend).toHaveBeenCalledTimes(1);
-    const [text, audio] = onSend.mock.calls[0];
+    const [text, audio, files, options] = onSend.mock.calls[0];
     expect(text).toBe("check the disk");
-    expect(audio).toMatchObject({ mime: "audio/wav", durationMs: 900 });
+    expect(audio).toBeUndefined();
+    expect(files).toBeUndefined();
+    expect(options).toEqual({ voice: true });
     expect(screen.getByTestId("voice-call-status")).toHaveTextContent("waiting for Fennel");
+    await waitFor(() => expect(stub.callListen).toHaveBeenCalled());
+  });
+
+  it("keeps listening while the agent thinks and interrupts the pending turn on a new utterance", async () => {
+    const onSend = vi.fn();
+    const order: string[] = [];
+    const onInterrupt = vi.fn(async () => {
+      order.push("interrupt");
+      return true;
+    });
+    onSend.mockImplementation(() => order.push("send"));
+    render(
+      <Composer
+        session={session}
+        onSend={onSend as never}
+        onInterrupt={onInterrupt}
+        audioInput
+        agentName="Fennel"
+      />,
+    );
+    await waitFor(() => expect(listeners).toHaveLength(1));
+    await startCall();
+    emit({ type: "listening", id: "utt-1" });
+    emit({ type: "final", id: "utt-1", text: "first question", durationMs: 500 });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(stub.callListen).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId("voice-call-status")).toHaveTextContent("waiting for Fennel");
+    emit({ type: "listening", id: "utt-2" });
+    expect(screen.getByTestId("voice-call-status")).toHaveTextContent("waiting for Fennel");
+    emit({ type: "hearing", id: "utt-2" });
+    emit({ type: "final", id: "utt-2", text: "second question", durationMs: 500 });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(order).toEqual(["send", "interrupt", "send"]);
+    expect(onSend.mock.calls[1][3]).toEqual({ voice: true });
+    await waitFor(() => expect(stub.callListen).toHaveBeenCalledTimes(2));
   });
 
   it("auto-reads a new agent reply, resumes listening and lets the human barge in", async () => {
@@ -150,6 +190,69 @@ describe("voice call mode", () => {
     expect(onSend).toHaveBeenCalledTimes(2);
     expect(onSend.mock.calls[1][0]).toBe("actually wait");
     expect(screen.getByTestId("voice-call-status")).toHaveTextContent("waiting for Fennel");
+  });
+
+  it("auto-reads call replies as streamed PCM when the helper supports it", async () => {
+    const onSend = vi.fn();
+    const playStreamStart = vi.fn(async (_request: { id: string; sampleRate: number; channels?: number }) => ({ ok: true }));
+    const playStreamChunk = vi.fn(async (_request: { id: string; audio: Uint8Array }) => ({ ok: true }));
+    const playStreamEnd = vi.fn(async (_request: { id: string }) => ({ ok: true, reason: "finished" }));
+    Object.assign(stub, { playStreamStart, playStreamChunk, playStreamEnd });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/speech/voices") return { ok: true, status: 200, json: async () => catalog };
+        if (url === "/api/speech/tts") {
+          if (init?.body) ttsBodies.push(JSON.parse(String(init.body)));
+          return {
+            ok: true,
+            status: 200,
+            headers: {
+              get: (name: string) =>
+                name === "content-type"
+                  ? "audio/pcm"
+                  : name === "x-audio-sample-rate"
+                    ? "24000"
+                    : name === "x-audio-channels"
+                      ? "1"
+                      : null,
+            },
+            body: {
+              getReader: () => {
+                let sent = false;
+                return {
+                  read: async () =>
+                    sent
+                      ? { value: undefined, done: true }
+                      : ((sent = true), { value: new Uint8Array([1, 2, 3, 4]), done: false }),
+                  cancel: async () => undefined,
+                };
+              },
+            },
+          };
+        }
+        throw new Error(`unexpected ${url}`);
+      }),
+    );
+    const view = draw(onSend);
+    await waitFor(() => expect(listeners).toHaveLength(1));
+    await startCall();
+    emit({ type: "listening", id: "utt-1" });
+    emit({ type: "final", id: "utt-1", text: "hello", durationMs: 500 });
+    const nextSession = {
+      ...session,
+      items: [
+        ...session.items,
+        { id: "call-reply-3", role: "assistant" as const, text: "Streamed reply.", at: new Date().toISOString() },
+      ],
+    };
+    view.rerender(<Composer session={nextSession} onSend={onSend as never} audioInput agentName="Fennel" />);
+    await waitFor(() => expect(playStreamEnd).toHaveBeenCalledTimes(1));
+    expect(ttsBodies.some((body) => body.purpose === "call" && body.voiceId === "voice-calm")).toBe(true);
+    expect(playStreamStart.mock.calls[0][0]).toMatchObject({ sampleRate: 24000, channels: 1 });
+    expect(playStreamChunk).toHaveBeenCalledTimes(1);
+    expect(playStreamChunk.mock.calls[0][0]).toMatchObject({ audio: expect.any(Uint8Array) });
   });
 
   it("resumes listening after a reply finishes when the helper does not emit listening", async () => {

@@ -37,6 +37,13 @@ recording travels as an audio file beside its transcript; a text-only harness di
 and still offers dictation. Recording stops itself at 120 seconds and never leaves the microphone open
 when the session closes.
 
+On the macOS shell, the composer's voice popover also offers **voice call**: a hands-free local loop
+(`AviarySpeech.app` AEC/VAD/on-device ASR + barge-in) sends each spoken utterance as a text-only session
+message marked `voice: true`; DSH gets a short spoken-reply instruction as hidden context, replies are
+read aloud through the bridge's ElevenLabs call stream (progressive PCM into the native helper), and a
+new spoken turn interrupts a pending turn. Because the turns are ordinary session messages, the
+transcript stays in the session the agent and its dreaming read.
+
 A **paperclip** appears when the harness advertises `files`: the plugin writes each file into the
 agent's own workspace and the model gets a pointer, so a file arrives without pretending the model can
 represent a part it cannot. Eight files, 8 MiB in total; an image or a clip is still an attachment in

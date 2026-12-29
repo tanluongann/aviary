@@ -37,6 +37,8 @@ describe("ElevenLabs read-aloud through the bridge", () => {
   let logs = "";
   const calls: UpstreamCall[] = [];
   let failTts = false;
+  let pcmGate: Promise<void> | undefined;
+  let releasePcm: (() => void) | undefined;
 
   beforeAll(async () => {
     upstreamPort = await freePort();
@@ -69,6 +71,13 @@ describe("ElevenLabs read-aloud through the bridge", () => {
         return;
       }
       if (url.pathname.startsWith("/v1/text-to-speech/") && url.pathname.endsWith("/stream")) {
+        if (url.searchParams.get("output_format") === "pcm_24000") {
+          res.writeHead(200, { "content-type": "audio/pcm" });
+          res.write(Buffer.from([1, 2, 3, 4]));
+          if (pcmGate) await pcmGate;
+          res.end(Buffer.from([5, 6, 7, 8]));
+          return;
+        }
         if (failTts) {
           res.writeHead(500, { "content-type": "application/json" });
           res.end(JSON.stringify({ detail: "upstream exploded" }));
@@ -118,6 +127,8 @@ describe("ElevenLabs read-aloud through the bridge", () => {
         ELEVENLABS_BASE_URL: `http://127.0.0.1:${upstreamPort}`,
         ELEVENLABS_VOICE_ID: "voice-calm",
         ELEVENLABS_MODEL_ID: "eleven_v3",
+        ELEVENLABS_CALL_MODEL_ID: "eleven_turbo_v2_5",
+        ELEVENLABS_CALL_VOICE_ID: "voice-warm",
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -209,6 +220,39 @@ describe("ElevenLabs read-aloud through the bridge", () => {
       meta: { chars: text.length, model: "eleven_v3" },
     });
     expect(audit).not.toContain("tests passed");
+  });
+
+  it("streams call-purpose audio as PCM with the call model and voice, releasing chunks as they arrive", async () => {
+    pcmGate = new Promise<void>((resolve) => { releasePcm = resolve; });
+    let response: Response;
+    try {
+      response = await fetch(`${base}/api/speech/tts`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: base },
+        body: JSON.stringify({ text: "hello on the call", voiceId: "voice-calm", purpose: "call" }),
+      });
+      expect(response.status, logs).toBe(200);
+      expect(response.headers.get("content-type")).toBe("audio/pcm");
+      expect(response.headers.get("x-audio-sample-rate")).toBe("24000");
+      expect(response.headers.get("x-audio-channels")).toBe("1");
+      const reader = response.body!.getReader();
+      const first = await reader.read();
+      expect(Buffer.from(first.value ?? [])).toEqual(Buffer.from([1, 2, 3, 4]));
+      releasePcm?.();
+      pcmGate = undefined;
+      const rest: Buffer[] = [];
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value) rest.push(Buffer.from(value));
+      }
+      expect(Buffer.concat(rest)).toEqual(Buffer.from([5, 6, 7, 8]));
+    } finally {
+      releasePcm?.();
+    }
+    const call = calls.filter((entry) => entry.path.includes("pcm_24000")).at(-1);
+    expect(call?.path).toBe("/v1/text-to-speech/voice-warm/stream?output_format=pcm_24000");
+    expect(JSON.parse(call?.body ?? "{}")).toEqual({ text: "hello on the call", model_id: "eleven_turbo_v2_5" });
   });
 
   it("refuses empty, overlong and malformed requests before spending a provider call", async () => {

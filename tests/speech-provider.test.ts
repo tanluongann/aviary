@@ -95,6 +95,38 @@ describe("the bridge speech provider", () => {
     expect(calls.some((url) => url.includes("/v1/text-to-speech/one/stream"))).toBe(true);
   });
 
+  it("uses the call model, call voice and PCM format for call-purpose synthesis", async () => {
+    const calls: Array<{ url: string; body: unknown }> = [];
+    const fetchImpl = vi.fn(async (input: string, init?: { body?: string }) => {
+      calls.push({ url: input, body: init?.body ? JSON.parse(init.body) : undefined });
+      return { ok: true, status: 200, body: { fake: true } };
+    });
+    const speech = createSpeech({
+      env: {
+        ELEVENLABS_API_KEY: "k",
+        ELEVENLABS_MODEL_ID: "eleven_v3",
+        ELEVENLABS_CALL_MODEL_ID: "eleven_turbo_v2_5",
+        ELEVENLABS_CALL_VOICE_ID: "call-voice",
+        ELEVENLABS_ALLOWED_VOICE_IDS: "one,call-voice",
+      },
+      fetchImpl,
+    });
+    const audio = await speech.synthesize({ text: "hello", voiceId: "one", purpose: "call" });
+    expect(audio).toMatchObject({
+      voiceId: "call-voice",
+      modelId: "eleven_turbo_v2_5",
+      outputFormat: "pcm_24000",
+      sampleRate: 24000,
+      channels: 1,
+      encoding: "pcm_s16le",
+    });
+    expect(calls[0].url).toContain("/v1/text-to-speech/call-voice/stream?output_format=pcm_24000");
+    expect(calls[0].body).toEqual({ text: "hello", model_id: "eleven_turbo_v2_5" });
+    await speech.synthesize({ text: "hello", voiceId: "one" });
+    expect(calls[1].url).toContain("/v1/text-to-speech/one/stream?output_format=mp3_44100_128");
+    expect(calls[1].body).toEqual({ text: "hello", model_id: "eleven_v3" });
+  });
+
   it("filters the account's voice list through the allowlist and maps only safe fields", async () => {
     const fetchImpl = vi.fn(async () => ({
       ok: true,

@@ -148,6 +148,9 @@ AVIARY_PUSH_FILE=/var/lib/aviary/push.json
 # ELEVENLABS_API_KEY_FILE=/etc/aviary/elevenlabs.key
 # ELEVENLABS_MODEL_ID=eleven_v3
 # ELEVENLABS_VOICE_ID=SAz9YHcvj6GT2YYXdXww
+# ELEVENLABS_CALL_MODEL_ID=eleven_turbo_v2_5
+# ELEVENLABS_CALL_VOICE_ID=SAz9YHcvj6GT2YYXdXww
+# ELEVENLABS_CALL_OUTPUT_FORMAT=pcm_24000
 ```
 
 Then lock down permissions:
@@ -185,10 +188,13 @@ The chat's speaker button reads agent replies through ElevenLabs when the bridge
 | `ELEVENLABS_VOICE_ID` | first account voice (fallback River) | Default when a person has not picked a voice; the voice picker in Settings lists the account's voices. |
 | `ELEVENLABS_ALLOWED_VOICE_IDS` | unset | Optional comma-separated allowlist; when set, only those voices are listed and accepted. |
 | `ELEVENLABS_OUTPUT_FORMAT` | `mp3_44100_128` | ElevenLabs output format; MP3 plays in the web/PWA and desktop shell. |
+| `ELEVENLABS_CALL_MODEL_ID` | `eleven_turbo_v2_5` | Model used only by hands-free voice-call replies (`purpose: "call"`), so call latency does not have to match read-aloud's `eleven_v3`. |
+| `ELEVENLABS_CALL_VOICE_ID` | unset (uses the selected/default voice) | Optional fixed voice for voice-call replies; useful for giving calls one consistent agent voice without changing each person's read-aloud voice. Must be in the allowlist when one is configured. |
+| `ELEVENLABS_CALL_OUTPUT_FORMAT` | `pcm_24000` | PCM (`pcm_<rate>`) format for call replies; the Mac helper plays the streamed 16-bit mono PCM while it arrives. |
 | `ELEVENLABS_BASE_URL` | `https://api.elevenlabs.io` | Override only for a proxy or test double. |
 | `ELEVENLABS_ENABLED` | enabled with key | Set `0`/`false`/`off` to disable without removing the key. |
 
-The bridge exposes `GET /api/speech/voices` (cached voice list) and `POST /api/speech/tts` (session-authenticated, 3,000-character cap, per-user rate limit). Replies are sent to ElevenLabs only when read aloud is requested; the bridge stores no audio and audits only `speech.tts` metadata (voice, character count, model), never the text. The account API key needs only TTS and voices-read permissions.
+The bridge exposes `GET /api/speech/voices` (cached voice list) and `POST /api/speech/tts` (session-authenticated, 3,000-character cap, per-user rate limit). Replies are sent to ElevenLabs only when read aloud is requested; the bridge stores no audio and audits only `speech.tts` metadata (voice, character count, model/format), never the text. `POST /api/speech/tts` passes the upstream stream through as chunks; a request with `purpose: "call"` uses the call model/voice/PCM format and returns `x-audio-sample-rate`, `x-audio-channels` and `x-audio-encoding` headers so the Mac helper can play it progressively. The account API key needs only TTS and voices-read permissions.
 
 ### Authentication, people and sign-in
 

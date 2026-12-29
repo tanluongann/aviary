@@ -582,6 +582,15 @@ thing you send".
   *listening…*: the audio keeps recording (voice/both) or dictation-only ends and keeps any partial
   words; a failed native transcription reports the reason, and `both` falls back to the recording as a
   voice note. Nothing records without a visible way to stop it.
+- **A voice call is the same session, heard instead of typed.** On the Mac shell the composer's phone
+  entry starts a hands-free loop over `AviarySpeech.app`: the helper listens continuously with
+  voice-processing echo cancellation and on-device recognition, a pause ends the turn, and its
+  transcript is sent as an ordinary session message (text only, `voice: true`); the reply is auto-read
+  and speaking interrupts it. While the agent works the helper keeps listening, and a new spoken turn
+  interrupts the pending turn before sending a fresh one. The DSH plugin puts the short spoken-reply
+  instruction in hidden `voice-call` context, so the transcript stays clean for the session and its
+  dreaming. Call replies stream PCM from the bridge (`purpose: "call"`, ElevenLabs call model/voice)
+  into the native helper progressively; normal read-aloud still uses the selected voice and audio tags.
 - **Stop is in the header, not the field.** A running turn shows a small stop chip beside its `working`
   status, whether it is a session or a task — a task has no composer and can still be stopped. The
   composer stays open for a steer, because stopping and steering are different actions. While the

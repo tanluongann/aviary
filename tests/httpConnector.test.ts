@@ -184,6 +184,15 @@ describe("creating a session", () => {
 });
 
 describe("sending", () => {
+  it("marks a spoken turn with voice:true", async () => {
+    const fetchMock = stubFetch([200, { accepted: true, mode: "turn" }]);
+    const ok = await new HttpConnector().sendMessage(
+      "fennel", "dsh-fennel", "s1", "spoken words", "turn", undefined, undefined, undefined, { voice: true },
+    );
+    expect(ok).toBe("turn");
+    expect(sent(fetchMock.mock.calls[0]).body).toMatchObject({ text: "spoken words", mode: "turn", voice: true });
+  });
+
   it("posts the words and the mode, and reports delivery as a fact", async () => {
     const fetchMock = stubFetch([200, { accepted: true, mode: "turn" }]);
     const connector = new HttpConnector();

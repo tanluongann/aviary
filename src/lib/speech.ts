@@ -557,10 +557,110 @@ function speakTextSystem(text: string, lang: string, token: number): Promise<voi
  * Read one transcript line aloud. Calling it for the line already reading stops it. `voiceId` is a
  * provider id, "system" for device voices, or omitted to use the person's stored preference.
  */
+/** Stream one call-purpose reply from the bridge into the native helper as PCM chunks. */
+async function streamNativeClip(
+  text: string,
+  voiceId: string,
+  token: number,
+  lang: string,
+  nativeSpeech: NonNullable<ReturnType<typeof desktopBridge>>["speech"] & object,
+): Promise<{ ok: boolean; reason?: string; error?: string }> {
+  const controller = new AbortController();
+  requestAbort = controller;
+  let startedId: string | undefined;
+  try {
+    const response = await fetch("/api/speech/tts", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "audio/pcm" },
+      body: JSON.stringify({ text, voiceId, purpose: "call" }),
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`read aloud refused (${response.status})`);
+    const contentType = response.headers?.get?.("content-type") || "";
+    if (!contentType.startsWith("audio/pcm")) throw new Error("streaming speech was not PCM");
+    const sampleRate = Number(response.headers?.get?.("x-audio-sample-rate")) || 24000;
+    const channels = Number(response.headers?.get?.("x-audio-channels")) || 1;
+    if (channels !== 1) throw new Error("streaming speech must be mono");
+    if (!response.body?.getReader) throw new Error("streaming speech had no body");
+    const id = `clip-${++nativeSeq}-${token}`;
+    nativeActiveId = id;
+    nativePlaying = true;
+    nativeCapture = false;
+    const started = await nativeSpeech.playStreamStart!({ id, sampleRate, channels, lang });
+    if (!started?.ok) throw new Error(started?.error || "native streaming playback failed");
+    startedId = id;
+    if (token !== generation) {
+      await nativeSpeech.stop?.();
+      return { ok: false, reason: "stopped" };
+    }
+    const reader = response.body.getReader();
+    let carry: Uint8Array | undefined;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (token !== generation) {
+        await reader.cancel().catch(() => undefined);
+        await nativeSpeech.stop?.();
+        return { ok: false, reason: "stopped" };
+      }
+      if (!value || !value.length) continue;
+      let bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
+      if (carry?.length) {
+        const merged = new Uint8Array(carry.length + bytes.length);
+        merged.set(carry);
+        merged.set(bytes, carry.length);
+        bytes = merged;
+        carry = undefined;
+      }
+      const even = bytes.length & ~1;
+      if (even < bytes.length) carry = bytes.slice(even);
+      if (even === 0) continue;
+      const sent = await nativeSpeech.playStreamChunk!({ id, audio: bytes.slice(0, even) });
+      if (!sent?.ok) {
+        await reader.cancel().catch(() => undefined);
+        nativePlaying = false;
+        nativeActiveId = undefined;
+        return { ok: false, reason: sent?.reason || "barge_in" };
+      }
+    }
+    const result = await nativeSpeech.playStreamEnd!({ id });
+    startedId = undefined;
+    if (token !== generation) return { ok: false, reason: "stopped" };
+    if (result.ok && result.reason === "finished") {
+      nativePlaying = false;
+      nativeCapture = false;
+      nativeActiveId = undefined;
+      return { ok: true };
+    }
+    if (result.reason === "barge_in") {
+      nativePlaying = false;
+      nativeCapture = true;
+      return { ok: false, reason: "barge_in" };
+    }
+    nativePlaying = false;
+    nativeCapture = false;
+    nativeActiveId = undefined;
+    return { ok: false, reason: result.reason || "error", error: result.error };
+  } catch (error) {
+    if (startedId) {
+      try { await nativeSpeech.stop?.(); } catch { /* helper already gone */ }
+    }
+    nativePlaying = false;
+    nativeCapture = false;
+    nativeActiveId = undefined;
+    if ((error as { name?: string })?.name === "AbortError" || token !== generation) {
+      return { ok: false, reason: "stopped" };
+    }
+    throw error;
+  } finally {
+    if (requestAbort === controller) requestAbort = undefined;
+  }
+}
+
 export async function speakItem(
   itemId: string,
   markdown: string,
-  options: { userId?: string; voiceId?: string; lang?: string } = {},
+  options: { userId?: string; voiceId?: string; lang?: string; purpose?: "call" } = {},
 ): Promise<void> {
   if (snapshot.status !== "idle" && snapshot.itemId === itemId) {
     stopSpeech();
@@ -604,6 +704,37 @@ export async function speakItem(
   if (provider === "elevenlabs" && voiceId) {
     try {
       const nativeSpeech = desktopBridge()?.speech;
+      // Voice-call replies stream PCM straight into the native helper while the bridge synthesizes.
+      if (
+        options.purpose === "call" &&
+        typeof nativeSpeech?.playStreamStart === "function" &&
+        typeof nativeSpeech?.playStreamChunk === "function" &&
+        typeof nativeSpeech?.playStreamEnd === "function"
+      ) {
+        for (const chunk of chunks) {
+          if (token !== generation) return;
+          const result = await streamNativeClip(chunk, voiceId, token, lang, nativeSpeech);
+          if (token !== generation) return;
+          if (!result.ok) {
+            if (result.reason === "barge_in") {
+              nativePlaying = false;
+              nativeCapture = true;
+              publish({ status: "idle" });
+              return;
+            }
+            if (result.reason === "stopped") {
+              nativePlaying = false;
+              nativeCapture = false;
+              nativeActiveId = undefined;
+              publish({ status: "idle" });
+              return;
+            }
+            throw new Error(result.error || "read aloud failed");
+          }
+        }
+        if (token === generation) publish({ status: "idle" });
+        return;
+      }
       let nativeAvailable = typeof nativeSpeech?.play === "function";
       for (const chunk of chunks) {
         if (token !== generation) return;

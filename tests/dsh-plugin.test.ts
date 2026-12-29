@@ -37,6 +37,7 @@ let resolveAgent: ((sessionId: string) => Promise<unknown>) | undefined;
 let resumed: string[];
 let followups: Message[];
 let steers: Message[];
+let injected: Message[];
 let interrupts: string[];
 let stops: string[];
 let cancels: unknown[][];
@@ -47,7 +48,7 @@ let scheduleEntries: Array<Record<string, unknown>>;
 let scheduleServicePresent: boolean;
 
 type Part = { type: string; text?: string; mimeType?: string; data?: string; durationMs?: number; path?: string; name?: string };
-type Message = { content: Part[]; source: { kind: string; rpcId?: string; clientTimeZone?: string } };
+type Message = { content: Part[]; source: { kind: string; rpcId?: string; clientTimeZone?: string; form?: string } };
 
 const agentOf = (status = "idle") => ({
   status,
@@ -60,6 +61,9 @@ const agentOf = (status = "idle") => ({
   },
   cancel(...args: unknown[]) {
     cancels.push(args);
+  },
+  inject(message: Message) {
+    injected.push(message);
   },
   interrupt() {
     interrupts.push("interrupt");
@@ -97,6 +101,7 @@ beforeEach(() => {
   resumed = [];
   followups = [];
   steers = [];
+  injected = [];
   interrupts = [];
   stops = [];
   cancels = [];
@@ -649,6 +654,38 @@ describe("the DSH plugin answers the harness contract", () => {
     const steer = await request("POST", "/sessions/aviary-s-live/messages", { text: "and this", mode: "steer" });
     expect(steer).toMatchObject({ status: 200, body: { accepted: true, mode: "steer" } });
     expect(steers).toHaveLength(1);
+  });
+
+  it("wraps a spoken turn with a non-user voice instruction and keeps the transcript text clean", async () => {
+    live.set("aviary-s-spoken", agentOf("idle"));
+    const sent = await request("POST", "/sessions/aviary-s-spoken/messages", {
+      text: "what is the weather?",
+      mode: "turn",
+      voice: true,
+    });
+    expect(sent).toMatchObject({ status: 200, body: { accepted: true, mode: "turn" } });
+    expect(followups).toHaveLength(1);
+    expect(followups[0].content).toEqual([{ type: "text", text: "what is the weather?" }]);
+    expect(injected).toHaveLength(1);
+    expect(injected[0].source.kind).toBe("voice-call");
+    expect(injected[0].content[0].text).toContain("read aloud");
+    expect(injected[0].content[0].text).toContain("one or two short");
+  });
+
+  it("supersedes a running turn when a new spoken turn arrives", async () => {
+    live.set("aviary-s-spoken-run", agentOf("running"));
+    const sent = await request("POST", "/sessions/aviary-s-spoken-run/messages", {
+      text: "stop and answer this",
+      mode: "turn",
+      voice: true,
+    });
+    expect(sent).toMatchObject({ status: 200, body: { accepted: true, mode: "turn", interrupted: true } });
+    expect(cancels).toHaveLength(1);
+    expect(cancels[0]).toEqual([{ kind: "user" }, { keepInbox: true }]);
+    expect(followups).toHaveLength(1);
+    expect(followups[0].content[0].text).toBe("stop and answer this");
+    expect(steers).toHaveLength(0);
+    expect(injected).toHaveLength(1);
   });
 
   it("puts a canonical browser zone on the user source, and drops one the host would reject", async () => {

@@ -21,6 +21,9 @@ export interface SpeechCatalog {
   modelId?: string;
   defaultVoiceId?: string;
   outputFormat?: string;
+  callModelId?: string;
+  callOutputFormat?: string;
+  callVoiceId?: string;
   allowedVoices?: string[];
   voices: SpeechVoice[];
 }
@@ -30,7 +33,11 @@ export interface SpeechAudio {
   contentType: string;
   voiceId: string;
   modelId: string;
+  outputFormat?: string;
   chars: number;
+  sampleRate?: number;
+  channels?: number;
+  encoding?: string;
 }
 
 export function cleanSpeechText(input: unknown): string;
@@ -57,5 +64,10 @@ export function createSpeech(options?: {
   enabled: boolean;
   describe(): SpeechCatalog;
   listVoices(options?: { refresh?: boolean }): Promise<SpeechCatalog>;
-  synthesize(request: { text?: unknown; voiceId?: unknown; signal?: AbortSignal }): Promise<SpeechAudio>;
+  synthesize(request: {
+    text?: unknown;
+    voiceId?: unknown;
+    purpose?: "call";
+    signal?: AbortSignal;
+  }): Promise<SpeechAudio>;
 };

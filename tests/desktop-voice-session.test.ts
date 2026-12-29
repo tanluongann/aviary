@@ -213,6 +213,44 @@ describe("NativeVoiceSession", () => {
     await until(() => !existsSync(clipFile));
   });
 
+  it("streams PCM chunks to the helper and resolves when the final buffer finishes", async () => {
+    const { session, helper, owner } = await makeSession();
+    await expect(
+      session.playStreamStart({ owner, id: "stream-1", sampleRate: 24000, channels: 1, lang: "en-US" }),
+    ).resolves.toEqual({ ok: true, id: "stream-1" });
+    await until(() => helper.commands.some((command) => command.cmd === "speak_stream_start"));
+    expect(helper.commands.find((command) => command.cmd === "speak_stream_start")).toMatchObject({
+      cmd: "speak_stream_start",
+      id: "stream-1",
+      sampleRate: 24000,
+      channels: 1,
+      lang: "en-US",
+    });
+    await expect(session.playStreamChunk({ id: "stream-1", audio: new Uint8Array([1, 2, 3, 4]) })).resolves.toEqual({ ok: true });
+    await until(() => helper.commands.some((command) => command.cmd === "speak_stream_chunk"));
+    expect(helper.commands.find((command) => command.cmd === "speak_stream_chunk")).toMatchObject({
+      cmd: "speak_stream_chunk",
+      id: "stream-1",
+      pcm: "AQIDBA==",
+    });
+    const ended = session.playStreamEnd({ id: "stream-1" });
+    await until(() => helper.commands.some((command) => command.cmd === "speak_stream_end"));
+    helper.send({ event: "finished", id: "stream-1" });
+    await expect(ended).resolves.toEqual({ ok: true, reason: "finished" });
+    await expect(session.playStreamChunk({ id: "stream-1", audio: new Uint8Array([5, 6]) })).resolves.toMatchObject({ ok: false });
+  });
+
+  it("stops streaming chunks after barge-in and resolves the pending stream", async () => {
+    const { session, helper, owner } = await makeSession();
+    await session.playStreamStart({ owner, id: "stream-2", sampleRate: 24000 });
+    await until(() => helper.commands.some((command) => command.cmd === "speak_stream_start"));
+    const ended = session.playStreamEnd({ id: "stream-2" });
+    await until(() => helper.commands.some((command) => command.cmd === "speak_stream_end"));
+    helper.send({ event: "barge_in", id: "stream-2" });
+    await expect(ended).resolves.toEqual({ ok: false, reason: "barge_in" });
+    await expect(session.playStreamChunk({ id: "stream-2", audio: new Uint8Array([1, 2]) })).resolves.toMatchObject({ ok: false });
+  });
+
   it("runs a call session: idle listening, captured final, stop/listen commands and call errors", async () => {
     const { session, helper, owner } = await makeSession();
     await expect(session.callStart({ owner, lang: "en-US" })).resolves.toEqual({ ok: true });

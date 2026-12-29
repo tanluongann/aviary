@@ -13,7 +13,7 @@ GET  /sessions/:id?before=<cursor>  → Session + items + artifacts (windowed; `
 GET  /sessions/:id/artifacts         → { artifacts: Artifact[] } (full payloads)
 GET  /sessions/:id/artifacts/:artifactId → { artifact: Artifact } (one full payload)
 POST /sessions                       { cwd? }              → Session (201, when `create` is advertised)
-POST /sessions/:id/messages         { text?, mode, audio?, files?, clientTimeZone? } → { accepted: true, mode }
+POST /sessions/:id/messages         { text?, mode, audio?, files?, clientTimeZone?, voice? } → { accepted: true, mode }
 POST /sessions/:id/media            { path, mime?, title?, caption?, placement?, open? } → 202 { placed: "chat" } | 201 { placed: "panel" }
 POST /sessions/:id/interrupt        → 202
 POST /sessions/:id/close            → { ok: true, sessionId, closed: true }
@@ -109,6 +109,12 @@ Rules:
   channel are the difference. A DSH pair session or a chat that came through the A2A hub also carries
   an optional `threadId = "thr_…"`: the hub thread it belongs to. A harness with no hub mapping
   omits it; the bridge passes the field through and the window uses it to link a thread to its session.
+- **A spoken turn is `voice: true` on a text message.** It asks the harness for a reply suitable to be
+  read aloud and lets the DSH plugin attach its voice-turn instruction as non-user context
+  (`source.kind: "voice-call"`) instead of inside the human's transcript text, which stays clean for the
+  session and dreaming. A voice turn sent while a turn is running supersedes it (the plugin cancels the
+  running turn and queues the spoken turn as a new turn). This flag is **not** the `voice` capability:
+  the capability means a message may carry an `audio` part, which DSH still refuses.
 - **A voice note is `audio` on a message**, and at least one of `text`/`audio`/`files` is required:
   `audio = { mime: "audio/…", data: "<base64>", durationMs? }`. The audio is one content part beside the
   text part, so "both" delivers the sound and the words; a harness that advertises `voice` accepts it.

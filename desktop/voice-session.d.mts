@@ -30,6 +30,15 @@ export class NativeVoiceSession {
     mime?: string;
     lang?: string;
   }): Promise<VoicePlayResult>;
+  playStreamStart(request?: {
+    owner?: VoiceOwner;
+    id?: string;
+    sampleRate?: number;
+    channels?: number;
+    lang?: string;
+  }): Promise<VoicePlayResult & { id?: string }>;
+  playStreamChunk(request?: { id?: string; audio?: unknown }): Promise<VoicePlayResult>;
+  playStreamEnd(request?: { id?: string }): Promise<VoicePlayResult>;
   stop(): Promise<void>;
   callStart(request?: { owner?: VoiceOwner; lang?: string }): Promise<{ ok: boolean; error?: string }>;
   callListen(): void;
