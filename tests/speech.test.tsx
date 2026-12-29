@@ -337,6 +337,87 @@ describe("speakItem", () => {
     expect(speechSnapshot()).toEqual({ status: "idle" });
   });
 
+  it("splits large PCM chunks into bounded native writes and never falls back to system voice after playback starts", async () => {
+    const sizes: number[] = [];
+    let total = 0;
+    const playStreamStart = vi.fn(async () => ({ ok: true }));
+    const playStreamChunk = vi.fn(async (request: { id: string; audio: Uint8Array }) => {
+      sizes.push(request.audio.length);
+      total += request.audio.length;
+      return { ok: true };
+    });
+    const playStreamEnd = vi.fn(async () => ({ ok: true, reason: "finished" }));
+    (window as unknown as { aviaryDesktop?: unknown }).aviaryDesktop = {
+      platform: "darwin",
+      speech: { playStreamStart, playStreamChunk, playStreamEnd, stop: vi.fn(), onEvent: vi.fn(), transcribe: vi.fn() },
+    };
+    const payload = new Uint8Array(20000).fill(7);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/speech/voices") return jsonBody(catalog);
+        return {
+          ok: true,
+          status: 200,
+          headers: {
+            get: (name: string) =>
+              name === "content-type" ? "audio/pcm" : name === "x-audio-sample-rate" ? "24000" : name === "x-audio-channels" ? "1" : null,
+          },
+          body: {
+            getReader: () => {
+              let sent = false;
+              return {
+                read: async () => (sent ? { value: undefined, done: true } : ((sent = true), { value: payload, done: false })),
+                cancel: async () => undefined,
+              };
+            },
+          },
+        };
+      }),
+    );
+    await speakItem("item-call-split", "Chunk test", { voiceId: "voice-warm", purpose: "call" });
+    expect(sizes).toEqual([8192, 8192, 3616]);
+    expect(total).toBe(20000);
+    delete (window as unknown as { aviaryDesktop?: unknown }).aviaryDesktop;
+
+    // Once playback has started, a streaming error must surface instead of replaying via system voice.
+    const failingChunk = vi.fn(async () => ({ ok: false, reason: "error" }));
+    (window as unknown as { aviaryDesktop?: unknown }).aviaryDesktop = {
+      platform: "darwin",
+      speech: { playStreamStart, playStreamChunk: failingChunk, playStreamEnd, stop: vi.fn(), onEvent: vi.fn(), transcribe: vi.fn() },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/speech/voices") return jsonBody(catalog);
+        return {
+          ok: true,
+          status: 200,
+          headers: {
+            get: (name: string) =>
+              name === "content-type" ? "audio/pcm" : name === "x-audio-sample-rate" ? "24000" : name === "x-audio-channels" ? "1" : null,
+          },
+          body: {
+            getReader: () => {
+              let sent = false;
+              return {
+                read: async () => (sent ? { value: undefined, done: true } : ((sent = true), { value: new Uint8Array([1, 2, 3, 4]), done: false })),
+                cancel: async () => undefined,
+              };
+            },
+          },
+        };
+      }),
+    );
+    await speakItem("item-call-fail", "Do not repeat robotically", { voiceId: "voice-warm", purpose: "call" });
+    expect(failingChunk).toHaveBeenCalledTimes(1);
+    expect(synth.speak).not.toHaveBeenCalled();
+    expect(speechSnapshot()).toMatchObject({ status: "idle", provider: "elevenlabs" });
+    delete (window as unknown as { aviaryDesktop?: unknown }).aviaryDesktop;
+  });
+
   it("reports an error instead of pretending to read when system voices are unavailable", async () => {
     Object.defineProperty(window, "speechSynthesis", { configurable: true, value: undefined });
     vi.stubGlobal("SpeechSynthesisUtterance", undefined);

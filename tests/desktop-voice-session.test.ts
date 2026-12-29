@@ -240,6 +240,30 @@ describe("NativeVoiceSession", () => {
     await expect(session.playStreamChunk({ id: "stream-1", audio: new Uint8Array([5, 6]) })).resolves.toMatchObject({ ok: false });
   });
 
+  it("treats socket backpressure as queued data instead of a failed chunk", async () => {
+    const { session, helper, owner } = await makeSession();
+    await session.playStreamStart({ owner, id: "stream-bp", sampleRate: 24000 });
+    await until(() => helper.commands.some((command) => command.cmd === "speak_stream_start"));
+    const socket = (session as unknown as { client: Socket }).client;
+    const realWrite = socket.write.bind(socket);
+    socket.write = ((...args: Parameters<typeof realWrite>) => {
+      realWrite(...args);
+      return false;
+    }) as typeof socket.write;
+    try {
+      await expect(session.playStreamChunk({ id: "stream-bp", audio: new Uint8Array(16384) })).resolves.toEqual({ ok: true });
+      await until(() => helper.commands.some((command) => command.cmd === "speak_stream_chunk"));
+      const pcm = String(helper.commands.find((command) => command.cmd === "speak_stream_chunk")?.pcm);
+      expect(Buffer.from(pcm, "base64").length).toBe(16384);
+    } finally {
+      socket.write = realWrite;
+    }
+    const ended = session.playStreamEnd({ id: "stream-bp" });
+    await until(() => helper.commands.some((command) => command.cmd === "speak_stream_end"));
+    helper.send({ event: "finished", id: "stream-bp" });
+    await expect(ended).resolves.toEqual({ ok: true, reason: "finished" });
+  });
+
   it("stops streaming chunks after barge-in and resolves the pending stream", async () => {
     const { session, helper, owner } = await makeSession();
     await session.playStreamStart({ owner, id: "stream-2", sampleRate: 24000 });

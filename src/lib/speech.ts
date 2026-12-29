@@ -564,7 +564,7 @@ async function streamNativeClip(
   token: number,
   lang: string,
   nativeSpeech: NonNullable<ReturnType<typeof desktopBridge>>["speech"] & object,
-): Promise<{ ok: boolean; reason?: string; error?: string }> {
+): Promise<{ ok: boolean; reason?: string; error?: string; started?: boolean }> {
   const controller = new AbortController();
   requestAbort = controller;
   let startedId: string | undefined;
@@ -615,11 +615,15 @@ async function streamNativeClip(
       const even = bytes.length & ~1;
       if (even < bytes.length) carry = bytes.slice(even);
       if (even === 0) continue;
-      const sent = await nativeSpeech.playStreamChunk!({ id, audio: bytes.slice(0, even) });
-      if (!sent?.ok) {
-        await reader.cancel().catch(() => undefined);
-        nativePlaying = false;
-        return { ok: false, reason: sent?.reason || "barge_in" };
+      // Keep each IPC/socket write small; helper buffers play back-to-back without gaps.
+      for (let offset = 0; offset < even; offset += 8192) {
+        const part = bytes.slice(offset, Math.min(offset + 8192, even));
+        const sent = await nativeSpeech.playStreamChunk!({ id, audio: part });
+        if (!sent?.ok) {
+          await reader.cancel().catch(() => undefined);
+          nativePlaying = false;
+          return { ok: false, reason: sent?.reason || "barge_in", error: sent?.error, started: true };
+        }
       }
     }
     const result = await nativeSpeech.playStreamEnd!({ id });
@@ -639,7 +643,7 @@ async function streamNativeClip(
     nativePlaying = false;
     nativeCapture = false;
     nativeActiveId = undefined;
-    return { ok: false, reason: result.reason || "error", error: result.error };
+    return { ok: false, reason: result.reason || "error", error: result.error, started: true };
   } catch (error) {
     if (startedId) {
       try { await nativeSpeech.stop?.(); } catch { /* helper already gone */ }
@@ -649,6 +653,14 @@ async function streamNativeClip(
     nativeActiveId = undefined;
     if ((error as { name?: string })?.name === "AbortError" || token !== generation) {
       return { ok: false, reason: "stopped" };
+    }
+    if (startedId) {
+      return {
+        ok: false,
+        reason: "error",
+        error: error instanceof Error ? error.message : "streaming playback failed",
+        started: true,
+      };
     }
     throw error;
   } finally {
@@ -726,6 +738,18 @@ export async function speakItem(
               nativePlaying = false;
               if (!nativeCapture) nativeActiveId = undefined;
               publish({ status: "idle" });
+              return;
+            }
+            // A failure after streaming started must not replay the reply through the robotic
+            // system voice; surface the error instead.
+            if (result.started) {
+              publish({
+                status: "idle",
+                itemId,
+                provider: "elevenlabs",
+                voiceId,
+                error: result.error || "read aloud failed",
+              });
               return;
             }
             throw new Error(result.error || "read aloud failed");

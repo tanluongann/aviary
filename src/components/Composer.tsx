@@ -132,6 +132,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   callRef.current.active = callActive;
   callRef.current.state = callState;
   const spokenCallIds = useRef<Set<string>>(new Set());
+  const callStartedAt = useRef(0);
 
   const active = useRef<ActiveRecording>();
   const transcript = useRef<ActiveTranscript>();
@@ -430,6 +431,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setCallError(undefined);
     setModeMenuOpen(false);
     setNote(undefined);
+    callStartedAt.current = Date.now();
     spokenCallIds.current = new Set(
       (session.items ?? [])
         .filter((item) => item.role === "assistant" && item.text.trim())
@@ -462,6 +464,19 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   // Auto-read new agent replies while a call is live; the helper listens again when playback ends.
   useEffect(() => {
     if (!callActive) return;
+    const startedAt = callStartedAt.current;
+    // A transcript that finishes loading after startCall must not replay old replies.
+    for (const item of session.items ?? []) {
+      if (
+        item.role === "assistant" &&
+        item.text.trim() &&
+        !spokenCallIds.current.has(item.id) &&
+        startedAt > 0 &&
+        Date.parse(item.at) < startedAt - 1000
+      ) {
+        spokenCallIds.current.add(item.id);
+      }
+    }
     const fresh = (session.items ?? []).filter(
       (item) => item.role === "assistant" && item.text.trim() && !spokenCallIds.current.has(item.id),
     );

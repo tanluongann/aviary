@@ -94,7 +94,7 @@ export interface DesktopSpeech {
     channels?: number;
     lang?: string;
   }): Promise<{ ok: boolean; error?: string; reason?: string }>;
-  playStreamChunk?(request: { id: string; audio: Uint8Array }): Promise<{ ok: boolean; reason?: string }>;
+  playStreamChunk?(request: { id: string; audio: Uint8Array }): Promise<{ ok: boolean; reason?: string; error?: string }>;
   playStreamEnd?(request: { id: string }): Promise<DesktopSpeechPlayResult>;
   /** Stop native playback and any barge-in capture. */
   stop?(): Promise<void>;

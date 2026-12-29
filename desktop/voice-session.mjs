@@ -90,9 +90,11 @@ export class NativeVoiceSession {
   }
 
   write(command) {
-    if (!this.client || this.client.destroyed) return false;
+    if (!this.client || this.client.destroyed || !this.client.writable) return false;
     try {
-      return this.client.write(`${JSON.stringify(command)}\n`);
+      // A false return only means Node queued the bytes under backpressure; they still go out.
+      this.client.write(`${JSON.stringify(command)}\n`);
+      return true;
     } catch {
       return false;
     }
