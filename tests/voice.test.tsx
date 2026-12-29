@@ -110,14 +110,13 @@ const installNativeSpeech = (
 };
 
 const holdMic = async () => {
-  fireEvent.pointerDown(screen.getByTestId("composer-mic"), { button: 0, pointerId: 1 });
+  fireEvent.click(screen.getByTestId("composer-mic"));
   await screen.findByRole("group", { name: "voice message" });
 };
 
-/** Release after the tap/hold threshold so it counts as a hold. */
+/** The main audio button toggles recording: click it again to stop/finish. */
 const releaseMic = async () => {
-  await new Promise((resolve) => setTimeout(resolve, 280));
-  fireEvent.pointerUp(window, { pointerId: 1 });
+  fireEvent.click(screen.getByTestId("composer-mic"));
 };
 
 beforeEach(install);
@@ -128,7 +127,7 @@ afterEach(() => {
 });
 
 describe("the composer's mic", () => {
-  it("holds to speak and releases to send voice and transcript together", async () => {
+  it("toggles recording from the button and stops into voice + transcript together", async () => {
     const sent = vi.fn();
     render(<Composer session={session} onSend={sent} audioInput />);
     await holdMic();
@@ -143,15 +142,6 @@ describe("the composer's mic", () => {
     expect(audio).toMatchObject({ mime: "audio/webm" });
     expect(audio.blob.size).toBeGreaterThan(0);
     expect(audio.durationMs).toBeGreaterThanOrEqual(0);
-  });
-
-  it("ignores a quick tap instead of sending an empty recording", async () => {
-    const sent = vi.fn();
-    render(<Composer session={session} onSend={sent} audioInput />);
-    fireEvent.pointerDown(screen.getByTestId("composer-mic"), { button: 0, pointerId: 1 });
-    fireEvent.pointerUp(window, { pointerId: 1 });
-    await waitFor(() => expect(screen.queryByRole("group", { name: "voice message" })).toBeNull());
-    expect(sent).not.toHaveBeenCalled();
   });
 
   it("keeps the words in the field for review when the mode is transcript", async () => {
@@ -170,22 +160,24 @@ describe("the composer's mic", () => {
     render(<Composer session={session} onSend={sent} audioInput />);
     const trigger = screen.getByTestId("voice-mode-trigger");
     expect(trigger).toHaveTextContent("both");
+    expect(screen.getByTestId("composer-mic")).toHaveAttribute("data-icon", "voiceBoth");
     await userEvent.click(trigger);
     expect(screen.getByRole("dialog", { name: "voice mode" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "transcript" }));
     expect(screen.queryByRole("dialog", { name: "voice mode" })).toBeNull();
     expect(screen.getByTestId("voice-mode-trigger")).toHaveTextContent("transcript");
+    expect(screen.getByTestId("composer-mic")).toHaveAttribute("data-icon", "thread");
+    expect(screen.getByTestId("composer-mic")).toHaveAttribute("data-mode", "transcript");
     expect(window.localStorage.getItem("aviary.user.avery.voiceMode")).toBe("transcript");
     await holdMic();
     expect(screen.getByTestId("voice-mode-trigger")).toHaveAttribute("aria-label", "voice mode: transcript");
     expect(screen.getByTestId("voice-mode-trigger")).toHaveTextContent("transcript");
   });
 
-  it("still starts and stops from the keyboard toggle and the stop button", async () => {
+  it("starts and stops from the toggle button itself", async () => {
     const sent = vi.fn();
     render(<Composer session={session} onSend={sent} audioInput />);
-    // a keyboard activation has detail 0 (no pointer hold)
-    fireEvent.click(screen.getByTestId("composer-mic"), { detail: 0 });
+    fireEvent.click(screen.getByTestId("composer-mic"));
     await screen.findByRole("group", { name: "voice message" });
     act(() => FakeSpeech.instances[0].say("from the keyboard"));
     await userEvent.click(screen.getByRole("button", { name: "stop and send recording" }));
@@ -245,7 +237,6 @@ describe("the composer's mic", () => {
     act(() => FakeSpeech.instances[0].say("never mind"));
     await userEvent.click(screen.getByRole("button", { name: "discard recording" }));
     expect(screen.queryByRole("group", { name: "voice message" })).toBeNull();
-    fireEvent.pointerUp(window, { pointerId: 1 });
     expect(sent).not.toHaveBeenCalled();
   });
 

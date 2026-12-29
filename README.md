@@ -22,9 +22,13 @@ serves the bytes through the bridge with HTTP ranges so a clip can seek. The byt
 harness's plugin — Aviary copies nothing. A media-only row is still a message.
 
 The composer's mic has three modes: **voice** records/sends the audio note, **transcript** dictates
-editable words, and **both** sends the note with its words. The choice is remembered. **Hold the mic
-to speak and release to finish** — voice/both send on release, transcript puts the words in the field
-for review; keyboard activation still toggles record/stop. `MediaRecorder` captures the note. In
+editable words, and **both** sends the note with its words. The choice is remembered. The mic and a
+linked drop arrow form one split control: the arrow selects the mode and the button's icon changes
+with it (mic, transcript, both, or — on the macOS shell — the phone for a voice call). Clicking the
+button is a toggle — it starts recording and clicking again stops/sends; transcript leaves the words
+in the field for review. In voice call mode the button pulses with the chat's accent colour and
+clicking it again ends the call; there is no separate stop button on the call bar. `MediaRecorder`
+captures the note. In
 Chrome/Safari the Web Speech API produces live words; the macOS desktop shell's Chromium has no speech
 service, so the shell records the clip, converts it to a 16 kHz mono WAV, and transcribes it on release
 with a bundled macOS Speech-framework helper (`SFSpeechRecognizer`, on-device when supported). No

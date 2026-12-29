@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import type { OutgoingAudio, OutgoingFile, Session } from "../types";
 import { composerState } from "../lib/derive";
 import { useUser } from "../lib/identity";
@@ -25,19 +25,28 @@ import {
   type VoiceMode,
 } from "../lib/voice";
 import { Button } from "../ui/primitives";
-import { Icon } from "../ui/Icon";
+import { Icon, type IconName } from "../ui/Icon";
 
 /** A voice note is a message, not a podcast; past this the recorder stops and sends what it has. */
 export const MAX_VOICE_SECONDS = 120;
-
-/** A pointer released sooner than this was a tap, not a hold: cancel instead of sending a blip. */
-const HOLD_MIN_MS = 250;
 
 /** The contract's file limits: eight files, 8 MiB decoded in total (HARNESS-API). */
 export const MAX_FILES = 8;
 export const MAX_FILE_BYTES = 8 * 1024 * 1024;
 
-const MODE_LABEL: Record<VoiceMode, string> = { voice: "voice", transcript: "transcript", both: "both" };
+type AudioMode = VoiceMode | "call";
+const AUDIO_LABEL: Record<AudioMode, string> = {
+  voice: "voice",
+  transcript: "transcript",
+  both: "both",
+  call: "voice call",
+};
+const AUDIO_ICON: Record<AudioMode, IconName> = {
+  voice: "mic",
+  transcript: "thread",
+  both: "voiceBoth",
+  call: "phone",
+};
 const MODES: readonly VoiceMode[] = ["voice", "transcript", "both"];
 
 export interface ComposerHandle {
@@ -81,6 +90,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const reason = blockedReason ?? (state.enabled ? undefined : state.reason);
 
   const support = useMemo(voiceSupport, []);
+  const canCall = voiceCall && canVoiceCall();
   const [dictationBroken, setDictationBroken] = useState(false);
   const transcriptionReason =
     support.dictationReason ??
@@ -97,6 +107,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const effectiveMode: VoiceMode | undefined = usable(mode)
     ? mode
     : (["both", "voice", "transcript"] as const).find((candidate) => usable(candidate));
+  // Voice call is an audio mode in the same switcher; it is not persisted in the voice-note pref.
+  const [callSelected, setCallSelected] = useState(false);
+  const audioMode: AudioMode | undefined = callSelected && canCall ? "call" : effectiveMode;
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [dictating, setDictating] = useState(false);
@@ -143,10 +156,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   modeRef.current = effectiveMode;
   const sessionIdRef = useRef(session.id);
   sessionIdRef.current = session.id;
-  /** hold-to-speak: a pointer is down on the mic, or was released before recording finished starting */
-  const holding = useRef(false);
   const starting = useRef(false);
-  const releasePending = useRef(false);
   const finishRef = useRef<() => Promise<void>>();
   const modeMenuRef = useRef<HTMLSpanElement>(null);
 
@@ -416,8 +426,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     return () => window.removeEventListener("keydown", onKey);
   }, [bargeListening]);
 
-  const canCall = voiceCall && canVoiceCall();
-
   const startCall = async () => {
     if (!canCall || callRef.current.active) return;
     if (starting.current || active.current || transcript.current) cancel();
@@ -499,6 +507,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   useEffect(() => {
     setFiles([]);
     setNote(undefined);
+    setCallSelected(false);
   }, [session.id]);
 
   // The typed words are kept locally per chat, so a chat switch or a reload finds them in the field.
@@ -513,16 +522,22 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     timer.current = undefined;
   };
 
-  const choose = (next: VoiceMode) => {
+  const chooseAudioMode = (next: AudioMode) => {
+    if (next === "call") {
+      if (!canCall || recording) return;
+      setCallSelected(true);
+      setModeMenuOpen(false);
+      return;
+    }
     if (!usable(next)) return;
+    setCallSelected(false);
     setMode(next);
     writeVoiceMode(next, user.id);
+    setModeMenuOpen(false);
   };
 
   const cancel = () => {
-    holding.current = false;
     starting.current = false;
-    releasePending.current = false;
     setModeMenuOpen(false);
     active.current?.cancel();
     transcript.current?.cancel();
@@ -558,8 +573,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     stopTimer();
     setRecording(false);
     starting.current = false;
-    holding.current = false;
-    releasePending.current = false;
     setSeconds(0);
     const partial = heardRef.current.trim();
     heardRef.current = "";
@@ -619,9 +632,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const recognizer = transcript.current;
     active.current = undefined;
     transcript.current = undefined;
-    holding.current = false;
     starting.current = false;
-    releasePending.current = false;
     setModeMenuOpen(false);
     stopTimer();
     const elapsed = Math.max(0, (Date.now() - startedAt.current) / 1000);
@@ -689,7 +700,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   };
   finishRef.current = finish;
 
-  const start = async (held = false) => {
+  const start = async () => {
     if (!effectiveMode || starting.current || active.current || transcript.current) return;
     // push-to-interrupt: the microphone takes the floor from a reply that is being read aloud
     if (bargeRef.current.active) {
@@ -700,10 +711,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
     stopSpeech();
     starting.current = true;
-    if (held) {
-      holding.current = true;
-      releasePending.current = false;
-    }
     setModeMenuOpen(false);
     setNote(undefined);
     setHeard("");
@@ -719,8 +726,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setNote("microphone unavailable — check the browser's permission");
         if (!wantText || nativeToText) {
           starting.current = false;
-          holding.current = false;
-          releasePending.current = false;
           return;
         }
       }
@@ -743,8 +748,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
     if (!active.current && !transcript.current) {
       starting.current = false;
-      holding.current = false;
-      releasePending.current = false;
       return;
     }
     starting.current = false;
@@ -756,19 +759,125 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       setSeconds(elapsed);
       if (elapsed >= MAX_VOICE_SECONDS) void finishRef.current?.();
     }, 250);
-    if (releasePending.current) {
-      // the pointer was released while getUserMedia was still answering: a tap, not a hold
-      releasePending.current = false;
-      holding.current = false;
-      cancel();
-    }
   };
 
   const toggleMic = () => {
     if (starting.current) return;
     if (active.current || transcript.current || recording) void finish();
-    else void start(false);
+    else void start();
   };
+
+  /** The main audio button is a toggle: it starts/stops recording or the voice call for the current mode. */
+  const toggleAudio = () => {
+    if (starting.current || !audioMode) return;
+    if (audioMode === "call") {
+      if (callRef.current.active) void endCall();
+      else void startCall();
+      return;
+    }
+    toggleMic();
+  };
+
+  const modeReason = (candidate: AudioMode) => {
+    if (candidate === "call") {
+      if (!canCall) return "voice call is available in the Mac app";
+      if (recording) return "stop recording before switching to voice call";
+      return undefined;
+    }
+    if (candidate === "transcript") return canTranscribe ? undefined : transcriptionReason;
+    if (!support.record) return "this browser cannot record audio";
+    if (!audioInput && !filesInput) return "this harness accepts text only";
+    if (candidate === "both" && !canTranscribe) return transcriptionReason;
+    return "this browser cannot record audio";
+  };
+
+  const audioModes: readonly AudioMode[] = canCall ? [...MODES, "call"] : MODES;
+  const audioControl = audioMode ? (
+    <span className={`voice-control${callActive ? " is-call" : ""}${recording ? " is-recording" : ""}`}>
+      <button
+        type="button"
+        className="btn btn-quiet composer-mic"
+        aria-label={
+          audioMode === "call"
+            ? callActive
+              ? "end voice call"
+              : "start voice call"
+            : recording
+              ? effectiveMode === "transcript"
+                ? "stop dictation"
+                : "stop and send recording"
+              : "record a voice message"
+        }
+        aria-pressed={callActive || recording}
+        title={
+          audioMode === "call"
+            ? callActive
+              ? "End voice call"
+              : "Start a hands-free voice call"
+            : recording
+              ? effectiveMode === "transcript"
+                ? "Stop dictation"
+                : "Stop and send recording"
+              : audioMode === "transcript"
+                ? "Start dictation"
+                : "Start a voice message"
+        }
+        onClick={toggleAudio}
+        onContextMenu={(event) => event.preventDefault()}
+        data-testid="composer-mic"
+        data-mode={audioMode}
+        data-icon={AUDIO_ICON[audioMode]}
+      >
+        <Icon name={AUDIO_ICON[audioMode]} size={16} />
+      </button>
+      <span className="voice-mode-menu" ref={modeMenuRef}>
+        <button
+          type="button"
+          className="chip chip-interactive voice-mode voice-mode-trigger"
+          aria-label={`voice mode: ${AUDIO_LABEL[audioMode]}`}
+          aria-haspopup="dialog"
+          aria-expanded={modeMenuOpen}
+          title={callActive ? "End the call to change mode" : "Choose the audio mode"}
+          disabled={callActive}
+          onClick={() => setModeMenuOpen((open) => !open)}
+          data-testid="voice-mode-trigger"
+        >
+          <span className="voice-mode-label">{AUDIO_LABEL[audioMode]}</span>
+          <Icon name="chevron" size={10} className="voice-mode-chevron" />
+        </button>
+        {modeMenuOpen && (
+          <span className="popover voice-mode-popover" role="dialog" aria-label="voice mode">
+            <span className="voice-modes">
+              {audioModes.map((candidate) => {
+                const available =
+                  candidate === "call"
+                    ? canCall && !recording
+                    : usable(candidate);
+                return (
+                  <button
+                    key={candidate}
+                    type="button"
+                    className={`chip chip-interactive voice-mode${audioMode === candidate ? " chip-on" : ""}`}
+                    aria-pressed={audioMode === candidate}
+                    disabled={!available}
+                    title={available ? undefined : modeReason(candidate)}
+                    onClick={() => chooseAudioMode(candidate)}
+                    data-testid={candidate === "call" ? "voice-mode-call" : undefined}
+                  >
+                    <Icon name={AUDIO_ICON[candidate]} size={12} />
+                    <span>{AUDIO_LABEL[candidate]}</span>
+                  </button>
+                );
+              })}
+            </span>
+            {!canTranscribe && support.dictationReason && (
+              <span className="voice-mode-hint">{support.dictationReason}</span>
+            )}
+          </span>
+        )}
+      </span>
+    </span>
+  ) : null;
 
   // The idle mode picker closes when the pointer goes elsewhere or Escape is pressed.
   useEffect(() => {
@@ -786,42 +895,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       window.removeEventListener("keydown", onKey);
     };
   }, [modeMenuOpen]);
-
-  /** Hold the mic to speak; releasing anywhere ends the recording (voice/both send, transcript fills
-   *  the field). Keyboard activation uses toggleMic as before. */
-  const beginHold = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    // secondary mouse buttons do not start a hold; a synthetic pointer event without `button` is primary
-    if ((typeof event.button === "number" && event.button !== 0) || starting.current || active.current || transcript.current) return;
-    event.preventDefault();
-    holding.current = true;
-    releasePending.current = false;
-    void start(true);
-  };
-
-  // A pointer released anywhere ends the hold, even after the mic button has been replaced by the
-  // recording strip (so the button cannot receive its own pointerup).
-  useEffect(() => {
-    const release = () => {
-      if (!holding.current) return;
-      holding.current = false;
-      if (starting.current) {
-        releasePending.current = true;
-        return;
-      }
-      if (!active.current && !transcript.current) return;
-      if (Date.now() - startedAt.current < HOLD_MIN_MS) {
-        cancel();
-        return;
-      }
-      void finishRef.current?.();
-    };
-    window.addEventListener("pointerup", release);
-    window.addEventListener("pointercancel", release);
-    return () => {
-      window.removeEventListener("pointerup", release);
-      window.removeEventListener("pointercancel", release);
-    };
-  }, []);
 
   /** A picked, pasted or dropped batch is a suggestion: keep what fits, say why the rest did not. */
   const addFiles = (picked: FileList | File[] | null): boolean => {
@@ -875,9 +948,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     return (
       <div className="composer">
         <div className={`composer-field voice-call is-${callState}`} data-testid="voice-call">
-          <span className="voice-call-icon" aria-hidden="true">
-            <Icon name={callState === "speaking" ? "volume" : "phone"} size={16} />
-          </span>
+          {audioControl}
           <div className="voice-call-body">
             <span className="voice-call-status" role="status" data-testid="voice-call-status">
               {status}
@@ -890,16 +961,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <span className="voice-call-text">{callText}</span>
             ) : null}
           </div>
-          <button
-            type="button"
-            className="composer-icon voice-call-end"
-            aria-label="end voice call"
-            title="end voice call"
-            onClick={() => void endCall()}
-            data-testid="voice-call-end"
-          >
-            <Icon name="close" size={14} />
-          </button>
         </div>
       </div>
     );
@@ -958,79 +1019,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     submit();
   };
 
-  const modeReason = (candidate: VoiceMode) => {
-    if (candidate === "transcript") return canTranscribe ? undefined : transcriptionReason;
-    if (!support.record) return "this browser cannot record audio";
-    if (!audioInput && !filesInput) return "this harness accepts text only";
-    if (candidate === "both" && !canTranscribe) return transcriptionReason;
-    return "this browser cannot record audio";
-  };
-
-  const modeButtons = (onDone?: () =>
-    void) =>
-    MODES.map((candidate) => (
-      <button
-        key={candidate}
-        type="button"
-        className={`chip chip-interactive voice-mode${effectiveMode === candidate ? " chip-on" : ""}`}
-        aria-pressed={effectiveMode === candidate}
-        disabled={!usable(candidate)}
-        title={usable(candidate) ? undefined : modeReason(candidate)}
-        onClick={() => {
-          choose(candidate);
-          onDone?.();
-        }}
-      >
-        {MODE_LABEL[candidate]}
-      </button>
-    ));
-
-  /** The voice-mode picker: a compact trigger whose popover holds the three choices. Idle on a
-   *  phone it is just the settings glyph (the label is hidden there); while recording it keeps the
-   *  current mode word, because the recording strip has room for one chip and not three. */
-  const modePicker = effectiveMode ? (
-    <span className="voice-mode-menu" ref={modeMenuRef}>
-      <button
-        type="button"
-        className="chip chip-interactive voice-mode voice-mode-trigger"
-        aria-label={`voice mode: ${MODE_LABEL[effectiveMode]}`}
-        aria-haspopup="dialog"
-        aria-expanded={modeMenuOpen}
-        title="Choose how the microphone sends: voice note, transcript, or both"
-        onClick={() => setModeMenuOpen((open) => !open)}
-        data-testid="voice-mode-trigger"
-      >
-        <span className="voice-mode-label">{MODE_LABEL[effectiveMode]}</span>
-        <Icon name="chevron" size={10} className="voice-mode-chevron" />
-        <Icon name="settings" size={14} className="voice-mode-icon" />
-      </button>
-      {modeMenuOpen && (
-        <span className="popover voice-mode-popover" role="dialog" aria-label="voice mode">
-          <span className="voice-modes">{modeButtons(() => setModeMenuOpen(false))}</span>
-          {!canTranscribe && support.dictationReason && (
-            <span className="voice-mode-hint">{support.dictationReason}</span>
-          )}
-          {canCall && (
-            <>
-              <span className="voice-mode-sep" aria-hidden="true" />
-              <button
-                type="button"
-                className="voice-call-start"
-                aria-label="start voice call"
-                title="Hands-free call: replies are read aloud and speaking interrupts"
-                onClick={() => void startCall()}
-                data-testid="voice-call-start"
-              >
-                <Icon name="phone" size={14} />
-                <span>voice call</span>
-              </button>
-            </>
-          )}
-        </span>
-      )}
-    </span>
-  ) : null;
-
   return (
     <form className="composer" aria-label="compose" onSubmit={(event) => { event.preventDefault(); submit(); }}>
       <div className={`composer-field${recording ? " is-recording" : ""}${!recording && files.length ? " has-files" : ""}`}>
@@ -1058,20 +1046,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             <span className="voice-timer" aria-label={`recording ${formatClock(seconds)}`}>
               {formatClock(seconds)}
             </span>
-            {modePicker}
+            {audioControl}
             <p className="voice-heard" aria-live="polite">
               {heard || (dictating ? "listening…" : "recording…")}
             </p>
             <button type="button" className="composer-icon" aria-label="discard recording" onClick={cancel}>
               <Icon name="close" size={14} />
-            </button>
-            <button
-              type="button"
-              className="composer-icon is-primary"
-              aria-label={effectiveMode === "transcript" ? "stop dictation" : "stop and send recording"}
-              onClick={() => void finish()}
-            >
-              <Icon name="stop" size={14} />
             </button>
           </div>
         ) : (
@@ -1091,25 +1071,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 <Icon name="paperclip" size={16} />
               </Button>
             )}
-            {effectiveMode && (
-              <span className="voice-control">
-                <button
-                  type="button"
-                  className="btn btn-quiet composer-mic"
-                  aria-label="record a voice message"
-                  title={effectiveMode === "transcript" ? "Hold to dictate, release to finish" : "Hold to speak, release to send"}
-                  onPointerDown={beginHold}
-                  onClick={(event) => {
-                    if (event.detail === 0) toggleMic();
-                  }}
-                  onContextMenu={(event) => event.preventDefault()}
-                  data-testid="composer-mic"
-                >
-                  <Icon name="mic" size={16} />
-                </button>
-                {modePicker}
-              </span>
-            )}
+            {audioControl}
             <textarea
               ref={field}
               aria-label="message"

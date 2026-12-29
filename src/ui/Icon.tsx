@@ -17,6 +17,7 @@ export type IconName =
   | "arrowUp"
   | "plus"
   | "mic"
+  | "voiceBoth"
   | "stop"
   | "play"
   | "pause"
@@ -127,6 +128,14 @@ const paths: Record<IconName, JSX.Element> = {
     <>
       <rect x="6" y="2.5" width="4" height="7" rx="2" />
       <path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v1.5" />
+    </>
+  ),
+  /* both: a microphone with its written transcript beside it */
+  voiceBoth: (
+    <>
+      <rect x="4.2" y="2.5" width="3.6" height="6.2" rx="1.8" />
+      <path d="M2.2 7.2a3.8 3.8 0 0 0 7.6 0M6 10.9v1.8" />
+      <path d="M10.2 5.2h3.2M10.2 8h3.2M10.2 10.8h2.2" />
     </>
   ),
   stop: <rect x="4.5" y="4.5" width="7" height="7" rx="1.2" />,

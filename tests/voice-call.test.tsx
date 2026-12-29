@@ -79,12 +79,14 @@ const draw = (onSend: ReturnType<typeof vi.fn>, sessionValue = session) =>
 
 const startCall = async () => {
   fireEvent.click(screen.getByTestId("voice-mode-trigger"));
-  fireEvent.click(screen.getByTestId("voice-call-start"));
+  fireEvent.click(screen.getByTestId("voice-mode-call"));
+  await waitFor(() => expect(screen.getByTestId("composer-mic")).toHaveAttribute("data-mode", "call"));
+  fireEvent.click(screen.getByTestId("composer-mic"));
   await waitFor(() => expect(stub.callStart).toHaveBeenCalledTimes(1));
 };
 
 describe("voice call mode", () => {
-  it("starts from the popover, listens hands-free and sends the transcript as a voice turn", async () => {
+  it("selects voice call from the mode arrow, toggles it from the linked button, listens hands-free and sends the transcript as a voice turn", async () => {
     const onSend = vi.fn();
     draw(onSend);
     await waitFor(() => expect(listeners).toHaveLength(1));
@@ -278,9 +280,37 @@ describe("voice call mode", () => {
     fireEvent.change(screen.getByLabelText("message"), { target: { value: "draft while calling" } });
     await startCall();
     expect(screen.queryByLabelText("message")).toBeNull();
-    fireEvent.click(screen.getByTestId("voice-call-end"));
+    expect(screen.queryByTestId("voice-call-end")).toBeNull();
+    expect(screen.getByTestId("composer-mic")).toHaveAttribute("aria-label", "end voice call");
+    fireEvent.click(screen.getByTestId("composer-mic"));
     await waitFor(() => expect(stub.callStop).toHaveBeenCalledTimes(1));
     expect(screen.getByLabelText("message")).toHaveValue("draft while calling");
+  });
+
+  it("keeps the linked toggle and arrow, changes the icon with the mode, and pulses with the chat accent in a call", async () => {
+    const onSend = vi.fn();
+    draw(onSend);
+    await waitFor(() => expect(listeners).toHaveLength(1));
+    const mic = screen.getByTestId("composer-mic");
+    expect(mic).toHaveAttribute("data-mode", "both");
+    fireEvent.click(screen.getByTestId("voice-mode-trigger"));
+    fireEvent.click(screen.getByTestId("voice-mode-call"));
+    expect(mic).toHaveAttribute("data-mode", "call");
+    expect(mic).toHaveAttribute("data-icon", "phone");
+    expect(mic).toHaveAttribute("aria-label", "start voice call");
+    expect(mic).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(mic);
+    await waitFor(() => expect(stub.callStart).toHaveBeenCalledTimes(1));
+    const liveMic = screen.getByTestId("composer-mic");
+    expect(liveMic).toHaveAttribute("aria-label", "end voice call");
+    expect(liveMic).toHaveAttribute("aria-pressed", "true");
+    expect(liveMic.closest(".voice-control")).toHaveClass("is-call");
+    expect(screen.queryByTestId("voice-call-end")).toBeNull();
+    fireEvent.click(liveMic);
+    await waitFor(() => expect(stub.callStop).toHaveBeenCalledTimes(1));
+    const stoppedMic = screen.getByTestId("composer-mic");
+    expect(stoppedMic).toHaveAttribute("aria-label", "start voice call");
+    expect(stoppedMic).toHaveAttribute("aria-pressed", "false");
   });
 
   it("shows a start failure and a helper error in the composer, and hides call in the browser", async () => {
@@ -289,7 +319,8 @@ describe("voice call mode", () => {
     draw(onSend);
     await waitFor(() => expect(listeners).toHaveLength(1));
     fireEvent.click(screen.getByTestId("voice-mode-trigger"));
-    fireEvent.click(screen.getByTestId("voice-call-start"));
+    fireEvent.click(screen.getByTestId("voice-mode-call"));
+    fireEvent.click(screen.getByTestId("composer-mic"));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("voice helper unavailable"));
     expect(screen.getByLabelText("message")).toBeInTheDocument();
 
@@ -298,12 +329,12 @@ describe("voice call mode", () => {
     emit({ type: "listening", id: "utt-1" });
     emit({ type: "call_error", error: "microphone permission was denied" });
     expect(screen.getByRole("alert")).toHaveTextContent("microphone permission was denied");
-    fireEvent.click(screen.getByTestId("voice-call-end"));
+    fireEvent.click(screen.getByTestId("composer-mic"));
     await waitFor(() => expect(stub.callStop).toHaveBeenCalled());
 
     delete (window as unknown as { aviaryDesktop?: unknown }).aviaryDesktop;
     render(<Composer session={session} onSend={onSend as never} audioInput />);
     fireEvent.click(screen.getAllByTestId("voice-mode-trigger").at(-1)!);
-    expect(screen.queryByTestId("voice-call-start")).toBeNull();
+    expect(screen.queryByTestId("voice-mode-call")).toBeNull();
   });
 });

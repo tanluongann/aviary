@@ -100,8 +100,10 @@ The session persists in Electron, so this is a one-time bootstrap per install.
   "stop"/"cancel" only interrupts the reading. The helper requests Microphone and Speech Recognition
   permission together when its session starts. On macOS 26+ streaming barge-in uses
   `SpeechAnalyzer`/`SpeechTranscriber` as well, so it works without the Siri & Dictation switch.
-- **voice call mode** (Mac app): the composer popover starts a hands-free call over the same helper
-  (`call_start`): the helper keeps listening while idle and while the agent is thinking, captures a
+- **voice call mode** (Mac app): selecting **voice call** from the mic's drop arrow changes the linked
+  toggle to a phone icon; pressing it starts a hands-free call over the same helper (`call_start`) and
+  the button pulses with the chat's accent colour, pressing it again ends the call (no right-side
+  stop control on the call bar). The helper keeps listening while idle and while the agent is thinking, captures a
   turn on speech activity, and sends the transcript as a text-only session message marked `voice: true`
   (no WAV attachment); the helper stays open for an interruption, and a new spoken turn interrupts the
   pending turn. New agent replies are auto-read through the bridge's ElevenLabs call stream

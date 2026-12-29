@@ -568,12 +568,13 @@ thing you send".
   A voice note where the model cannot carry an audio part but the harness does take files travels as an
   audio file beside the transcript; the thread renders its player, and the agent can play or transcribe
   it — the Feishu-equivalent path on this fleet.
-- **The mic is hold-to-speak, and a mode is named, not a hidden gesture.** It sits inside the field
-  before the words, and only where the browser or harness can serve a mode. Hold it while speaking and
-  release to finish — voice/both send on release, transcript puts the words in the field for review;
-  keyboard activation (Enter/Space) toggles start and stop. Recording replaces the field's content with
-  one strip: a pulsing rose dot, the timer, the three mode chips (**voice / transcript / both**), the
-  words being heard, and discard/stop. The chips are the setting; the preference is remembered. A
+- **The mic and its drop arrow are one split toggle, and the icon names the mode.** They sit inside the
+  field before the words, only where the browser or harness can serve a mode. The drop arrow opens the
+  mode menu (**voice / transcript / both**, plus **voice call** on the macOS shell) and the button's
+  icon follows the selected mode (mic, transcript, both, phone); the setting is remembered. Clicking
+  the button toggles — it starts recording and a second click stops/sends; transcript leaves the words
+  in the field for review. Recording replaces the field's content with one strip: a pulsing rose dot,
+  the timer, the same split control, the words being heard, and discard. A
   text-only harness disables voice and both with the reason in the title, and still offers dictation.
   Electron's Chromium has no speech service, so the macOS shell instead records the clip and
   transcribes it on release through a bundled Speech-framework helper (`SFSpeechRecognizer`, on-device
@@ -582,15 +583,18 @@ thing you send".
   *listening…*: the audio keeps recording (voice/both) or dictation-only ends and keeps any partial
   words; a failed native transcription reports the reason, and `both` falls back to the recording as a
   voice note. Nothing records without a visible way to stop it.
-- **A voice call is the same session, heard instead of typed.** On the Mac shell the composer's phone
-  entry starts a hands-free loop over `AviarySpeech.app`: the helper listens continuously with
-  voice-processing echo cancellation and on-device recognition, a pause ends the turn, and its
-  transcript is sent as an ordinary session message (text only, `voice: true`); the reply is auto-read
-  and speaking interrupts it. While the agent works the helper keeps listening, and a new spoken turn
-  interrupts the pending turn before sending a fresh one. The DSH plugin puts the short spoken-reply
-  instruction in hidden `voice-call` context, so the transcript stays clean for the session and its
-  dreaming. Call replies stream PCM from the bridge (`purpose: "call"`, ElevenLabs call model/voice)
-  into the native helper progressively; normal read-aloud still uses the selected voice and audio tags.
+- **A voice call is the same session, heard instead of typed.** On the Mac shell selecting **voice call**
+  from the drop arrow changes the split toggle to a phone icon; clicking it starts a hands-free loop
+  over `AviarySpeech.app` and the button pulses with the chat's accent colour, while clicking it again
+  ends the call — the status bar carries no separate right-side stop control. The helper listens
+  continuously with voice-processing echo cancellation and on-device recognition, a pause ends the
+  turn, and its transcript is sent as an ordinary session message (text only, `voice: true`); the reply
+  is auto-read and speaking interrupts it. While the agent works the helper keeps listening, and a new
+  spoken turn interrupts the pending turn before sending a fresh one. The DSH plugin puts the short
+  spoken-reply instruction in hidden `voice-call` context, so the transcript stays clean for the session
+  and its dreaming. Call replies stream PCM from the bridge (`purpose: "call"`, ElevenLabs call
+  model/voice) into the native helper progressively; normal read-aloud still uses the selected voice
+  and audio tags.
 - **Stop is in the header, not the field.** A running turn shows a small stop chip beside its `working`
   status, whether it is a session or a task — a task has no composer and can still be stopped. The
   composer stays open for a steer, because stopping and steering are different actions. While the

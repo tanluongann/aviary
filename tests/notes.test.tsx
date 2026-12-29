@@ -121,12 +121,11 @@ const installVoice = () => {
 };
 
 const holdMic = async () => {
-  fireEvent.pointerDown(screen.getByTestId("composer-mic"), { button: 0, pointerId: 1 });
+  fireEvent.click(screen.getByTestId("composer-mic"));
   await screen.findByRole("group", { name: "voice message" });
 };
 const releaseMic = async () => {
-  await new Promise((resolve) => setTimeout(resolve, 280));
-  fireEvent.pointerUp(window, { pointerId: 1 });
+  fireEvent.click(screen.getByTestId("composer-mic"));
 };
 
 afterEach(() => {

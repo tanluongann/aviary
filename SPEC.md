@@ -601,8 +601,10 @@ recorded clip on release — the renderer decodes the blob, mixes to mono, resam
 PCM16 WAV, and the main process runs the helper with `SFSpeechURLRecognitionRequest`, preferring
 on-device recognition when supported. No transcription backend is hosted. Neither API is required for
 text. The mic is feature-detected and a mode the browser or harness cannot serve is disabled with its
-reason. **Hold the mic to speak and release to finish** (voice/both send on release, transcript fills
-the field); keyboard activation toggles start/stop. Electron's Chromium has no speech service, so
+reason. The mic and a linked drop arrow are one control: the arrow selects the audio mode and changes
+the button's icon (voice, transcript, both, or voice call on macOS); clicking the button toggles —
+starting recording and stopping/sending on the second click (transcript fills the field for review).
+Electron's Chromium has no speech service, so
 without the macOS helper the desktop shell disables dictation and records voice notes instead. If
 recognition fails or ends while recording, the failure is shown once and the audio keeps recording (or
 dictation-only ends cleanly), never leaving the strip on *listening…*. A native macOS transcription
@@ -624,7 +626,9 @@ Microphone capture needs a secure context. The deployment's HTTPS door is `tails
 host (SPEC §6, M1–M4); the plain LAN `http://` URL keeps working for text and offers no mic.
 
 **Voice calls are local loops around ordinary sessions, not a separate media service.** On the macOS
-shell the composer's popover starts a hands-free call over `AviarySpeech.app`: voice-processing echo
+shell selecting **voice call** from the drop arrow changes the linked toggle to a phone icon; clicking
+it starts a hands-free call over `AviarySpeech.app` and pulses with the chat's accent colour, and
+clicking it again ends the call (no separate right-side stop control). Voice-processing echo
 cancellation, VAD, on-device recognition (`SpeechAnalyzer` on macOS 26+, `SFSpeechRecognizer` otherwise)
 and barge-in stay on the laptop; only transcript text crosses the bridge, as a normal message with
 `voice: true`. The helper keeps listening while the agent works; a new spoken turn interrupts the
