@@ -174,6 +174,19 @@ describe("theme tokens", () => {
     expect(tokens).toMatch(/--tint-accent:\s*color-mix\(in oklab, var\(--accent\)/);
   });
 
+  it("draws the content tab strip as the standard pill strip", () => {
+    // 2026-12-29: tabs follow the ZCode/Codex document-tab pattern — a 14 px medium title with a
+    // 16 px glyph, a filled active pill, and the close control only on the active/hovered/focused tab.
+    const css = readFileSync(join(ROOT, "styles.css"), "utf8");
+    expect(css).toMatch(/\.content-tab-btn\s*\{[^}]*font-size:\s*var\(--text-md\)/);
+    expect(css).toMatch(/\.content-tab-btn\s*\{[^}]*font-weight:\s*500/);
+    expect(css).toMatch(/\.content-tab-close\s*\{[^}]*opacity:\s*0;/);
+    expect(css).toMatch(/\.content-tab\.is-active \.content-tab-close/);
+    expect(css).toMatch(/\.content-tab:not\(\.is-active\):hover/);
+    // selecting a tab never changes its width: there is one ceiling for both states
+    expect(css).not.toMatch(/\.content-tab\.is-active\s*\{[^}]*max-width/);
+  });
+
   it("renders a transcript table as hairlines in its own scroll box", () => {
     const css = readFileSync(join(ROOT, "styles.css"), "utf8");
     expect(css).toMatch(/\.bubble-md \.md-table-wrap\s*\{[^}]*overflow-x:\s*auto;/);

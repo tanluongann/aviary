@@ -3,7 +3,7 @@
 // reading pane; below the wide breakpoint the same component is a full-height sheet with one history
 // entry, so the back gesture closes it instead of leaving the app.
 
-import { useEffect, useRef, useState, type ComponentProps, type DragEvent as ReactDragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type DragEvent as ReactDragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type WheelEvent as ReactWheelEvent } from "react";
 import type { ContentTab } from "../lib/content";
 import { tabFromUrl } from "../lib/content";
 import { tabSource } from "../lib/transfer";
@@ -32,6 +32,7 @@ export function ContentPanel({
   onHome,
   onActivate,
   onCloseTab,
+  onCloseTabs,
   onOpen,
   onClose,
   onResize,
@@ -57,6 +58,8 @@ export function ContentPanel({
   onHome?: () => void;
   onActivate: (id: string) => void;
   onCloseTab: (id: string) => void;
+  /** close several tabs as one action; falls back to one onCloseTab per id */
+  onCloseTabs?: (ids: string[]) => void;
   onOpen: (tab: ContentTab) => void;
   onClose: () => void;
   onResize: (width: number) => void;
@@ -70,12 +73,24 @@ export function ContentPanel({
   const panel = useRef<HTMLElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const activeTab = useRef<HTMLButtonElement>(null);
+  const tabsRow = useRef<HTMLDivElement>(null);
   const urlInput = useRef<HTMLInputElement>(null);
+  const newTabButton = useRef<HTMLButtonElement>(null);
   const [urlOpen, setUrlOpen] = useState(false);
   const [urlValue, setUrlValue] = useState("");
   const [urlError, setUrlError] = useState<string>();
   const [fileDrag, setFileDrag] = useState(false);
+  const [tabEdges, setTabEdges] = useState({ left: false, right: false });
+  const restoreTabFocus = useRef(false);
   const contextMenu = useContextMenu();
+  /** Which edges of the tab strip hide more tabs, so a scrolling strip fades where it continues. */
+  const syncTabEdges = useCallback(() => {
+    const element = tabsRow.current;
+    if (!element) return;
+    const left = element.scrollLeft > 1;
+    const right = element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
+    setTabEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
   useEffect(() => {
     const onFrameMessage = (event: MessageEvent) => {
       if (event.origin !== "null" || !panel.current) return;
@@ -190,7 +205,20 @@ export function ContentPanel({
     if (element && typeof element.scrollIntoView === "function") {
       element.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
-  }, [active?.id]);
+    syncTabEdges();
+  }, [active?.id, syncTabEdges]);
+
+  // the strip's fade edges follow its layout and the tabs it holds
+  useEffect(() => {
+    syncTabEdges();
+  }, [tabs.length, hasHome, showHome, syncTabEdges]);
+  useEffect(() => {
+    const element = tabsRow.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(syncTabEdges);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasHome, syncTabEdges]);
 
   useEffect(() => {
     if (urlOpen) urlInput.current?.focus();
@@ -207,6 +235,14 @@ export function ContentPanel({
     setUrlOpen(false);
     setUrlValue("");
     setUrlError(undefined);
+  };
+
+  /** Leave the URL field and give focus back to its +, rather than losing it to the document. */
+  const closeUrlEntry = () => {
+    setUrlOpen(false);
+    setUrlValue("");
+    setUrlError(undefined);
+    newTabButton.current?.focus();
   };
 
   /** Arrow keys move through the tabs, as a tablist expects; the active tab is the only tab stop. */
@@ -233,6 +269,61 @@ export function ContentPanel({
     onActivate(tabs[tabIndex].id);
     document.getElementById(`content-tab-${tabIndex}`)?.focus();
   };
+
+  /** Closing the selected tab hands focus to the tab that takes its place (or home). */
+  const closeOne = (id: string) => {
+    if (!showHome && active?.id === id) restoreTabFocus.current = true;
+    onCloseTab(id);
+  };
+  const closeMany = (ids: string[]) => {
+    if (ids.length === 0) return;
+    if (!showHome && active && ids.includes(active.id)) restoreTabFocus.current = true;
+    if (onCloseTabs) onCloseTabs(ids);
+    else for (const id of ids) onCloseTab(id);
+  };
+
+  /** Right-click on a tab: the standard close menu (home is never closable itself). */
+  const onTabContextMenu = (event: ReactMouseEvent, tab?: ContentTab) => {
+    const items: ContextMenuItem[] = [];
+    if (tab) {
+      items.push({ label: "Close", onSelect: () => closeOne(tab.id), testId: "content-tab-menu-close" });
+      const others = tabs.filter((item) => item.id !== tab.id).map((item) => item.id);
+      if (others.length > 0) {
+        items.push({
+          label: "Close other tabs",
+          onSelect: () => closeMany(others),
+          testId: "content-tab-menu-close-others",
+        });
+      }
+    }
+    if (tabs.length > 0) {
+      items.push({
+        label: "Close all tabs",
+        onSelect: () => closeMany(tabs.map((item) => item.id)),
+        testId: "content-tab-menu-close-all",
+      });
+    }
+    if (items.length === 0) {
+      event.preventDefault();
+      return;
+    }
+    contextMenu.open(event, items);
+  };
+
+  /** A vertical wheel over an overflowing strip scrolls it sideways, as a tab strip should. */
+  const onTabsWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
+    const element = tabsRow.current;
+    if (!element || element.scrollWidth <= element.clientWidth) return;
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    element.scrollLeft += event.deltaY;
+  };
+
+  useEffect(() => {
+    if (!restoreTabFocus.current) return;
+    restoreTabFocus.current = false;
+    if (showHome) homeTabRef.current?.focus();
+    else activeTab.current?.focus();
+  }, [active?.id, showHome]);
 
   /** The sheet is modal: Escape closes it and Tab cycles inside it. The docked panel is not modal. */
   const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
@@ -292,7 +383,14 @@ export function ContentPanel({
       )}
       <div className="content-head">
         {(tabs.length > 0 || hasHome) && (
-          <div className="content-tabs" role="tablist" aria-label="content tabs">
+          <div
+            ref={tabsRow}
+            className={`content-tabs${tabEdges.left ? " has-scroll-left" : ""}${tabEdges.right ? " has-scroll-right" : ""}`}
+            role="tablist"
+            aria-label="content tabs"
+            onScroll={syncTabEdges}
+            onWheel={onTabsWheel}
+          >
             {hasHome && (
               <span className={`content-tab content-tab-home${showHome ? " is-active" : ""}`} role="presentation">
                 <button
@@ -307,10 +405,13 @@ export function ContentPanel({
                   title="home"
                   onClick={() => onHome?.()}
                   onKeyDown={(event) => onTabKeyDown(event, -1)}
+                  onContextMenu={(event) => onTabContextMenu(event)}
                   data-testid="content-tab-home"
                 >
-                  <Icon name="home" size={13} />
-                  <span className="content-tab-label">home</span>
+                  <span className="content-tab-content">
+                    <Icon name="home" size={15} />
+                    <span className="content-tab-label">home</span>
+                  </span>
                 </button>
               </span>
             )}
@@ -328,46 +429,59 @@ export function ContentPanel({
                   title={tab.title}
                   onClick={() => onActivate(tab.id)}
                   onKeyDown={(event) => onTabKeyDown(event, index)}
+                  onAuxClick={(event) => {
+                    // middle-click closes the document, as a browser tab does
+                    if (event.button !== 1) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    closeOne(tab.id);
+                  }}
+                  onContextMenu={(event) => onTabContextMenu(event, tab)}
                   data-testid={`content-tab-${tab.id}`}
                   {...fileDragProps(tabSource(tab))}
                 >
-                  <ContentIcon kind={tab.kind} size={13} />
-                  <span className="content-tab-label">{tab.title}</span>
+                  <span className="content-tab-content">
+                    <ContentIcon kind={tab.kind} size={16} />
+                    <span className="content-tab-label">{tab.title}</span>
+                  </span>
                 </button>
                 <button
                   type="button"
                   className="content-tab-close"
                   aria-label={`close ${tab.title}`}
-                  onClick={() => onCloseTab(tab.id)}
+                  title={`close ${tab.title}`}
+                  onClick={() => closeOne(tab.id)}
                   data-testid={`content-tab-close-${tab.id}`}
                 >
-                  <Icon name="close" size={11} />
+                  <Icon name="close" size={12} />
                 </button>
               </span>
             ))}
           </div>
         )}
+        <button
+          ref={newTabButton}
+          type="button"
+          className="content-action content-new"
+          aria-label="open a URL"
+          title="open a URL"
+          aria-expanded={urlOpen}
+          aria-controls={urlOpen ? "content-url-form" : undefined}
+          onClick={() => {
+            setUrlOpen((open) => !open);
+            setUrlError(undefined);
+          }}
+          data-testid="content-url-open"
+        >
+          <Icon name="plus" size={16} />
+        </button>
         <span className="content-actions">
           {active && activeSource && (
             <>
-              <DownloadButton source={activeSource} title={active.title} className="content-action" testId="content-download" />
-              <ShareButton source={activeSource} title={active.title} className="content-action" testId="content-share" />
+              <DownloadButton source={activeSource} title={active.title} className="content-action" size={16} testId="content-download" />
+              <ShareButton source={activeSource} title={active.title} className="content-action" size={16} testId="content-share" />
             </>
           )}
-          <button
-            type="button"
-            className="content-action"
-            aria-label="open a URL"
-            aria-expanded={urlOpen}
-            aria-controls={urlOpen ? "content-url-form" : undefined}
-            onClick={() => {
-              setUrlOpen((open) => !open);
-              setUrlError(undefined);
-            }}
-            data-testid="content-url-open"
-          >
-            <Icon name="plus" size={16} />
-          </button>
           {!docked && (
             <button
               ref={closeButton}
@@ -384,7 +498,16 @@ export function ContentPanel({
         </span>
       </div>
       {urlOpen && (
-        <div className="content-url-entry">
+        <div
+          className="content-url-entry"
+          onKeyDown={(event) => {
+            // Escape leaves the URL field, not the whole panel (the sheet's Escape stays for closing it)
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            closeUrlEntry();
+          }}
+        >
           <form id="content-url-form" className="content-url-form" onSubmit={submitUrl}>
             <input
               ref={urlInput}
@@ -404,14 +527,7 @@ export function ContentPanel({
             <Button type="submit" variant="primary">
               open
             </Button>
-            <Button
-              variant="quiet"
-              onClick={() => {
-                setUrlOpen(false);
-                setUrlValue("");
-                setUrlError(undefined);
-              }}
-            >
+            <Button variant="quiet" onClick={() => closeUrlEntry()}>
               cancel
             </Button>
           </form>

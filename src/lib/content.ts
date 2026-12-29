@@ -277,6 +277,13 @@ export function closeTab(state: ContentState, id: string): ContentState {
   return activeId === undefined ? { tabs, closed } : { tabs, activeId, closed };
 }
 
+/** Close several tabs as one action (a context menu's "close other tabs" / "close all tabs"). */
+export function closeTabs(state: ContentState, ids: string[]): ContentState {
+  let next = state;
+  for (const id of ids) next = closeTab(next, id);
+  return next;
+}
+
 /**
  * Put back the tabs a previous visit had, without selecting one. The current copy of a tab wins over
  * the stored one, so an artifact that changed while the window was closed is not stale. A closed tab

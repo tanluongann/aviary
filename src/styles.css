@@ -1226,18 +1226,41 @@ button.attachment-file { cursor: pointer; }
 
 }
 
-.content-head { flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-2); min-width: 0; height: var(--head-h); padding: 0 var(--space-2) 0 var(--space-4); background: var(--surface-1); border-bottom: 1px solid var(--border); }
-.content-tabs { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: var(--space-1); overflow-x: auto; scrollbar-width: none; }
+.content-head { flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-2); min-width: 0; height: var(--head-h); padding: 0 var(--space-3) 0 var(--space-4); background: var(--surface-1); border-bottom: 1px solid var(--border); }
+/* Document tabs, in the standard pill form (measured from ZCode's strip, 2026-12-29): a 32 px tab
+   with a 16 px glyph and a 14 px medium title; the active tab is the filled pill and the only one
+   that shows its close control until another is hovered or focused. Tabs size to their title up to
+   a fixed ceiling — selecting a tab never changes the strip's widths — and a long title fades at
+   the right edge (revealing the close control) instead of jumping the layout. */
+.content-tabs { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: var(--space-1); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: var(--space-2); }
 .content-tabs::-webkit-scrollbar { display: none; }
-.content-tab { display: inline-flex; align-items: center; flex: 0 0 auto; max-width: 10rem; height: 30px; border-radius: var(--radius-md); color: var(--text-faint); }
-.content-tab.is-active { max-width: 16rem; background: var(--fill-selected); color: var(--text); }
-.content-tab-btn { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; height: 30px; padding: 0 var(--space-2) 0 var(--space-3); color: inherit; font-size: var(--text-sm); }
-.content-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.content-tab-close { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 24px; height: 30px; border-radius: var(--radius-md); color: var(--text-faint); }
-@media (hover: hover) { .content-tab-close:hover { color: var(--text); background: var(--fill-hover); } }
-.content-actions { flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-1); }
-.content-action { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: var(--radius-md); color: var(--text-faint); }
+/* a scrolling strip fades at whichever edge has more tabs behind it (set by ContentPanel) */
+.content-tabs.has-scroll-left { -webkit-mask-image: linear-gradient(to right, transparent 0, black 16px); mask-image: linear-gradient(to right, transparent 0, black 16px); }
+.content-tabs.has-scroll-right { -webkit-mask-image: linear-gradient(to right, black calc(100% - 16px), transparent 100%); mask-image: linear-gradient(to right, black calc(100% - 16px), transparent 100%); }
+.content-tabs.has-scroll-left.has-scroll-right { -webkit-mask-image: linear-gradient(to right, transparent 0, black 16px, black calc(100% - 16px), transparent 100%); mask-image: linear-gradient(to right, transparent 0, black 16px, black calc(100% - 16px), transparent 100%); }
+.content-tab { --tab-close-w: 24px; position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; min-width: 0; max-width: 13rem; height: 32px; border-radius: var(--radius-md); color: var(--text-faint); transition: background-color 120ms ease, color 120ms ease; }
+.content-tab-home { --tab-close-w: 12px; }
+.content-tab.is-active { background: var(--fill-selected); color: var(--text); box-shadow: var(--shadow-tab); }
+@media (hover: hover) { .content-tab:not(.is-active):hover { background: var(--fill-hover); color: var(--text-muted); } }
+.content-tab-btn { display: flex; align-items: center; min-width: 0; max-width: 100%; height: 100%; border-radius: var(--radius-md); color: inherit; font-size: var(--text-md); font-weight: 500; letter-spacing: var(--tracking-body); }
+.content-tab-btn:focus-visible { border-radius: var(--radius-md); }
+/* The right gutter is always reserved for the close control (24 px; 40 px on a phone), so showing
+   the control never changes a tab's width; a title that still overflows fades into that gutter. */
+.content-tab-content { display: flex; align-items: center; gap: var(--space-2); max-width: 100%; min-width: 0; padding: 0 var(--tab-close-w) 0 10px; overflow: hidden; white-space: nowrap; -webkit-mask-image: linear-gradient(to right, black calc(100% - var(--tab-close-w) - 8px), transparent calc(100% - var(--tab-close-w))); mask-image: linear-gradient(to right, black calc(100% - var(--tab-close-w) - 8px), transparent calc(100% - var(--tab-close-w))); }
+.content-tab-content > svg { flex: 0 0 auto; }
+.content-tab-label { flex: 0 0 auto; padding-right: var(--space-3); white-space: nowrap; }
+.content-tab-close { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: var(--radius-sm); color: var(--text-faint); opacity: 0; pointer-events: none; transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease; }
+.content-tab.is-active .content-tab-close,
+.content-tab:focus-within .content-tab-close { opacity: 1; pointer-events: auto; }
+@media (hover: hover) {
+  .content-tab:hover .content-tab-close { opacity: 1; pointer-events: auto; }
+  .content-tab-close:hover { color: var(--text); background: var(--fill-hover); }
+}
+@media (prefers-reduced-motion: reduce) { .content-tab, .content-tab-close { transition: none; } }
+.content-actions { flex: 0 0 auto; margin-left: auto; display: flex; align-items: center; gap: var(--space-1); }
+.content-action { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius-md); color: var(--text-faint); }
 @media (hover: hover) { .content-action:hover { color: var(--text); background: var(--fill-hover); } }
+.content-action[aria-expanded="true"] { color: var(--text); background: var(--fill-hover); }
 
 .content-url-entry { flex: 0 0 auto; padding: var(--space-2) var(--space-3); background: var(--surface-1); border-bottom: 1px solid var(--border); }
 .content-url-form { display: flex; align-items: center; gap: var(--space-2); }
@@ -1666,9 +1689,9 @@ button.attachment-file { cursor: pointer; }
   .approval-actions .btn { flex: 1 1 auto; }
   /* the content sheet: the same panel, full height and touch-sized */
   .content-head { gap: var(--space-1); padding: 0 var(--space-2) 0 var(--space-3); }
-  .content-tab { max-width: 10rem; height: var(--tap); }
-  .content-tab-btn { height: var(--tap); padding: 0 var(--space-2); }
-  .content-tab-close { width: 36px; height: var(--tap); }
+  .content-tab { --tab-close-w: 40px; max-width: 10rem; height: var(--tap); }
+  .content-tab-home { --tab-close-w: 12px; }
+  .content-tab-close { right: 2px; width: 36px; height: var(--tap); border-radius: var(--radius-md); }
   .content-action { width: var(--tap); height: var(--tap); }
   .content-url-input { height: 40px; font-size: 16px; }
   .content-doc { padding: var(--space-4); }

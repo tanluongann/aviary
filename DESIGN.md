@@ -452,8 +452,15 @@ across reloads. A URL that names a closed tab falls back to home; a URL naming a
 or selects it.
 
 The content panel is for documents, not navigation. A pushed HTML payload, a website, a picture, a
-video, a PDF, a Markdown or text file each becomes a tab; the tab strip is horizontal, the active tab is
-filled, and only the active document is mounted — a hidden dashboard does not keep running behind the
+video, a PDF, a Markdown or text file each becomes a tab; the tab strip is horizontal and uses the
+standard document-tab shape (2026-12-29): 32 px pills with a 16 px glyph and a 14 px medium title, a
+filled active tab with a soft shadow, and the close control shown only on the active, hovered or focused
+tab. Tabs size to their title up to one fixed ceiling (selecting a tab never changes the strip's widths),
+a long title fades at its right edge, the strip scrolls with a fade at whichever side has more tabs
+behind it, and `+` sits beside the strip. A tab closes on its X, by middle-click, or from its context menu
+(**Close**, **Close other tabs**, **Close all tabs** — home is never closable). `+` opens the URL field;
+Escape leaves the field (focus returns to `+`) instead of closing the panel. Only the active document
+is mounted — a hidden dashboard does not keep running behind the
 conversation. A clip plays in the panel's own `<video>` with controls and an *open original* caption; a
 PDF renders in the browser's built-in viewer inside a framed document with the same way out; a clip that
 cannot decode falls back to the file card. The

@@ -68,6 +68,7 @@ import {
   activateTab,
   addTabQuietly,
   closeTab,
+  closeTabs,
   fileKind,
   mergeArtifacts,
   openTab,
@@ -2345,6 +2346,22 @@ export function App({
     [activeScope, markPush],
   );
 
+  /** Close several document tabs from the tab context menu as one history entry. */
+  const closeContentTabs = useCallback(
+    (ids: string[]) => {
+      if (!activeScope || ids.length === 0) return;
+      markPush();
+      claimedContent.current.add(activeScope);
+      setPendingTabId(undefined);
+      setContentBySession((prev) => {
+        const current = prev[activeScope] ?? EMPTY_CONTENT;
+        const next = closeTabs(current, ids);
+        return next === current ? prev : { ...prev, [activeScope]: next };
+      });
+    },
+    [activeScope, markPush],
+  );
+
   // the header toggle is where focus returns after the panel closes
   useEffect(() => {
     if (panelOpen || !wantContentFocus.current) return;
@@ -4614,6 +4631,7 @@ export function App({
           motion={panelMotion.phase}
           onActivate={activateContent}
           onCloseTab={closeContentTab}
+          onCloseTabs={closeContentTabs}
           onOpen={openContent}
           onClose={closeContent}
           onResize={resizePanel}

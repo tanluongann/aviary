@@ -142,6 +142,8 @@
   --radius-pill: 999px;
   --focus-ring: 0 0 0 2px var(--surface-0), 0 0 0 4px var(--accent);
   --shadow-pop: 0 8px 24px -6px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.35);
+  /* the active content tab is a filled pill: one faint lip under it lifts it off the header band */
+  --shadow-tab: 0 1px 2px -1px rgb(0 0 0 / 0.28);
   /* the leading edge of a pane pushed over another on a phone (detail over tree, sheet over chat) */
   --shadow-push: -18px 0 40px -22px rgb(0 0 0 / 0.62);
 
@@ -214,6 +216,7 @@
 
   --focus-ring: 0 0 0 2px var(--surface-0), 0 0 0 4px var(--accent);
   --shadow-pop: 0 8px 24px -8px rgb(20 22 24 / 0.18), 0 2px 6px rgb(20 22 24 / 0.10);
+  --shadow-tab: 0 1px 2px -1px rgb(20 22 24 / 0.10);
   --shadow-drawer: 24px 0 48px -24px rgb(20 22 24 / 0.18);
   --shadow-push: -18px 0 40px -22px rgb(20 22 24 / 0.18);
 }

@@ -2,6 +2,7 @@
 // tab, a website gets a sandbox of its own, a message link opens beside the conversation, and on a
 // phone the same panel is a sheet the back gesture closes.
 
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -102,6 +103,96 @@ describe("ContentPanel — a document surface with tabs", () => {
     active.focus();
     await userEvent.keyboard("{ArrowRight}");
     expect(onActivate).toHaveBeenCalledWith(url.id);
+  });
+
+  it("middle-clicks a document closed", () => {
+    const onCloseTab = vi.fn();
+    showPanel({ onCloseTab });
+    const tab = screen.getByRole("tab", { name: /Alert mix/ });
+    fireEvent(tab, new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+    expect(onCloseTab).toHaveBeenCalledWith(html.id);
+    fireEvent(tab, new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 0 }));
+    expect(onCloseTab).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands focus to the neighbour when the active tab closes", async () => {
+    function Harness() {
+      const [state, setState] = useState({ tabs: [html, url], activeId: html.id });
+      return (
+        <ContentPanel
+          tabs={state.tabs}
+          activeId={state.activeId}
+          {...panelProps()}
+          onCloseTab={(id) => {
+            const index = state.tabs.findIndex((tab) => tab.id === id);
+            const tabs = state.tabs.filter((tab) => tab.id !== id);
+            setState({
+              tabs,
+              activeId: state.activeId === id ? (tabs[index] ?? tabs[index - 1])?.id : state.activeId,
+            });
+          }}
+        />
+      );
+    }
+    render(<Harness />);
+    await userEvent.click(screen.getByTestId(`content-tab-close-${html.id}`));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tab", { name: /Grafana/ })));
+  });
+
+  it("offers close, close other tabs and close all tabs on a tab's context menu", async () => {
+    const onCloseTab = vi.fn();
+    const onCloseTabs = vi.fn();
+    showPanel({ onCloseTab, onCloseTabs });
+    const tab = () => screen.getByRole("tab", { name: /Alert mix/ });
+
+    fireEvent.contextMenu(tab());
+    expect(screen.getByTestId("content-tab-menu-close")).toHaveTextContent("Close");
+    await userEvent.click(screen.getByTestId("content-tab-menu-close-others"));
+    expect(onCloseTabs).toHaveBeenCalledWith([url.id]);
+
+    fireEvent.contextMenu(tab());
+    await userEvent.click(screen.getByTestId("content-tab-menu-close-all"));
+    expect(onCloseTabs).toHaveBeenLastCalledWith([html.id, url.id]);
+
+    fireEvent.contextMenu(tab());
+    await userEvent.click(screen.getByTestId("content-tab-menu-close"));
+    expect(onCloseTab).toHaveBeenCalledWith(html.id);
+  });
+
+  it("falls back to closing tabs one by one when no batch close is provided", async () => {
+    const onCloseTab = vi.fn();
+    showPanel({ onCloseTab });
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /Alert mix/ }));
+    await userEvent.click(screen.getByTestId("content-tab-menu-close-all"));
+    expect(onCloseTab).toHaveBeenCalledWith(html.id);
+    expect(onCloseTab).toHaveBeenCalledWith(url.id);
+  });
+
+  it("Escape leaves the URL field instead of closing the panel", async () => {
+    const onClose = vi.fn();
+    render(<ContentPanel tabs={[html]} activeId={html.id} {...panelProps()} docked={false} onClose={onClose} />);
+    await userEvent.click(screen.getByTestId("content-url-open"));
+    const input = screen.getByLabelText("content URL");
+    await userEvent.type(input, "example.com{Escape}");
+    expect(screen.queryByLabelText("content URL")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    // the + gets focus back, so a second Escape closes the sheet
+    expect(document.activeElement).toBe(screen.getByTestId("content-url-open"));
+    await userEvent.click(screen.getByTestId("content-url-open"));
+    await userEvent.type(screen.getByLabelText("content URL"), "{Escape}");
+    expect(document.activeElement).toBe(screen.getByTestId("content-url-open"));
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("draws standard tab pills: 16 px glyphs, a 14 px title and the active pill", () => {
+    showPanel();
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs).toHaveLength(2);
+    for (const tab of tabs) expect(tab.querySelector("svg")).toHaveAttribute("width", "16");
+    expect(tabs[0].querySelector(".content-tab-label")).toHaveTextContent("Alert mix");
+    expect(tabs[0].closest(".content-tab")).toHaveClass("is-active");
+    expect(tabs[1].closest(".content-tab")).not.toHaveClass("is-active");
   });
 
   it("opens a typed URL and refuses a scheme that is not a web page", async () => {
@@ -505,6 +596,25 @@ describe("Home — the agent and the session in the panel", () => {
     expect(sheet).toHaveTextContent("the thread");
     expect(sheet).toHaveTextContent("anthropic/claude-opus-4.6");
     expect(sheet).toHaveTextContent("aerie · coral");
+  });
+
+  it("offers close all tabs on the home tab, but home itself cannot be closed", async () => {
+    const onCloseTabs = vi.fn();
+    render(
+      <ContentPanel
+        tabs={[html, url]}
+        title="the thread"
+        {...panelProps()}
+        activeId={html.id}
+        home={home()}
+        onCloseTabs={onCloseTabs}
+      />,
+    );
+    fireEvent.contextMenu(screen.getByTestId("content-tab-home"));
+    expect(screen.queryByTestId("content-tab-menu-close")).toBeNull();
+    expect(screen.queryByTestId("content-tab-menu-close-others")).toBeNull();
+    await userEvent.click(screen.getByTestId("content-tab-menu-close-all"));
+    expect(onCloseTabs).toHaveBeenCalledWith([html.id, url.id]);
   });
 
   it("reads facts in two groups, with a status badge and a quieter provider than the model", () => {

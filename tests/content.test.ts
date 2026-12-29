@@ -16,6 +16,7 @@ import {
   artifactTabId,
   attachmentTabId,
   closeTab,
+  closeTabs,
   contentThemeCss,
   fileKind,
   hasArtifactInput,
@@ -279,6 +280,22 @@ describe("Tab bookkeeping — open, activate, close, merge", () => {
     expect(last.tabs).toEqual([]);
     expect(last.activeId).toBeUndefined();
     expect(last.closed).toEqual([second.id, first.id]);
+  });
+
+  it("closes several tabs in one action, keeping the neighbour or home selected", () => {
+    const first = tabFromArtifact(htmlArtifact)!;
+    const second = tabFromArtifact(urlArtifact)!;
+    const third = tabFromUrl("https://example.com")!;
+    const state = [first, second, third].reduce(openTab, EMPTY_CONTENT);
+    expect(state.activeId).toBe(third.id);
+    const kept = closeTabs(state, [third.id, second.id]);
+    expect(kept.tabs.map((tab) => tab.id)).toEqual([first.id]);
+    expect(kept.activeId).toBe(first.id);
+    expect(kept.closed).toEqual([third.id, second.id]);
+    const none = closeTabs(state, [first.id, second.id, third.id]);
+    expect(none.tabs).toEqual([]);
+    expect(none.activeId).toBeUndefined();
+    expect(none.closed).toEqual([first.id, second.id, third.id]);
   });
 
   it("leaves a manual artifact as a home card until the human opens it", () => {
