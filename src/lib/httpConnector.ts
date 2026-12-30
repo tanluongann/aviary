@@ -540,6 +540,14 @@ export class HttpConnector implements Connector {
     return Array.isArray(body.artifacts) ? body.artifacts : [];
   }
 
+  async setSelfSessionClosed(id: string, closed: boolean): Promise<boolean> {
+    const response = await fetch(
+      `${this.base}/self/sessions/${encodeURIComponent(id)}/${closed ? "close" : "unclose"}`,
+      { method: "POST" },
+    );
+    return response.ok;
+  }
+
   async updateNote(id: string, patch: NotePatch): Promise<Note> {
     return HttpConnector.requireNote(await this.noteRequest(`/notes/${encodeURIComponent(id)}`, "PATCH", patch));
   }

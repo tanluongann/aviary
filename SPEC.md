@@ -284,15 +284,18 @@ session contract and client pipeline as conversations through a bridge-owned **s
 - **Shape:** a canonical `Session` with `surface: "aviary"`, `acceptsTurns: true`, `origin: "session"`,
   `sender` and `recipient` both `{kind: "human", id: owner.id, name?}`, items `role: "user"` carrying
   the owner as `sender` plus optional `attachments` (voice messages, images and files; HTML files also
-  become sandboxed `html` artifacts), `tags?`, `artifacts?`, and shelf hints `preview?`/`entryCount`.
+  become sandboxed `html` artifacts), `tags?`, `artifacts?`, `closed?`, and shelf hints
+  `preview?`/`entryCount`.
   The bridge generates ids (`note_…`, `entry_…`, `att_…`) and all timestamps. An untitled note takes
   its title from its first text item or first attachment ("Voice note", the file name); a rename wins,
   clearing restores it.
 - **Contract:** `GET /api/self/sessions[?since]` lists rows (incremental by `updatedAt`),
   `POST /api/self/sessions` creates an empty note, `GET /api/self/sessions/:id` returns the detail,
   `POST /api/self/sessions/:id/messages` appends one item (text, voice and/or files in the same wire
-  shape as a session message), and `GET /api/self/sessions/:id/artifacts[/:artifactId]` serves the
-  full HTML or attachment bytes. Rename, tags, delete and stored attachment URLs stay on
+  shape as a session message), `POST /api/self/sessions/:id/close` and `/unclose` set the same
+  `closed` visibility flag a chat has (persisted on the note, reversible, never a deletion, not moving
+  `updatedAt`), and `GET /api/self/sessions/:id/artifacts[/:artifactId]` serves the full HTML or
+  attachment bytes. Rename, tags, delete and stored attachment URLs stay on
   `/api/notes/:id` (`PATCH`/`DELETE`, `/attachments/…`, `/artifacts/…`), which also keeps older
   clients working against one shared store.
 - **Storage:** the bridge owns `data/notes.json` (or `AVIARY_NOTES`), keyed by principal id, written
@@ -320,9 +323,15 @@ session contract and client pipeline as conversations through a bridge-owned **s
   (`?note=<id>&panel=1&tab=…`, §5.10) with the person in the hero, title rename, editable tags,
   conversation colour, files/artifacts and deletion. Voice/transcript composer modes and file
   attachments work as in a chat, entries render as the person's Markdown lines, and the command
-  palette lists notes in the sessions group (`you · time`). It is excluded from probes,
-  read marks, unread, attention, badges, notifications, pins, close/archive, agent pages and the
-  user page's session list; it has no agent replies, harness actions, turn status or close/archive.
+  palette lists notes in the sessions group (`you · time`). It pins and closes through the same UI and
+  state as any session: the rail row carries the same hover pin and close actions (and the private lock
+  for sensitive notes), a pinned note sits on the shared pinned shelf with the owner's avatar, closed
+  notes leave the open notes group behind a `closed (N)` switch (with the closed chip and the same
+  reopen action), the content home carries the same close/unclose control (`session-close-toggle`),
+  and the closed flag is the session `closed?` stored on the note by the bridge. It is excluded from
+  probes, read marks, unread, attention, badges, notifications, agent pages and the user page's
+  session list; it has no agent replies, harness actions or turn status; deleting a note stays a
+  separate confirmed note action.
   The bottom footer stays the account and settings block. The group's open state and the last opened
   note are per-user preferences (`notes`); the note bodies never are. The user row's more action opens
   the person's own page (`?view=you`, §5.10): the agent page's two-column frame for a human — avatar,
@@ -1318,6 +1327,7 @@ A2A/communication hub log is channel state, not a harness transcript).
 
 | date | decision | why |
 |---|---|---|
+| 2026-12-31 | **Notes to self pin and close exactly like sessions.** The notes store persists a `closed` flag (`POST /api/self/sessions/:id/close` / `unclose`) projected on the same session shape; the client uses one `pinnedSessions` shelf (canonical scope `note:notes|<id>`), the same `SessionRow`/`PinnedSessionRow` pin and close controls, the same closed chip and `closed (N)` filter, the same content-home close/unclose control, and the rail rows carry the same sensitive lock badge as chat rows. | Feedback: *"We should treat these as regular sessions between me and me, right? Why special treatment?"* / *"Even UI/UX should be shared we don't want special closing buttons, special row component.... Like now the special left panel rown won't show intimate flag on the icon"* — the bridge already owns note persistence, so visibility and pinning need no separate surface; only agent-backed state (status, model, approvals, unread) is absent |
 | 2026-12-31 | **An agent's voice is its own file: read-aloud and calls sound like the agent.** Both plugins answer `GET /voice` from the agent's home (`voice.json` / `aviary-voice.json`: `{voiceId, modelId?}`), the bridge normalises it onto `Agent.voice`, and the window passes it to `/api/speech/tts`; a requested voice wins over `ELEVENLABS_CALL_VOICE_ID` for calls and over the person's read-aloud default, and the optional `modelId` overrides the read-aloud/call model. | Feedback: *"let each agent configure its voice id, so a call with me sounds like me (Hope, eleven_v4 — your A/B winner), not a shared system voice"* — calls were bridge-wide by design; an agent-owned file follows the theme/tags pattern |
 | 2026-12-31 | **A shared artifact travels as an `artifact` part, not raw files.** `aviary send\|reply --artifact <path>` snapshots a workspace HTML artifact (≤ 256 KiB) into the object store through the runtime upload ticket and sends `{type: "artifact", objectId, artifactId, sessionId?, title, …}`; the hub validates/signs it like a file part, the peer's plugin downloads it into its inbox (`artifact: <title>`), and the person's window opens it as an HTML attachment in the content panel's sandbox. | Feedback: *"sharing with willow worked but shipped two files; a hub message should carry an artifact reference the peer's client renders"* |
 | 2026-12-31 | **Schedules appear in the conversation where they deliver.** A compact strip above the transcript shows the schedules bound to the session's `sessionId` — next fire, cadence, last delivery — with an explicit amber `no next fire` for active-but-unarmed rows and `no delivery yet`; aerie binds agent-level schedules to the conscious session, DSH already binds per session. | Feedback: *"surface next-fire + last delivery where the conversation lives, so 'active ≠ can fire' is visible to you, not just to me"* |

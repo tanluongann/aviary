@@ -2412,9 +2412,9 @@ export function App({
     },
     [userId],
   );
-  const togglePinnedSession = useCallback(
-    (targetAgentId: string, targetRuntimeId: string, targetSessionId: string) => {
-      const scope = readKey(targetAgentId, targetRuntimeId, targetSessionId);
+  /** Pins are one per-user shelf keyed by the session scope, whether a chat or a note. */
+  const togglePinnedScope = useCallback(
+    (scope: string) => {
       setPinnedSessions((prev) => {
         const next = prev.includes(scope)
           ? prev.filter((item) => item !== scope)
@@ -2424,6 +2424,18 @@ export function App({
       });
     },
     [userId],
+  );
+  const togglePinnedSession = useCallback(
+    (targetAgentId: string, targetRuntimeId: string, targetSessionId: string) => {
+      togglePinnedScope(readKey(targetAgentId, targetRuntimeId, targetSessionId));
+    },
+    [togglePinnedScope],
+  );
+  const togglePinnedNote = useCallback(
+    (id: string) => {
+      togglePinnedScope(noteScope(id));
+    },
+    [togglePinnedScope],
   );
 
   /** An acknowledged failed turn is gone from every alert surface; the raw error stays in `details`. */
@@ -2576,13 +2588,18 @@ export function App({
         }
       }
     }
+    for (const session of visibleNoteSessions) {
+      if (isClosedSession(session)) continue;
+      const scope = noteScope(session.id);
+      if (!byScope.has(scope)) byScope.set(scope, { scope, session });
+    }
     const out: PinnedSessionEntry[] = [];
     for (const scope of pinnedSessions) {
       const entry = byScope.get(scope);
       if (entry) out.push(entry);
     }
     return out;
-  }, [pinnedSessions, visibleAgents, visibleByRuntimeWithProgress]);
+  }, [pinnedSessions, visibleAgents, visibleByRuntimeWithProgress, visibleNoteSessions]);
 
   // What each chat shows (SPEC §5.2): fresh when it moved since the human looked, with the number of
   // agent lines its transcript holds past the line they saw. The chat that is open, in a window in
@@ -4292,6 +4309,33 @@ export function App({
     },
     [agentId, runtimeId, sessionId, toggleSessionClosed],
   );
+  // A note closes the same way a chat does: one visibility flag, persisted by the bridge and
+  // reflected in this window's tree at once. It is reversible and never a deletion.
+  const toggleNoteClosed = useCallback(
+    async (targetNoteId: string, closed: boolean): Promise<boolean> => {
+      if (!targetNoteId || !connector.setSelfSessionClosed) return false;
+      const ok = await connector.setSelfSessionClosed(targetNoteId, closed);
+      if (!ok) return false;
+      const targetScope = noteScope(targetNoteId);
+      appliedList.current[NOTE_RUNTIME_KEY] = ++listSequence.current;
+      appliedTranscript.current[targetScope] = ++transcriptSequence.current;
+      setByRuntime((prev) => {
+        const list = prev[NOTE_RUNTIME_KEY];
+        if (!list?.some((session) => session.id === targetNoteId)) return prev;
+        return {
+          ...prev,
+          [NOTE_RUNTIME_KEY]: list.map((session) =>
+            session.id === targetNoteId ? { ...session, closed } : session,
+          ),
+        };
+      });
+      setDetails((prev) =>
+        prev[targetScope] ? { ...prev, [targetScope]: { ...prev[targetScope], closed } } : prev,
+      );
+      return true;
+    },
+    [connector],
+  );
 
   // A session's title is Aviary's own display label over the harness's title: the bridge stores it,
   // and the same update lands on the list row and the open detail so every surface agrees at once.
@@ -4411,6 +4455,8 @@ export function App({
         pinnedScopes={pinnedSessions}
         onTogglePin={togglePinnedSession}
         onToggleClosed={connector.setSessionClosed ? toggleSessionClosed : undefined}
+        onToggleNotePin={togglePinnedNote}
+        onToggleNoteClosed={connector.setSelfSessionClosed ? toggleNoteClosed : undefined}
         notes={visibleNoteSessions}
         notesAvailable={notesAvailable}
         notesOpen={notesOpen}
@@ -4658,6 +4704,9 @@ export function App({
                     artifacts: noteSession.artifacts,
                     onOpenArtifact: openArtifact,
                     onOpenAgent: () => openUserPage(),
+                    onSetClosed: connector.setSelfSessionClosed
+                      ? (closed: boolean) => toggleNoteClosed(noteId, closed)
+                      : undefined,
                     onRename: (title: string) => onRenameNote(noteId, title),
                     onTagsChange: (tags: string[]) => onNoteTags(noteId, tags),
                     onDelete: () => onDeleteNote(noteId),

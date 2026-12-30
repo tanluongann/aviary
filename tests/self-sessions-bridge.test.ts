@@ -265,6 +265,25 @@ describe("notes as self-addressed sessions through the bridge", () => {
       const afterPatch = await call(bridge.base, "GET", `/api/self/sessions/${id}`, luna);
       expect(afterPatch.body).toMatchObject({ title: "Renamed", tags: ["home"], entryCount: 1 });
 
+      // Closing is the same visibility flag a chat has: persisted by the bridge, reversible, and
+      // visible in both the detail and the shelf row.
+      const closedResponse = await call(bridge.base, "POST", `/api/self/sessions/${id}/close`, luna);
+      expect(closedResponse.status).toBe(200);
+      expect(closedResponse.body).toMatchObject({ id, closed: true });
+      expect((await call(bridge.base, "GET", `/api/self/sessions/${id}`, luna)).body.closed).toBe(true);
+      expect(
+        (await call(bridge.base, "GET", "/api/self/sessions", luna)).body.sessions.find((row: any) => row.id === id).closed,
+      ).toBe(true);
+      expect((await call(bridge.base, "POST", `/api/self/sessions/${id}/close`, admin)).status).toBe(404);
+      expect((await call(bridge.base, "GET", `/api/self/sessions/${id}/close`, luna)).status).toBe(405);
+      const reopened = await call(bridge.base, "POST", `/api/self/sessions/${id}/unclose`, luna);
+      expect(reopened.status).toBe(200);
+      expect(reopened.body).not.toHaveProperty("closed");
+      expect((await call(bridge.base, "GET", `/api/self/sessions/${id}`, luna)).body).not.toHaveProperty("closed");
+      expect(
+        (await call(bridge.base, "GET", "/api/self/sessions", luna)).body.sessions.find((row: any) => row.id === id),
+      ).not.toHaveProperty("closed");
+
       // The notes routes remain for old clients and share the same store.
       const legacy = await call(bridge.base, "POST", "/api/notes", luna, {});
       expect(legacy.status).toBe(201);

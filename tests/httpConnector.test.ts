@@ -551,6 +551,24 @@ describe("self sessions (notes to self)", () => {
     stubFetch([200, { id: "note_1" }]);
     await expect(new HttpConnector().createSelfSession?.()).rejects.toThrow("the bridge did not return a session");
   });
+
+  it("closes and reopens a self session through the session route", async () => {
+    const fetchMock = stubFetch([200, { ...note, closed: true }], [200, note], [404, { error: "no such session" }]);
+    const connector = new HttpConnector();
+    await expect(connector.setSelfSessionClosed?.("note_1", true)).resolves.toBe(true);
+    expect(sent(fetchMock.mock.calls[0] as unknown[])).toEqual({
+      url: "/api/self/sessions/note_1/close",
+      method: "POST",
+      body: undefined,
+    });
+    await expect(connector.setSelfSessionClosed?.("note_1", false)).resolves.toBe(true);
+    expect(sent(fetchMock.mock.calls[1] as unknown[])).toEqual({
+      url: "/api/self/sessions/note_1/unclose",
+      method: "POST",
+      body: undefined,
+    });
+    await expect(connector.setSelfSessionClosed?.("note_1", true)).resolves.toBe(false);
+  });
 });
 
 describe("one agent's hub A2A threads", () => {

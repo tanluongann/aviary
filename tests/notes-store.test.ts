@@ -143,6 +143,23 @@ describe("the notes store", () => {
     expect(untagged.tags).toBeUndefined();
   });
 
+  it("closes and reopens a note without deleting it or moving its clock", () => {
+    const note = store.createNote("avery", at(0));
+    store.appendItem("avery", note.id, { text: "Archive me" }, at(1));
+    const before = store.getNote("avery", note.id)!;
+    const closed = store.setNoteClosed("avery", note.id, true);
+    expect(closed.closed).toBe(true);
+    expect(closed.updatedAt).toBe(before.updatedAt);
+    expect(store.getNote("avery", note.id)?.closed).toBe(true);
+    expect(store.listNotes("avery").find((row) => row.id === note.id)).toMatchObject({ closed: true });
+    const reopened = store.setNoteClosed("avery", note.id, false);
+    expect(reopened).not.toHaveProperty("closed");
+    expect(store.getNote("avery", note.id)).not.toHaveProperty("closed");
+    expect(store.listNotes("avery").find((row) => row.id === note.id)).not.toHaveProperty("closed");
+    expect(() => store.setNoteClosed("avery", "note_missing", true)).toThrow(expect.objectContaining({ status: 404 }));
+    expect(() => store.setNoteClosed("blair", note.id, true)).toThrow(expect.objectContaining({ status: 404 }));
+  });
+
   it("stores voice and file attachments as private blobs, turns HTML files into artifacts, and deletes them with the note", () => {
     const note = store.createNote("avery", at(0));
     const saved = store.appendItem(

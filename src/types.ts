@@ -181,7 +181,8 @@ export interface Session {
    * harness has the message and is processing it).
    */
   focusing?: boolean;
-  /** the agent closed this chat in Aviary: hidden from the rail, still on the agent page behind closed */
+  /** closed in Aviary (a chat by its harness, a note by its owner): hidden from the rail's open list,
+   *  still reachable behind the closed filter and reopenable */
   closed?: boolean;
   /** the agent's own tags on this session (e.g. `nsfw`, `intimate`), written through its plugin */
   tags?: string[];
@@ -372,6 +373,8 @@ export interface Note {
   tags?: string[];
   /** HTML documents the person attached to the note (sandboxed in the content panel) */
   artifacts?: Artifact[];
+  /** closed for the rail: hidden from the open list, still kept and reopenable */
+  closed?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -386,6 +389,8 @@ export interface NoteSummary {
   createdAt: string;
   updatedAt: string;
   tags?: string[];
+  /** closed for the rail: hidden from the open list, still kept and reopenable */
+  closed?: boolean;
 }
 
 /** What PATCH /api/notes/:id accepts: a new title and/or a new tag list. */
@@ -827,6 +832,8 @@ export interface Connector {
   sendSelfMessage?(id: string, text: string, audio?: OutgoingAudio, files?: OutgoingFile[]): Promise<Session>;
   /** Full artifact payloads for a self session (the detail carries artifact metadata only). */
   getSelfArtifacts?(id: string): Promise<Artifact[]>;
+  /** Close or reopen a note for Aviary's rail. Visibility, not deletion; resolves false when refused. */
+  setSelfSessionClosed?(id: string, closed: boolean): Promise<boolean>;
   /** Update a note's title and/or tags; an empty title restores the derived one. */
   updateNote?(id: string, patch: NotePatch): Promise<Note>;
   deleteNote?(id: string): Promise<boolean>;

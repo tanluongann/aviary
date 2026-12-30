@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import type { Session } from "../types";
-import { displayTitle, formatWaitingOn, sessionStatusOf } from "../lib/derive";
+import { displayTitle, formatWaitingOn, isClosedSession, sessionStatusOf } from "../lib/derive";
 import type { Unread } from "../lib/unread";
 import { Icon } from "../ui/Icon";
 import { SessionCloseButton } from "./SessionCloseButton";
@@ -67,6 +67,7 @@ export function SessionRow({
   // a session the harness has not named yet (one made a moment ago) says so quietly, in the same words
   const untitled = !session.title?.trim();
   const fresh = unread?.fresh === true;
+  const closed = isClosedSession(session);
   const facts: ReactNode[] = [];
   if (runtimeLabel) facts.push(<span className="rt-kind">{runtimeLabel}</span>);
   if (session.primary) facts.push(<span className="tag tag-primary">main</span>);
@@ -81,6 +82,9 @@ export function SessionRow({
     : session.preview
       ? [<span key="preview" className="row-preview">{session.preview}</span>]
       : [];
+  const rowFacts: ReactNode[] = closed
+    ? [<span key="closed" className="chip chip-muted">closed</span>, ...shownFacts]
+    : shownFacts;
 
   return (
     <li className="session-row-item">
@@ -114,7 +118,7 @@ export function SessionRow({
             </span>
             <SessionTime session={session} now={now} className="row-time" />
             <span className="row-sub">
-              {shownFacts.map((fact, index) => (
+              {rowFacts.map((fact, index) => (
                 <Fragment key={index}>
                   {index > 0 && (
                     <span className="row-dot" aria-hidden="true">

@@ -1838,6 +1838,8 @@ button.attachment-file { cursor: pointer; }
 .rail-self .row-sub { color: var(--text-faint); }
 .rail-list-self { flex: 0 0 auto; padding-bottom: 0; }
 .rail-notes-error { margin: var(--space-1) 0 var(--space-1) 32px; color: var(--danger); font-size: var(--text-xs); line-height: 16px; overflow-wrap: anywhere; }
+.rail-notes-closed { display: flex; align-items: center; margin: var(--space-1) 0 0 32px; padding: var(--space-1) var(--space-2); }
+.rail-notes-closed .switch { gap: var(--space-2); color: var(--text-faint); font-size: var(--text-xs); }
 
 /* the note in the reading pane: the chat's frame with one author and a writing field */
 .note-owner { align-items: center; }

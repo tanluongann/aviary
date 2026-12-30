@@ -2,7 +2,8 @@
 // chat is the transcript; this is the context around it — whose conversation it is, in what session,
 // with what model, harness and context, plus the colour and the files that came out of it. The full
 // owner index is one click away. A note to self is the same document with the signed-in person as the
-// owner: the same hero, session facts, files and colour, plus the note's rename, tags and delete.
+// owner: the same hero, session facts, files, colour and close/unclose, plus the note's rename, tags
+// and delete.
 // Layout: the owner is one line, the session is the lead (title, then a labelled fact grid), and the
 // output is grouped by what it is — tasks, then files — instead of one undifferentiated list.
 // The session title is editable in place (for a note and a chat alike) when `onRename` is supplied:
@@ -65,7 +66,7 @@ export function ContentHome({
   pickedHue?: number;
   inheritedHue?: number;
   onPickTheme?: (hue: number | undefined) => void;
-  /** close/reopen this chat for the rail; absent when the window has no write path */
+  /** close/reopen this session (chat or note) for the rail; absent when the window has no write path */
   onSetClosed?: (closed: boolean) => Promise<boolean>;
   /** the session's documents; a click opens the artifact's tab */
   artifacts?: Artifact[];
@@ -368,79 +369,75 @@ export function ContentHome({
           ) : (
             <h3>{titleLabel}</h3>
           )}
-          {self ? (
-            onDelete && (
-              confirmDelete ? (
-                <span className="note-delete-actions" role="group" aria-label="delete note">
-                  <span className="note-delete-word">Delete this note?</span>
-                  <Button
-                    variant="quiet"
-                    className="note-delete-cancel"
-                    onClick={() => {
-                      setConfirmDelete(false);
-                      setDeleteError(undefined);
-                    }}
-                    testId="note-delete-cancel"
-                  >
-                    cancel
-                  </Button>
-                  <Button
-                    className="note-delete-confirm"
-                    onClick={() => void remove()}
-                    disabled={deleting}
-                    testId="note-delete-confirm"
-                  >
-                    {deleting ? "deleting…" : "delete"}
-                  </Button>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className="content-home-close"
+          {onSetClosed && (
+            <button
+              type="button"
+              className="content-home-close"
+              onClick={toggleClosed}
+              disabled={closing || closeBlocked}
+              title={closeBlocked ? "finish or stop the turn first" : undefined}
+              aria-busy={closing || undefined}
+              data-testid="session-close-toggle"
+            >
+              <Icon name={isClosed ? "plus" : "close"} size={11} />
+              {closing ? "working…" : isClosed ? "unclose" : "Close"}
+            </button>
+          )}
+          {self &&
+            onDelete &&
+            (confirmDelete ? (
+              <span className="note-delete-actions" role="group" aria-label="delete note">
+                <span className="note-delete-word">Delete this note?</span>
+                <Button
+                  variant="quiet"
+                  className="note-delete-cancel"
                   onClick={() => {
-                    setConfirmDelete(true);
+                    setConfirmDelete(false);
                     setDeleteError(undefined);
                   }}
-                  data-testid="note-delete"
+                  testId="note-delete-cancel"
                 >
-                  <Icon name="trash" size={11} />
-                  delete note
-                </button>
-              )
-            )
-          ) : (
-            onSetClosed && (
+                  cancel
+                </Button>
+                <Button
+                  className="note-delete-confirm"
+                  onClick={() => void remove()}
+                  disabled={deleting}
+                  testId="note-delete-confirm"
+                >
+                  {deleting ? "deleting…" : "delete"}
+                </Button>
+              </span>
+            ) : (
               <button
                 type="button"
                 className="content-home-close"
-                onClick={toggleClosed}
-                disabled={closing || closeBlocked}
-                title={closeBlocked ? "finish or stop the turn first" : undefined}
-                aria-busy={closing || undefined}
-                data-testid="session-close-toggle"
+                onClick={() => {
+                  setConfirmDelete(true);
+                  setDeleteError(undefined);
+                }}
+                data-testid="note-delete"
               >
-                <Icon name={isClosed ? "plus" : "close"} size={11} />
-                {closing ? "working…" : isClosed ? "unclose" : "Close"}
+                <Icon name="trash" size={11} />
+                delete note
               </button>
-            )
-          )}
+            ))}
         </div>
         {titleError && (
           <p className="content-home-note overdue" role="alert" data-testid={self ? "note-title-error" : "session-title-error"}>
             {titleError}
           </p>
         )}
-        {self
-          ? deleteError && (
-              <p className="content-home-note overdue" role="alert" data-testid="note-delete-error">
-                {deleteError}
-              </p>
-            )
-          : closeError && (
-              <p className="content-home-note overdue" role="alert">
-                could not {isClosed ? "unclose" : "close"} this session
-              </p>
-            )}
+        {closeError && (
+          <p className="content-home-note overdue" role="alert">
+            could not {isClosed ? "unclose" : "close"} this session
+          </p>
+        )}
+        {self && deleteError && (
+          <p className="content-home-note overdue" role="alert" data-testid="note-delete-error">
+            {deleteError}
+          </p>
+        )}
         <dl className="content-home-facts list-card">
           {self ? (
             <>

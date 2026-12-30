@@ -358,6 +358,16 @@ export class FakeConnector implements Connector {
     return noteToSession(copy(this.noteOf(id)), this.selfOwner());
   }
 
+  /** Closing a note is visibility, not deletion, and reversible — the same as a chat. */
+  async setSelfSessionClosed(id: string, closed: boolean): Promise<boolean> {
+    await this.wait();
+    if (this.noteError) throw new Error(this.noteError);
+    const note = this.noteOf(id);
+    if (closed) note.closed = true;
+    else delete note.closed;
+    return true;
+  }
+
   async sendSelfMessage(id: string, text: string, audio?: OutgoingAudio, files?: OutgoingFile[]): Promise<Session> {
     await this.wait();
     if (this.noteError) throw new Error(this.noteError);

@@ -95,6 +95,7 @@ export function cleanNote(value: unknown): Note | undefined {
     items,
     ...(tags.length ? { tags } : {}),
     ...(artifacts.length ? { artifacts } : {}),
+    ...(note.closed === true ? { closed: true } : {}),
     createdAt,
     updatedAt,
   };
@@ -119,6 +120,7 @@ export function cleanNoteSummary(value: unknown): NoteSummary | undefined {
     createdAt,
     updatedAt,
     ...(tags.length ? { tags } : {}),
+    ...(summary.closed === true ? { closed: true } : {}),
   };
 }
 
@@ -144,6 +146,7 @@ export function summaryOf(note: Note): NoteSummary {
     createdAt: note.createdAt,
     updatedAt: note.updatedAt,
     ...(note.tags?.length ? { tags: note.tags } : {}),
+    ...(note.closed === true ? { closed: true } : {}),
   };
 }
 
@@ -165,6 +168,7 @@ export function noteToSession(note: Note, owner?: SessionParty): Session {
     artifacts: note.artifacts ?? [],
     approvals: [],
     ...(note.tags?.length ? { tags: note.tags } : {}),
+    ...(note.closed === true ? { closed: true } : {}),
     createdAt: note.createdAt,
     updatedAt: note.updatedAt,
     asOf: note.updatedAt,
@@ -187,6 +191,7 @@ export function noteSummaryToSession(summary: NoteSummary, owner?: SessionParty)
     artifacts: [],
     approvals: [],
     ...(summary.tags?.length ? { tags: summary.tags } : {}),
+    ...(summary.closed === true ? { closed: true } : {}),
     createdAt: summary.createdAt,
     updatedAt: summary.updatedAt,
     asOf: summary.updatedAt,
@@ -205,6 +210,7 @@ export function sessionToNoteSummary(session: Session): NoteSummary {
     createdAt: session.createdAt,
     updatedAt: session.updatedAt ?? session.createdAt,
     ...(session.tags?.length ? { tags: session.tags } : {}),
+    ...(session.closed === true ? { closed: true } : {}),
   };
 }
 

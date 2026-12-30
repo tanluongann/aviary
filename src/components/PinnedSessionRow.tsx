@@ -1,5 +1,7 @@
-import type { Agent, Runtime, Session } from "../types";
+import type { Agent, CurrentUser, Runtime, Session } from "../types";
 import { displayTitle, formatWaitingOn, sessionStatusOf } from "../lib/derive";
+import { DEFAULT_USER } from "../lib/identity";
+import { noteTitle } from "../lib/notes";
 import { resolveAvatar } from "../lib/theme";
 import type { Unread } from "../lib/unread";
 import { Avatar } from "../ui/Avatar";
@@ -9,16 +11,18 @@ import { SessionTime } from "./SessionTime";
 import { StatusBadge } from "./StatusBadge";
 import { UnreadMark } from "./UnreadMark";
 
-/** One resolved pinned session: the rail shows its agent's face, title, age and state in a compact row. */
+/** One resolved pinned session: a chat carries its agent face; a note wears the owner's avatar. */
 export interface PinnedSessionEntry {
   scope: string;
-  agent: Agent;
-  runtime: Runtime;
+  /** fleet sessions carry their agent and runtime; a note to self has neither */
+  agent?: Agent;
+  runtime?: Runtime;
   session: Session;
 }
 
 export function PinnedSessionRow({
   entry,
+  user = DEFAULT_USER,
   selected,
   now,
   unread,
@@ -28,6 +32,8 @@ export function PinnedSessionRow({
   onToggleClosed,
 }: {
   entry: PinnedSessionEntry;
+  /** the signed-in person, the face of a pinned note to self */
+  user?: CurrentUser;
   selected: boolean;
   now: Date;
   unread?: Unread;
@@ -39,23 +45,26 @@ export function PinnedSessionRow({
   onToggleClosed?: (closed: boolean) => Promise<boolean>;
 }) {
   const { agent, runtime, session } = entry;
-  const avatar = resolveAvatar(agent);
+  const fleet = Boolean(agent && runtime);
+  const avatar = agent ? resolveAvatar(agent) : undefined;
   const waiting = formatWaitingOn(session.waitingOn, now);
   const state = sessionStatusOf(session, now);
   const failed = Boolean(session.lastError);
   const untitled = !session.title?.trim();
   const fresh = unread?.fresh === true;
-  const title = displayTitle(session.title);
+  const title = agent ? displayTitle(session.title) : noteTitle(session.title);
   // the second line is the one fact a human acts on when there is one; otherwise the session's state
-  const fact = failed ? (
-    <span className="overdue">turn failed</span>
-  ) : session.approvals.length > 0 ? (
-    <span className="attention">needs a decision</span>
-  ) : waiting?.overdue ? (
-    <span className="overdue">{waiting.text}</span>
-  ) : state.label ? (
-    <StatusBadge label={state.label} tone={state.tone} />
-  ) : null;
+  const fact = !fleet
+    ? null
+    : failed ? (
+        <span className="overdue">turn failed</span>
+      ) : session.approvals.length > 0 ? (
+        <span className="attention">needs a decision</span>
+      ) : waiting?.overdue ? (
+        <span className="overdue">{waiting.text}</span>
+      ) : state.label ? (
+        <StatusBadge label={state.label} tone={state.tone} />
+      ) : null;
 
   return (
     <li className="rail-pinned-item">
@@ -68,16 +77,28 @@ export function PinnedSessionRow({
           onClick={onSelect}
         >
           <span className="avatar-wrap pinned-avatar">
-            <Avatar
-              name={agent.name}
-              seed={agent.id}
-              hue={avatar.hue}
-              initials={avatar.initials}
-              image={avatar.image}
-              aura={Boolean(privateLabel)}
-              testId={`pinned-avatar-${agent.id}`}
-            />
-            <span className={`presence ${runtime.reachable ? "dot-on" : "dot-off"}`} aria-hidden="true" />
+            {agent && runtime ? (
+              <>
+                <Avatar
+                  name={agent.name}
+                  seed={agent.id}
+                  hue={avatar?.hue}
+                  initials={avatar?.initials}
+                  image={avatar?.image}
+                  aura={Boolean(privateLabel)}
+                  testId={`pinned-avatar-${agent.id}`}
+                />
+                <span className={`presence ${runtime.reachable ? "dot-on" : "dot-off"}`} aria-hidden="true" />
+              </>
+            ) : (
+              <Avatar
+                name={user.name}
+                seed={user.id}
+                image={user.avatar}
+                aura={Boolean(privateLabel)}
+                testId={`pinned-avatar-${user.id}`}
+              />
+            )}
           </span>
           <span className="pinned-body">
             <span className="pinned-title-line">
@@ -89,7 +110,7 @@ export function PinnedSessionRow({
               <SessionTime session={session} now={now} className="pinned-time" />
             </span>
             <span className="pinned-meta">
-              <span className="pinned-agent">{agent.name}</span>
+              <span className="pinned-agent">{agent && runtime ? agent.name : "notes to self"}</span>
               {fact && (
                 <>
                   <span className="row-dot" aria-hidden="true">

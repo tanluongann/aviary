@@ -515,7 +515,8 @@ describe("notes to self", () => {
       tags: ["nsfw"],
     });
     renderApp(connector);
-    await openNotesGroup();
+    const privatePanel = await openNotesGroup();
+    expect(await within(privatePanel).findByTestId("session-private-note_secret")).toBeInTheDocument();
     await userEvent.click(await screen.findByTestId("session-note_secret"));
     const detail = await screen.findByTestId("session-detail");
     expect(within(detail).getByTestId("session-sensitive-tag")).toHaveTextContent("nsfw");
@@ -523,6 +524,66 @@ describe("notes to self", () => {
     await waitFor(() => expect(within(detail).queryByTestId("session-sensitive-tag")).toBeNull());
     const overrides = JSON.parse(window.localStorage.getItem("aviary.user.avery.sessionSensitivity") ?? "{}");
     expect(overrides["note:notes|note_secret"]).toBe(false);
+  });
+
+  it("pins a note into the shelf and opens and unpins it from there", async () => {
+    const connector = new FakeConnector();
+    seedNote(connector, { id: "note_pin", title: "Pinned note", items: [noteItem("e1", "pin me")] });
+    renderApp(connector);
+    const panel = await openNotesGroup();
+    const pin = await within(panel).findByTestId("session-pin-note_pin");
+    expect(pin).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(pin);
+    const shelf = await screen.findByTestId("rail-pinned");
+    const pinned = within(shelf).getByTestId("pinned-session-note_pin");
+    expect(pinned).toHaveTextContent("Pinned note");
+    expect(pinned).toHaveTextContent("notes to self");
+    expect(within(shelf).getByTestId("pinned-avatar-avery")).toBeInTheDocument();
+    expect(within(panel).getByTestId("session-pin-note_pin")).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(pinned);
+    expect(await screen.findByTestId("session-detail")).toHaveClass("note-detail");
+    await userEvent.click(within(shelf).getByTestId("pinned-unpin-note_pin"));
+    await waitFor(() => expect(screen.queryByTestId("rail-pinned")).toBeNull());
+  });
+
+  it("closes a note from the rail, keeps it behind the closed filter, and reopens it", async () => {
+    const connector = new FakeConnector();
+    seedNote(connector, { id: "note_open", title: "Open note", items: [noteItem("e1", "hello")], updatedAt: at(1) });
+    seedNote(connector, { id: "note_done", title: "Done note", items: [noteItem("e2", "done")], updatedAt: at(5) });
+    renderApp(connector);
+    const panel = await openNotesGroup();
+    await userEvent.click(await within(panel).findByTestId("session-close-note_done"));
+    await waitFor(() => expect(connector.notes.find((note) => note.id === "note_done")?.closed).toBe(true));
+    await waitFor(() => expect(within(panel).queryByTestId("session-note_done")).toBeNull());
+    expect(within(panel).getByTestId("session-note_open")).toBeInTheDocument();
+    const toggle = await within(panel).findByTestId("notes-closed");
+    expect(toggle.closest("label")).toHaveTextContent("closed (1)");
+    await userEvent.click(toggle);
+    const closedRow = await within(panel).findByTestId("session-note_done");
+    expect(closedRow).toHaveTextContent("closed");
+    await userEvent.click(within(panel).getByTestId("session-close-note_done"));
+    await waitFor(() => expect(connector.notes.find((note) => note.id === "note_done")?.closed).toBeUndefined());
+    await waitFor(() => expect(within(panel).queryByTestId("notes-closed")).toBeNull());
+    expect(within(panel).getByTestId("session-note_done")).toBeInTheDocument();
+  });
+
+  it("closes and reopens a note from its content home while delete stays available", async () => {
+    const connector = new FakeConnector();
+    seedNote(connector, { id: "note_home", title: "Home note", items: [noteItem("e1", "text")] });
+    renderApp(connector);
+    await openNotesGroup();
+    await userEvent.click(await screen.findByTestId("session-note_home"));
+    await screen.findByTestId("session-detail");
+    await userEvent.click(screen.getByTestId("content-toggle"));
+    const home = await screen.findByTestId("content-home");
+    expect(within(home).getByTestId("note-delete")).toBeInTheDocument();
+    await userEvent.click(within(home).getByTestId("session-close-toggle"));
+    await waitFor(() => expect(connector.notes[0].closed).toBe(true));
+    await waitFor(() => expect(within(home).getByTestId("session-close-toggle")).toHaveTextContent("unclose"));
+    expect(within(home).getByTestId("note-delete")).toBeInTheDocument();
+    await userEvent.click(within(home).getByTestId("session-close-toggle"));
+    await waitFor(() => expect(connector.notes[0].closed).toBeUndefined());
+    await waitFor(() => expect(within(home).getByTestId("session-close-toggle")).toHaveTextContent("Close"));
   });
 });
 

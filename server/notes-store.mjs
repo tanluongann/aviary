@@ -194,6 +194,7 @@ const cleanNote = (value) => {
     items,
     ...(tags.length ? { tags } : {}),
     ...(artifacts.length ? { artifacts } : {}),
+    ...(value.closed === true ? { closed: true } : {}),
     createdAt,
     updatedAt,
   };
@@ -268,6 +269,7 @@ export const summaryOf = (note) => {
     createdAt: note.createdAt,
     updatedAt: note.updatedAt,
     ...(note.tags?.length ? { tags: note.tags } : {}),
+    ...(note.closed === true ? { closed: true } : {}),
   };
 };
 
@@ -493,6 +495,16 @@ export function updateNote(userId, id, patch, now) {
       else delete note.tags;
     }
     note.updatedAt = isoAt(now);
+    return clone(note);
+  });
+}
+
+/** Close or reopen a note for Aviary's rail: visibility, not deletion, and reversible. */
+export function setNoteClosed(userId, id, closed) {
+  return withNotes(userId, (notes) => {
+    const note = notes[findIndex(notes, id)];
+    if (closed) note.closed = true;
+    else delete note.closed;
     return clone(note);
   });
 }

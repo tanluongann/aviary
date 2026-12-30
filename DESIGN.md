@@ -165,10 +165,14 @@ avatar, name, role, then the command search, settings and the scheme toggle. Whe
 notes, the tree opens with the signed-in person as its own group: the same 48 px row wearing the user's
 avatar, their name, a `notes to self` meta (with the note count), a `+` for a new note, a `…` for the
 person's page and a caret; a click opens their note rows underneath (six, then "N more") using the
-standard session row and tree guide — no separate note row component or glyph. It is the owner's group,
+standard session row and tree guide — no separate note row component or glyph, and the same hover pin
+and close actions, private lock and pinned state a chat row has. Closed notes leave the open list and
+sit behind the same `closed (N)` switch an agent page uses. It is the owner's group,
 not an agent group: no presence dot, status, unread or attention marks, and the row's meta line is the
 newest entry excerpt. Each note is a self-addressed session (sender = recipient = the signed-in user)
 loaded through the same session list/detail/outbox pipeline as a chat under the `note:notes` source.
+Pinned notes share the pinned shelf (owner avatar, `notes to self`), and the bridge persists the same
+`closed` flag for them.
 The bottom footer is unchanged and stays the account block — the avatar there is for account/settings
 (click or gear) and the private/public double-click; notes never hang off it. A bridge without the notes
 routes shows no notes group. The rail's collapse toggle
@@ -743,8 +747,9 @@ the panel.
 The composer is the chat's own, with files and voice enabled: Enter sends and Shift+Enter is a line
 break; the mic records a voice message (hold to speak), dictates words into the field, or does both;
 files are picked, pasted or dropped onto the pane; a refused line stays marked "not delivered" with
-resend and cancel; drafts are kept locally per note scope. A note still has no agent reply and no
-close/archive, and never appears on agent pages, unread, attention, badges, notifications or the agent
+resend and cancel; drafts are kept locally per note scope. A note pins and closes through the same
+controls as a chat (rail row hover, pinned shelf, content-home close/unclose); it has no agent reply or
+turn status, and never appears on agent pages, unread, attention, badges, notifications or the agent
 tree.
 
 The right content panel is the standard panel over the note's own scope: the header panel toggle, tabs

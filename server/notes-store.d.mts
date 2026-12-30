@@ -31,6 +31,7 @@ export interface StoredNote {
   items: StoredNoteItem[];
   tags?: string[];
   artifacts?: StoredNoteArtifact[];
+  closed?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -43,6 +44,7 @@ export interface StoredNoteSummary {
   createdAt: string;
   updatedAt: string;
   tags?: string[];
+  closed?: boolean;
 }
 
 export interface NoteMessageInput {
@@ -95,6 +97,7 @@ export function updateNote(
   patch: NotePatch,
   now?: number | string | Date,
 ): StoredNote;
+export function setNoteClosed(userId: string, id: string, closed: boolean): StoredNote;
 export function deleteNote(userId: string, id: string): boolean;
 export function removeUserNotes(userId: string): boolean;
 export function readAttachment(userId: string, noteId: string, attachmentId: string): NoteFile | undefined;

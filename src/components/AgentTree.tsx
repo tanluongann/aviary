@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import type { Agent, CurrentUser, Runtime, Session } from "../types";
-import { agentStatus, sortSessions } from "../lib/derive";
+import { agentStatus, isClosedSession, sortSessions } from "../lib/derive";
+import { noteScope } from "../lib/notes";
 import { readKey, type Unread } from "../lib/unread";
 import { DEFAULT_USER } from "../lib/identity";
 import { resolveAvatar, type Scheme } from "../lib/theme";
 import { Avatar } from "../ui/Avatar";
 import { Icon } from "../ui/Icon";
 import { IconButton } from "../ui/primitives";
+import { Switch } from "../ui/Switch";
 import { SessionRow } from "./SessionRow";
 import { PinnedSessionRow, type PinnedSessionEntry } from "./PinnedSessionRow";
 import { RuntimeMeta } from "./AgentIdentity";
@@ -163,6 +165,8 @@ export function AgentTree({
   pinnedScopes,
   onTogglePin,
   onToggleClosed,
+  onToggleNotePin,
+  onToggleNoteClosed,
   showLabel = true,
   collapsed = false,
   topStrip = false,
@@ -229,6 +233,10 @@ export function AgentTree({
   onTogglePin?: (agentId: string, runtimeId: string, sessionId: string) => void;
   /** close or reopen a session from the rail's rows and its pinned shelf */
   onToggleClosed?: (agentId: string, runtimeId: string, sessionId: string, closed: boolean) => Promise<boolean>;
+  /** pin or unpin a note to self from the rail's notes group and its pinned shelf */
+  onToggleNotePin?: (noteId: string) => void;
+  /** close or reopen a note to self from the notes group and its pinned shelf */
+  onToggleNoteClosed?: (noteId: string, closed: boolean) => Promise<boolean>;
   showLabel?: boolean;
   /** avatar-only strip: the rail shows agents, never session rows */
   collapsed?: boolean;
@@ -267,6 +275,8 @@ export function AgentTree({
   const [waking] = useState(() => wakingNames());
   /** the notes-to-self group shows six rows before it offers the rest, like an agent's sessions */
   const [showAllNotes, setShowAllNotes] = useState(false);
+  /** closed notes stay off the rail's open list until the closed filter is switched on, like a chat */
+  const [showClosedNotes, setShowClosedNotes] = useState(false);
   /** the notes group in the list is the signed-in person's own shelf; the footer stays account/settings */
   const notesMode = Boolean(notesAvailable && onToggleNotes);
   /** single-click on the bottom user avatar waits briefly so a double-click can toggle privacy instead */
@@ -303,8 +313,14 @@ export function AgentTree({
     </span>
   );
   const noteList = notes ?? [];
-  const shownNotes = showAllNotes ? noteList : noteList.slice(0, VISIBLE);
-  const hiddenNotes = noteList.length - shownNotes.length;
+  const openNotes = noteList.filter((note) => !isClosedSession(note));
+  const closedNoteCount = noteList.length - openNotes.length;
+  const listedNotes = showClosedNotes ? noteList : openNotes;
+  const shownNotes = showAllNotes ? listedNotes : listedNotes.slice(0, VISIBLE);
+  const hiddenNotes = listedNotes.length - shownNotes.length;
+  useEffect(() => {
+    if (closedNoteCount === 0 && showClosedNotes) setShowClosedNotes(false);
+  }, [closedNoteCount, showClosedNotes]);
   const activeNote =
     hoveredSession && shownNotes.some((note) => note.id === hoveredSession)
       ? hoveredSession
@@ -326,7 +342,7 @@ export function AgentTree({
         onClick={() => {
           onExpand?.();
           if (!notesOpen) onToggleNotes?.();
-          const first = noteList[0];
+          const first = openNotes[0];
           if (!selectedNote && first) onSelectNote?.(first.id);
         }}
       >
@@ -432,6 +448,10 @@ export function AgentTree({
                 no notes yet
               </p>
             )
+          ) : shownNotes.length === 0 ? (
+            <p className="empty tree-empty" data-testid="no-open-notes">
+              no open notes
+            </p>
           ) : (
             <ul className="session-list" aria-label="notes to self">
               {shownNotes.map((note, index) => (
@@ -441,6 +461,12 @@ export function AgentTree({
                   selected={note.id === selectedNote}
                   thread={index === activeNoteIndex ? "to" : index < activeNoteIndex ? "through" : undefined}
                   onHover={setHoveredSession}
+                  privateLabel={sensitiveSessions?.[noteScope(note.id)]}
+                  pinned={pinnedSet.has(noteScope(note.id))}
+                  onTogglePin={onToggleNotePin ? () => onToggleNotePin(note.id) : undefined}
+                  onToggleClosed={
+                    onToggleNoteClosed ? (closed) => onToggleNoteClosed(note.id, closed) : undefined
+                  }
                   untitledLabel="Untitled note"
                   onSelect={() => onSelectNote?.(note.id)}
                   now={now}
@@ -452,6 +478,18 @@ export function AgentTree({
             <button type="button" className="tree-more" onClick={() => setShowAllNotes(true)}>
               {hiddenNotes} more
             </button>
+          )}
+          {closedNoteCount > 0 && (
+            <div className="rail-notes-closed">
+              <Switch
+                className="agent-closed"
+                checked={showClosedNotes}
+                onChange={setShowClosedNotes}
+                testId="notes-closed"
+              >
+                closed ({closedNoteCount})
+              </Switch>
+            </div>
           )}
         </div>
       </RailCollapse>
@@ -584,25 +622,46 @@ export function AgentTree({
             <span>pinned</span>
           </p>
           <ul className="rail-pinned-list">
-            {pinnedEntries.map((entry) => (
-              <PinnedSessionRow
-                key={entry.scope}
-                entry={entry}
-                selected={selectedAgent === entry.agent.id && selectedSession === entry.session.id}
-                now={now}
-                unread={sessionUnread?.[entry.scope]}
-                privateLabel={sensitiveSessions?.[entry.scope]}
-                onSelect={() => onSelect(entry.agent.id, entry.runtime.id, entry.session.id)}
-                onTogglePin={
-                  onTogglePin ? () => onTogglePin(entry.agent.id, entry.runtime.id, entry.session.id) : undefined
-                }
-                onToggleClosed={
-                  onToggleClosed
-                    ? (closed) => onToggleClosed(entry.agent.id, entry.runtime.id, entry.session.id, closed)
-                    : undefined
-                }
-              />
-            ))}
+            {pinnedEntries.map((entry) => {
+              const fleet = entry.agent && entry.runtime ? { agent: entry.agent, runtime: entry.runtime } : undefined;
+              return (
+                <PinnedSessionRow
+                  key={entry.scope}
+                  entry={entry}
+                  user={user}
+                  selected={
+                    fleet
+                      ? selectedAgent === fleet.agent.id && selectedSession === entry.session.id
+                      : selectedNote === entry.session.id
+                  }
+                  now={now}
+                  unread={fleet ? sessionUnread?.[entry.scope] : undefined}
+                  privateLabel={sensitiveSessions?.[entry.scope]}
+                  onSelect={() => {
+                    if (fleet) onSelect(fleet.agent.id, fleet.runtime.id, entry.session.id);
+                    else onSelectNote?.(entry.session.id);
+                  }}
+                  onTogglePin={
+                    fleet
+                      ? onTogglePin
+                        ? () => onTogglePin(fleet.agent.id, fleet.runtime.id, entry.session.id)
+                        : undefined
+                      : onToggleNotePin
+                        ? () => onToggleNotePin(entry.session.id)
+                        : undefined
+                  }
+                  onToggleClosed={
+                    fleet
+                      ? onToggleClosed
+                        ? (closed) => onToggleClosed(fleet.agent.id, fleet.runtime.id, entry.session.id, closed)
+                        : undefined
+                      : onToggleNoteClosed
+                        ? (closed) => onToggleNoteClosed(entry.session.id, closed)
+                        : undefined
+                  }
+                />
+              );
+            })}
           </ul>
         </section>
       )}

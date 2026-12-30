@@ -29,7 +29,7 @@ import { pushHiddenFor, sessionIsSensitive } from "./privacy.mjs";
 import { connector as aerieConnector } from "./aerie.mjs";
 import { channelPortFor, createRuntimeChannel, legacyEnabled } from "./runtime-channel.mjs";
 import { CONTROL_PLANE_URL, CURRENT_USER, mergeAcks, mergeReads, readAcks, readPreferences, readReads, writePreferences } from "./user-store.mjs";
-import { appendItem, createNote, deleteNote, getNote, listNotes, readArtifact, readAttachment, removeUserNotes, updateNote } from "./notes-store.mjs";
+import { appendItem, createNote, deleteNote, getNote, listNotes, readArtifact, readAttachment, removeUserNotes, setNoteClosed, updateNote } from "./notes-store.mjs";
 import { SESSION_TITLE_MAX, readSessionTitles, sessionTitleOf, setSessionTitle } from "./session-titles.mjs";
 import { selfSession, selfSessionSummary } from "./self-sessions.mjs";
 import { createControlPlane } from "./control-plane.mjs";
@@ -2904,11 +2904,16 @@ const server = createServer(async (req, res) => {
           if (req.method === "POST") return json(res, 201, selfSession(createNote(principal.id), principal));
           return json(res, 405, { error: "use GET or POST" });
         }
-        const match = /^\/api\/self\/sessions\/([^/]+)(?:\/(messages|artifacts))?(?:\/([^/]+))?\/?$/.exec(url.pathname);
+        const match = /^\/api\/self\/sessions\/([^/]+)(?:\/(messages|artifacts|close|unclose))?(?:\/([^/]+))?\/?$/.exec(url.pathname);
         if (!match) return json(res, 404, { error: "no such endpoint" });
         const id = decodeURIComponent(match[1]);
         const part = match[2];
         const sub = match[3] === undefined ? undefined : decodeURIComponent(match[3]);
+        if (part === "close" || part === "unclose") {
+          if (sub !== undefined) return json(res, 404, { error: "no such endpoint" });
+          if (req.method !== "POST") return json(res, 405, { error: "use POST" });
+          return json(res, 200, selfSession(setNoteClosed(principal.id, id, part === "close"), principal));
+        }
         if (part === "messages") {
           if (sub !== undefined) return json(res, 404, { error: "no such endpoint" });
           if (req.method !== "POST") return json(res, 405, { error: "use POST" });
