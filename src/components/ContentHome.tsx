@@ -5,10 +5,12 @@
 // owner: the same hero, session facts, files and colour, plus the note's rename, tags and delete.
 // Layout: the owner is one line, the session is the lead (title, then a labelled fact grid), and the
 // output is grouped by what it is — tasks, then files — instead of one undifferentiated list.
+// The session title is editable in place (for a note and a chat alike) when `onRename` is supplied:
+// click the title, type, and a pause auto-saves it — no save button.
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Agent, Artifact, CurrentUser, Runtime, Session, TaskProgress } from "../types";
-import { currentModel, displayTitle, formatAge, formatTokens, formatWaitingOn, needsAttention, sessionStatusOf, type AgentStatus } from "../lib/derive";
+import { SESSION_TITLE_MAX, currentModel, displayTitle, formatAge, formatTokens, formatWaitingOn, needsAttention, sessionStatusOf, type AgentStatus } from "../lib/derive";
 import { NOTE_TITLE_MAX, noteTitle } from "../lib/notes";
 import { addTags, MAX_TAGS } from "../lib/tags";
 import { resolveAvatar, type SessionTheme } from "../lib/theme";
@@ -75,6 +77,7 @@ export function ContentHome({
   self?: boolean;
   /** what an untitled title reads as; defaults to the session fallback */
   untitledLabel?: string;
+  /** rename this session or note in place (auto-saved); absent leaves the title static */
   onRename?: (title: string) => Promise<unknown>;
   onTagsChange?: (tags: string[]) => Promise<unknown>;
   onDelete?: () => Promise<void>;
@@ -131,6 +134,11 @@ export function ContentHome({
   const [titleDraft, setTitleDraft] = useState(session.title);
   const [titleError, setTitleError] = useState<string>();
   const titleCancelled = useRef(false);
+  const titleSaved = useRef(session.title);
+  const titleSaving = useRef(false);
+  const titleQueued = useRef<string | null>(null);
+  const onRenameRef = useRef(onRename);
+  onRenameRef.current = onRename;
   const [tagDraft, setTagDraft] = useState("");
   const [addingTag, setAddingTag] = useState(false);
   const [tagSaving, setTagSaving] = useState(false);
@@ -144,22 +152,73 @@ export function ContentHome({
     if (addingTag) tagInput.current?.focus();
   }, [addingTag]);
 
+  // The stored title is the baseline while the field is closed; a poll or a save lands here when the
+  // human is not editing, and an open editor keeps what they are typing.
+  useEffect(() => {
+    if (editingTitle) return;
+    setTitleDraft(session.title);
+    titleSaved.current = session.title;
+  }, [session.title, editingTitle]);
+
+  const saveTitle = useCallback(async (next: string) => {
+    const rename = onRenameRef.current;
+    if (!rename) return;
+    if (titleSaving.current) {
+      titleQueued.current = next;
+      return;
+    }
+    titleSaving.current = true;
+    setTitleError(undefined);
+    try {
+      await rename(next);
+      titleSaved.current = next;
+    } catch (error) {
+      setTitleError(`could not rename — ${String((error as Error)?.message ?? error)}`);
+    } finally {
+      titleSaving.current = false;
+      const queued = titleQueued.current;
+      titleQueued.current = null;
+      if (queued !== null && queued !== next && queued !== titleSaved.current) void saveTitle(queued);
+    }
+  }, []);
+
+  // Auto-save: a pause in typing commits the name (no save button). An empty field is not auto-saved:
+  // a note clears back to its derived title on commit, while a chat keeps the name it had.
+  useEffect(() => {
+    if (!editingTitle || !onRenameRef.current) return;
+    const next = titleDraft.trim();
+    if (!next || next === titleSaved.current) return;
+    const timer = window.setTimeout(() => {
+      void saveTitle(next);
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [titleDraft, editingTitle, saveTitle]);
+
   const startRename = () => {
+    titleCancelled.current = false;
+    titleSaved.current = session.title;
     setTitleDraft(session.title);
     setTitleError(undefined);
     setEditingTitle(true);
   };
-  const commitTitle = async () => {
-    if (!editingTitle || !onRename) return;
+  const commitTitle = () => {
+    if (!editingTitle || !onRenameRef.current) return;
     setEditingTitle(false);
     const next = titleDraft.trim();
-    if (next === session.title) return;
-    setTitleError(undefined);
-    try {
-      await onRename(next);
-    } catch (error) {
-      setTitleError(`could not rename — ${String((error as Error)?.message ?? error)}`);
+    if (!next && !self) {
+      // a chat's title is never blank: clearing the field leaves the stored name as it was
+      setTitleDraft(session.title);
+      return;
     }
+    if (next === titleSaved.current) return;
+    void saveTitle(next);
+  };
+  const cancelRename = () => {
+    titleCancelled.current = true;
+    titleQueued.current = null;
+    setEditingTitle(false);
+    setTitleDraft(session.title);
+    setTitleError(undefined);
   };
   const saveTags = async (next: string[]) => {
     if (tagSaving || !onTagsChange) return;
@@ -260,23 +319,26 @@ export function ContentHome({
 
       <section className="content-home-session" aria-label="session">
         <div className="content-home-session-head">
-          {self && onRename ? (
+          {onRename ? (
             editingTitle ? (
               <input
-                className="note-title-input"
-                aria-label="note title"
-                data-testid="note-title-input"
+                className="content-title-input"
+                aria-label={self ? "note title" : "session title"}
+                data-testid={self ? "note-title-input" : "session-title-input"}
                 autoFocus
-                maxLength={NOTE_TITLE_MAX}
+                maxLength={self ? NOTE_TITLE_MAX : SESSION_TITLE_MAX}
                 value={titleDraft}
-                placeholder={untitledLabel ?? "Untitled note"}
-                onChange={(event) => setTitleDraft(event.target.value)}
+                placeholder={self ? untitledLabel ?? "Untitled note" : titleLabel}
+                onChange={(event) => {
+                  setTitleDraft(event.target.value);
+                  setTitleError(undefined);
+                }}
                 onBlur={() => {
                   if (titleCancelled.current) {
                     titleCancelled.current = false;
                     return;
                   }
-                  void commitTitle();
+                  commitTitle();
                 }}
                 onKeyDown={(event) => {
                   if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -284,23 +346,22 @@ export function ContentHome({
                     event.preventDefault();
                     event.currentTarget.blur();
                   } else if (event.key === "Escape") {
-                    titleCancelled.current = true;
-                    setEditingTitle(false);
-                    setTitleDraft(session.title);
+                    event.preventDefault();
+                    cancelRename();
                   }
                 }}
               />
             ) : (
-              <h3>
+              <h3 className="content-home-title-edit">
                 <button
                   type="button"
-                  className="note-rename"
+                  className="content-title-rename"
                   onClick={startRename}
-                  title="Rename note"
-                  aria-label={`rename note — ${noteTitle(session.title)}`}
-                  data-testid="note-title"
+                  title={self ? "Rename note" : "Rename session"}
+                  aria-label={`${self ? "rename note" : "rename session"} — ${self ? noteTitle(session.title) : titleLabel}`}
+                  data-testid={self ? "note-title" : "session-title"}
                 >
-                  <span className="detail-title">{noteTitle(session.title)}</span>
+                  <span className="detail-title">{self ? noteTitle(session.title) : titleLabel}</span>
                 </button>
               </h3>
             )
@@ -359,31 +420,27 @@ export function ContentHome({
                 data-testid="session-close-toggle"
               >
                 <Icon name={isClosed ? "plus" : "close"} size={11} />
-                {closing ? "working…" : isClosed ? "unclose" : "close session"}
+                {closing ? "working…" : isClosed ? "unclose" : "Close"}
               </button>
             )
           )}
         </div>
-        {self ? (
-          <>
-            {titleError && (
-              <p className="content-home-note overdue" role="alert" data-testid="note-title-error">
-                {titleError}
-              </p>
-            )}
-            {deleteError && (
+        {titleError && (
+          <p className="content-home-note overdue" role="alert" data-testid={self ? "note-title-error" : "session-title-error"}>
+            {titleError}
+          </p>
+        )}
+        {self
+          ? deleteError && (
               <p className="content-home-note overdue" role="alert" data-testid="note-delete-error">
                 {deleteError}
               </p>
+            )
+          : closeError && (
+              <p className="content-home-note overdue" role="alert">
+                could not {isClosed ? "unclose" : "close"} this session
+              </p>
             )}
-          </>
-        ) : (
-          closeError && (
-            <p className="content-home-note overdue" role="alert">
-              could not {isClosed ? "unclose" : "close"} this session
-            </p>
-          )
-        )}
         <dl className="content-home-facts list-card">
           {self ? (
             <>

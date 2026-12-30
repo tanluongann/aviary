@@ -67,6 +67,7 @@ export function createSpeech(options?: {
   synthesize(request: {
     text?: unknown;
     voiceId?: unknown;
+    modelId?: unknown;
     purpose?: "call";
     signal?: AbortSignal;
   }): Promise<SpeechAudio>;

@@ -546,6 +546,9 @@ export function mergeLocalItems(fetched: SessionItem[], local: SessionItem[], no
   return keep.length ? [...fetched, ...keep] : fetched;
 }
 
+/** Keep in step with SESSION_TITLE_MAX in server/session-titles.mjs. */
+export const SESSION_TITLE_MAX = 120;
+
 /** What a session is called before the harness has named it — a title is never invented from the id. */
 export function displayTitle(title: string | undefined): string {
   const clean = title?.trim();

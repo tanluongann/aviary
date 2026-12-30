@@ -4293,6 +4293,48 @@ export function App({
     [agentId, runtimeId, sessionId, toggleSessionClosed],
   );
 
+  // A session's title is Aviary's own display label over the harness's title: the bridge stores it,
+  // and the same update lands on the list row and the open detail so every surface agrees at once.
+  const renameSessionTitle = useCallback(
+    async (
+      targetAgentId: string,
+      targetRuntimeId: string,
+      targetSessionId: string,
+      title: string,
+    ): Promise<string> => {
+      if (!targetAgentId || !targetRuntimeId || !targetSessionId || !connector.renameSession) {
+        throw new Error("renaming is not available in this window");
+      }
+      const saved = await connector.renameSession(targetAgentId, targetRuntimeId, targetSessionId, title);
+      const runtimeKey = key(targetAgentId, targetRuntimeId);
+      const targetScope = readKey(targetAgentId, targetRuntimeId, targetSessionId);
+      appliedList.current[runtimeKey] = ++listSequence.current;
+      appliedTranscript.current[targetScope] = ++transcriptSequence.current;
+      setByRuntime((prev) => {
+        const list = prev[runtimeKey];
+        if (!list?.some((session) => session.id === targetSessionId)) return prev;
+        return {
+          ...prev,
+          [runtimeKey]: list.map((session) =>
+            session.id === targetSessionId ? { ...session, title: saved } : session,
+          ),
+        };
+      });
+      setDetails((prev) =>
+        prev[targetScope] ? { ...prev, [targetScope]: { ...prev[targetScope], title: saved } } : prev,
+      );
+      return saved;
+    },
+    [connector],
+  );
+  const renameActiveSession = useCallback(
+    (title: string): Promise<string> => {
+      if (!agentId || !runtimeId || !sessionId) return Promise.reject(new Error("no session is open"));
+      return renameSessionTitle(agentId, runtimeId, sessionId, title);
+    },
+    [agentId, runtimeId, sessionId, renameSessionTitle],
+  );
+
   // The phone's push: the detail slides over the tree, the content sheet slides over the detail. The
   // timers match the CSS push; reduced motion closes instantly.
   const motionMs = useMemo(() => {
@@ -4598,6 +4640,7 @@ export function App({
                   inheritedHue: agent.theme?.hue,
                   onPickTheme: pickTheme,
                   onSetClosed: setSessionClosed,
+                  onRename: connector.renameSession ? renameActiveSession : undefined,
                   artifacts: session.artifacts,
                   onOpenArtifact: openArtifact,
                   onOpenAgent: () => openAgentPage(agent.id),

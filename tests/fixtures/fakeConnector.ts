@@ -44,6 +44,8 @@ export class FakeConnector implements Connector {
   private created = 0;
   /** the harness's clock: each line it writes is stamped later than the one before, as a log's lines are */
   private clock = 0;
+  /** the harness's own title per session, so clearing an Aviary rename restores it */
+  private readonly originalTitles = new Map<string, string>();
   /** how far this person has read each chat, as the bridge holds it: merged, never moved back */
   reads: ReadMarks = {};
 
@@ -67,6 +69,9 @@ export class FakeConnector implements Connector {
     private readonly options: FakeOptions = {},
   ) {
     this.store = copy(sessions);
+    for (const [runtimeKey, list] of Object.entries(this.store)) {
+      for (const session of list) this.originalTitles.set(`${runtimeKey}/${session.id}`, session.title);
+    }
   }
 
   private async wait() {
@@ -189,6 +194,18 @@ export class FakeConnector implements Connector {
     if (closed) session.closed = true;
     else delete session.closed;
     return true;
+  }
+
+  /** Aviary's title override: an empty title restores the harness's own, like the bridge store. */
+  async renameSession(agentId: string, runtimeId: string, sessionId: string, title: string): Promise<string> {
+    await this.wait();
+    const session = this.find(agentId, runtimeId, sessionId);
+    if (!session) throw new Error("no such session");
+    const next = title.replace(/\s+/g, " ").trim();
+    if (next.length > 120) throw new Error("a session title can be at most 120 characters");
+    const saved = next || this.originalTitles.get(`${agentId}/${runtimeId}/${sessionId}`) || "";
+    session.title = saved;
+    return saved;
   }
 
   /** the harness makes an empty session, or says it cannot: the runtime's capability decides */

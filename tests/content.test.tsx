@@ -763,12 +763,45 @@ describe("Home — the agent and the session in the panel", () => {
     expect(sheet).toHaveTextContent("read-only");
   });
 
+  it("renames the session title in place: auto-saved, Escape cancels, a blank field keeps the name", async () => {
+    const onRename = vi.fn(async () => {});
+    render(<ContentPanel tabs={[]} title="the thread" {...panelProps()} home={{ ...home(), onRename }} homeActive />);
+    const titleButton = () => screen.getByTestId("session-title");
+    expect(titleButton()).toHaveTextContent("the thread");
+    expect(screen.queryByRole("button", { name: /^save/i })).toBeNull();
+
+    await userEvent.click(titleButton());
+    const editor = screen.getByTestId("session-title-input");
+    expect(editor).toHaveFocus();
+    expect(screen.queryByRole("button", { name: /^save/i })).toBeNull();
+    await userEvent.clear(editor);
+    await userEvent.type(editor, "Renamed{Escape}");
+    expect(screen.queryByTestId("session-title-input")).toBeNull();
+    expect(titleButton()).toHaveTextContent("the thread");
+    expect(onRename).not.toHaveBeenCalled();
+
+    await userEvent.click(titleButton());
+    const blank = screen.getByTestId("session-title-input");
+    await userEvent.clear(blank);
+    await userEvent.keyboard("{Enter}");
+    expect(titleButton()).toHaveTextContent("the thread");
+    expect(onRename).not.toHaveBeenCalled();
+
+    await userEvent.click(titleButton());
+    const typed = screen.getByTestId("session-title-input");
+    await userEvent.clear(typed);
+    await userEvent.type(typed, "Release triage");
+    await waitFor(() => expect(onRename).toHaveBeenCalledWith("Release triage"), { timeout: 2500 });
+  });
+
   it("lets the human close and reopen the session from the home tab", async () => {
     const onSetClosed = vi.fn(async () => true);
     const { rerender } = render(
       <ContentPanel tabs={[]} title="the thread" {...panelProps()} home={{ ...home(), onSetClosed }} homeActive />,
     );
-    await userEvent.click(screen.getByTestId("session-close-toggle"));
+    const close = screen.getByTestId("session-close-toggle");
+    expect(close).toHaveTextContent("Close");
+    await userEvent.click(close);
     expect(onSetClosed).toHaveBeenCalledWith(true);
     rerender(
       <ContentPanel
@@ -893,6 +926,38 @@ describe("The panel opens on home when nothing is open", () => {
     const before = read.mock.calls.length;
     await userEvent.click(screen.getByTestId("content-toggle"));
     await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(before));
+  });
+});
+
+describe("Renaming a session from the home tab", () => {
+  it("auto-saves the edited title and keeps the rail row, header and agent page in step", async () => {
+    const connector = new FakeConnector();
+    render(<App connector={connector} now={fixtureNow} />);
+    await screen.findByRole("navigation", { name: "agents" });
+    await userEvent.click(screen.getByRole("button", { name: /^Coral/ }));
+    await userEvent.click(await screen.findByTestId("session-sess-main"));
+    await screen.findByTestId("session-detail");
+    await userEvent.click(await screen.findByTestId("content-toggle"));
+    const home = await screen.findByTestId("content-home");
+    expect(within(home).getByTestId("session-title")).toHaveTextContent("the thread");
+    await userEvent.click(within(home).getByTestId("session-title"));
+    const editor = within(home).getByTestId("session-title-input");
+    await userEvent.clear(editor);
+    await userEvent.type(editor, "Release triage");
+    expect(within(home).queryByRole("button", { name: /^save/i })).toBeNull();
+    // the pause auto-saves while the field stays open: no Enter, no blur, no save button
+    await waitFor(
+      async () => expect((await connector.getSession("coral", "aerie-main", "sess-main")).title).toBe("Release triage"),
+      { timeout: 3000 },
+    );
+    expect(within(home).getByTestId("session-title-input")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(within(home).getByTestId("session-title")).toHaveTextContent("Release triage");
+    expect(screen.getByTestId("session-sess-main")).toHaveTextContent("Release triage");
+    expect(screen.getByTestId("session-header")).toHaveTextContent("Release triage");
+    await userEvent.click(screen.getByTestId("agent-more-coral"));
+    const card = await screen.findByTestId("agent-session-sess-main");
+    expect(card).toHaveTextContent("Release triage");
   });
 });
 

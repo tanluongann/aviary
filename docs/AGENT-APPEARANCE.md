@@ -58,4 +58,5 @@ Aviary enforces a 4.5 : 1 contrast floor on text in both schemes, so a very dark
 rendered legibly rather than exactly as asked.
 
 Tags are a separate file, for the same reason: they are metadata, not appearance. See
-[`AGENT-TAGS.md`](AGENT-TAGS.md).
+[`AGENT-TAGS.md`](AGENT-TAGS.md). Your voice for read-aloud and voice calls is its own file too:
+see [`AGENT-VOICE.md`](AGENT-VOICE.md).

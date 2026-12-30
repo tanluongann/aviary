@@ -75,6 +75,9 @@ UPLOADS_FILE = "uploads.jsonl"
 # (the harness owns the agent's machine); Aviary only ever asks the plugin. The file is the agent's to
 # write — a missing or broken one is "no appearance", never an error.
 THEME_FILE = os.path.expanduser("~/.aviary/theme.json")
+# The agent's voice for read-aloud and calls (docs/AGENT-VOICE.md): `{voiceId, modelId?}`, its own
+# file beside the theme; read fresh per request, missing or broken means "no voice of its own".
+VOICE_FILE = os.path.expanduser("~/.aviary/voice.json")
 # Tags are the agent's own too, in a file named for it beside the theme; read per request so the
 # agent's own write is seen without a restart, and written atomically when a human saves in Aviary.
 TAG_PATTERN = re.compile(r"^[^\W_][\w.-]{0,23}$")
@@ -757,6 +760,8 @@ class AviaryPlugin:
                 return self._json(200, self.list_sessions())
             if route == "/theme":
                 return self._json(200, self.theme())
+            if route == "/voice":
+                return self._json(200, {"voice": self.voice()})
             if route == "/tags":
                 return self._json(200, {"tags": self.tags()})
             if route == "/schedules":
@@ -822,6 +827,11 @@ class AviaryPlugin:
                     if problem is not None:
                         return self._json(problem, {"error": uploaded})
                     send_body["files"] = uploaded
+                if isinstance(send_body.get("artifacts"), list) and send_body["artifacts"]:
+                    problem, uploaded = self._a2a_upload_artifacts(send_body["artifacts"])
+                    if problem is not None:
+                        return self._json(problem, {"error": uploaded})
+                    send_body["artifacts"] = uploaded
                 return self._result(self._a2a_hub("POST", "/api/a2a/runtime/messages", send_body))
             if len(parts) == 4 and parts[0] == "a2a" and parts[1] == "requests" and parts[3] in ("reply", "progress", "cancel"):
                 request_id = parts[2]
@@ -834,6 +844,12 @@ class AviaryPlugin:
                         if problem is not None:
                             return self._json(problem, {"error": uploaded})
                         uploaded_files = uploaded
+                    uploaded_artifacts: list[dict[str, Any]] = []
+                    if isinstance(payload.get("artifacts"), list) and payload["artifacts"]:
+                        problem, uploaded = self._a2a_upload_artifacts(payload["artifacts"])
+                        if problem is not None:
+                            return self._json(problem, {"error": uploaded})
+                        uploaded_artifacts = uploaded
                     out: dict[str, Any] = {"state": "completed", "provenance": "explicit"}
                     if isinstance(payload.get("parts"), list):
                         out["parts"] = payload["parts"]
@@ -847,6 +863,8 @@ class AviaryPlugin:
                             result["data"] = payload["data"]
                         if uploaded_files:
                             result["files"] = uploaded_files
+                        if uploaded_artifacts:
+                            result["artifacts"] = uploaded_artifacts
                         out["result"] = result
                     if record is not None:
                         record["explicit"] = True
@@ -1876,6 +1894,9 @@ class AviaryPlugin:
             (self.agent_id,),
         )
         dreaming_session = str(dreaming[0].get("session_id") or "") if dreaming else ""
+        # The agent's one conversation with its person; agent-level schedules surface there in the
+        # window so "active but not armed" is visible where the conversation lives.
+        conscious = self.primary_session_id()
         out: list[dict[str, Any]] = []
         for row in rows:
             kind = str(row.get("kind") or "")
@@ -1896,6 +1917,8 @@ class AviaryPlugin:
                 item["lastAt"] = last_fired[key]
             if kind == "dreaming.daily" and dreaming_session:
                 item["sessionId"] = dreaming_session
+            elif conscious:
+                item["sessionId"] = conscious
             if target:
                 item["target"] = target
             if item["id"]:
@@ -1956,6 +1979,24 @@ class AviaryPlugin:
     def theme(self) -> dict[str, Any]:
         """What the agent's file declares, ready for the client; {} when it declares nothing."""
         return self._appearance()[0]
+
+    def voice(self) -> dict[str, Any]:
+        """The agent's voice file, validated; only a safe voice id (and optional model) leaves."""
+        try:
+            with open(VOICE_FILE, encoding="utf-8") as handle:
+                value = json.load(handle)
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(value, dict):
+            return {}
+        voice_raw = value.get("voiceId") if isinstance(value.get("voiceId"), str) else value.get("voice")
+        model_raw = value.get("modelId") if isinstance(value.get("modelId"), str) else value.get("model")
+        out: dict[str, Any] = {}
+        if isinstance(voice_raw, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", voice_raw.strip()):
+            out["voiceId"] = voice_raw.strip()
+        if isinstance(model_raw, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,60}", model_raw.strip()):
+            out["modelId"] = model_raw.strip()
+        return out if out.get("voiceId") else {}
 
     def avatar(self) -> tuple[bytes, str] | None:
         """The portrait bytes and their type, or nothing — read from beside the theme file."""
@@ -2053,6 +2094,43 @@ class AviaryPlugin:
             log.warning("aviary: a2a state report failed for %s: %s", request_id, body.get("error", status))
         return status, body
 
+    def _a2a_upload_bytes(self, name: str, mime: str, data: bytes) -> tuple[int | None, Any]:
+        """Upload one file's bytes to the hub object store; returns (problem_status, ref)."""
+        sha256 = hashlib.sha256(data).hexdigest()
+        status, ticket = self._a2a_hub(
+            "POST",
+            "/api/a2a/runtime/uploads",
+            {"name": name, "mime": mime, "size": len(data), "sha256": sha256},
+        )
+        if not (200 <= status < 300):
+            return status, ticket.get("error") or "upload ticket failed"
+        upload = ticket.get("upload") if isinstance(ticket.get("upload"), dict) else {}
+        url = str(upload.get("url") or "")
+        if not url:
+            return 502, "upload ticket has no URL"
+        if not re.match(r"^https?://", url, re.I):
+            url = f"{self.bridge}{url}"
+        headers = dict(upload.get("headers") or {})
+        headers["content-type"] = mime
+        request = urllib.request.Request(url, data=data, headers=headers, method=str(upload.get("method") or "PUT"))
+        try:
+            with urllib.request.urlopen(request, timeout=30):
+                pass
+        except Exception as exc:  # noqa: BLE001
+            return 502, f"upload failed: {exc}"
+        done_status, done = self._a2a_hub(
+            "POST", f"/api/a2a/runtime/uploads/{quote(str(ticket.get('id') or ''), safe='')}/complete", {}
+        )
+        if not (200 <= done_status < 300):
+            return done_status, done.get("error") or "upload completion failed"
+        return None, {
+            "objectId": done.get("objectId") or done.get("id"),
+            "name": done.get("name") or name,
+            "mime": done.get("mime") or mime,
+            "size": done.get("size") or len(data),
+            "sha256": done.get("sha256") or sha256,
+        }
+
     def _a2a_upload_files(self, files: list[Any]) -> tuple[int | None, Any]:
         """Upload workspace files to the hub object store; returns (problem_status, refs|message)."""
         root = self._workspace_root()
@@ -2069,7 +2147,8 @@ class AviaryPlugin:
             source = raw.get("path") if isinstance(raw.get("path"), str) else raw.get("file")
             if not isinstance(source, str) or not source:
                 return 400, "a file needs a path"
-            real = os.path.realpath(source if os.path.isabs(source) else os.path.join(root, source))
+            candidate = source if os.path.isabs(source) else os.path.join(root, source)
+            real = os.path.realpath(candidate)
             try:
                 inside = os.path.commonpath([root, real]) == root
             except ValueError:
@@ -2079,7 +2158,7 @@ class AviaryPlugin:
             try:
                 info = os.stat(real)
             except OSError:
-                return 404, f"no such file: {source}"
+                return 404, f"no such file: {source} (looked for {real} inside the workspace {root})"
             if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
                 return 400, "not a regular non-empty file"
             if info.st_size > MAX_FILE_BYTES:
@@ -2094,39 +2173,81 @@ class AviaryPlugin:
                     data = handle.read(MAX_FILE_BYTES + 1)
             except OSError as exc:
                 return 500, f"could not read {name}: {exc}"
-            sha256 = hashlib.sha256(data).hexdigest()
-            status, ticket = self._a2a_hub(
-                "POST",
-                "/api/a2a/runtime/uploads",
-                {"name": name, "mime": mime, "size": len(data), "sha256": sha256},
-            )
-            if not (200 <= status < 300):
-                return status, ticket.get("error") or "upload ticket failed"
-            upload = ticket.get("upload") if isinstance(ticket.get("upload"), dict) else {}
-            url = str(upload.get("url") or "")
-            if not url:
-                return 502, "upload ticket has no URL"
-            if not re.match(r"^https?://", url, re.I):
-                url = f"{self.bridge}{url}"
-            headers = dict(upload.get("headers") or {})
-            headers["content-type"] = mime
-            request = urllib.request.Request(url, data=data, headers=headers, method=str(upload.get("method") or "PUT"))
+            problem, stored = self._a2a_upload_bytes(name, mime, data)
+            if problem is not None:
+                return problem, stored
+            out.append(stored)
+        return None, out
+
+    def _a2a_upload_artifacts(self, artifacts: list[Any]) -> tuple[int | None, Any]:
+        """Upload workspace HTML artifacts as artifact refs: a byte snapshot plus its identity."""
+        root = self._workspace_root()
+        if not root:
+            return 500, "the agent's workspace is not on disk"
+        artifacts_root = os.path.join(root, "artifacts")
+        out: list[dict[str, Any]] = []
+        total = 0
+        for raw in artifacts:
+            if not isinstance(raw, dict):
+                return 400, "each artifact must be an object"
+            if isinstance(raw.get("objectId"), str) and raw["objectId"]:
+                out.append({"type": "artifact", **raw})
+                continue
+            source = raw.get("path") if isinstance(raw.get("path"), str) else raw.get("file")
+            if not isinstance(source, str) or not source:
+                return 400, "an artifact needs a path"
+            candidate = source if os.path.isabs(source) else os.path.join(root, source)
+            real = os.path.realpath(candidate)
             try:
-                with urllib.request.urlopen(request, timeout=30):
-                    pass
-            except Exception as exc:  # noqa: BLE001
-                return 502, f"upload failed: {exc}"
-            done_status, done = self._a2a_hub(
-                "POST", f"/api/a2a/runtime/uploads/{quote(str(ticket.get('id') or ''), safe='')}/complete", {}
+                inside = os.path.commonpath([root, real]) == root
+            except ValueError:
+                inside = False
+            if not inside:
+                return 403, "path is outside the agent's workspace"
+            try:
+                info = os.stat(real)
+            except OSError:
+                return 404, f"no such artifact: {source} (looked for {real} inside the workspace {root})"
+            if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+                return 400, "not a regular non-empty file"
+            if info.st_size > MAX_ARTIFACT_BYTES:
+                return 413, "artifact is too large; 256 KiB"
+            total += info.st_size
+            if total > MAX_ARTIFACT_BYTES:
+                return 413, "artifacts are too large; 256 KiB in total"
+            file_name = os.path.basename(real)
+            if not re.search(r"\.html?$", file_name, re.I):
+                return 400, "an artifact must be an HTML file (.html)"
+            name = _safe_file_name(raw.get("name"), file_name)
+            try:
+                with open(real, "rb") as handle:
+                    data = handle.read(MAX_ARTIFACT_BYTES + 1)
+            except OSError as exc:
+                return 500, f"could not read {name}: {exc}"
+            problem, stored = self._a2a_upload_bytes(name, "text/html", data)
+            if problem is not None:
+                return problem, stored
+            inside_artifacts = real.startswith(artifacts_root + os.sep)
+            relative = real[len(artifacts_root) + 1:].split(os.sep) if inside_artifacts else []
+            artifact_id = (
+                str(raw.get("artifactId") or "").strip()
+                or (relative[1] if len(relative) == 2 else file_name)
             )
-            if not (200 <= done_status < 300):
-                return done_status, done.get("error") or "upload completion failed"
+            session_id = (
+                str(raw.get("sessionId") or "").strip()
+                or (relative[0] if len(relative) == 2 else "")
+            )
+            title = (
+                str(raw.get("title") or "").strip()
+                or re.sub(r"[-_]+", " ", re.sub(r"\.html?$", "", file_name, flags=re.I)).strip()
+                or "artifact"
+            )
             out.append({
-                "objectId": done.get("objectId") or done.get("id"),
-                "name": done.get("name") or name,
-                "mime": done.get("mime") or mime,
-                "size": done.get("size") or len(data),
-                "sha256": done.get("sha256") or sha256,
+                "type": "artifact",
+                **stored,
+                "artifactId": artifact_id,
+                **({"sessionId": session_id} if session_id else {}),
+                "title": title,
             })
         return None, out
 
@@ -2134,10 +2255,10 @@ class AviaryPlugin:
         parts = message.get("parts") if isinstance(message.get("parts"), list) else []
         downloads: list[dict[str, Any]] = []
         for part in parts:
-            if not isinstance(part, dict) or part.get("type") != "file":
+            if not isinstance(part, dict) or part.get("type") not in ("file", "artifact"):
                 continue
             url = part.get("url")
-            name = str(part.get("name") or part.get("objectId") or "attachment")
+            name = str(part.get("name") or part.get("title") or part.get("objectId") or "attachment")
             mime = str(part.get("mime") or "application/octet-stream")
             if isinstance(url, str) and re.match(r"^https?://", url, re.I):
                 downloads.append({"name": name, "mime": mime, "url": url})
@@ -2174,6 +2295,11 @@ class AviaryPlugin:
                 rendered.append(
                     f"file: {part.get('name') or part.get('objectId')} "
                     f"({part.get('mime') or 'application/octet-stream'}, objectId {part.get('objectId')})"
+                )
+            elif part.get("type") == "artifact":
+                rendered.append(
+                    f"artifact: {part.get('title') or part.get('name') or part.get('objectId')} "
+                    f"({part.get('mime') or 'text/html'}, objectId {part.get('objectId')})"
                 )
         requester = request.get("requester") if isinstance(request.get("requester"), dict) else {}
         lines = [
@@ -2335,6 +2461,7 @@ class AviaryPlugin:
                 "progress": "GET|POST /sessions/<id>/progress",
                 "progressRemove": "DELETE /sessions/<id>/progress/<task>",
                 "theme": "GET /theme",
+                "voice": "GET /voice",
                 "avatar": "GET /avatar",
                 "tags": "GET|PUT /tags",
                 "schedules": "GET /schedules",
@@ -2348,7 +2475,7 @@ class AviaryPlugin:
                 "a2aProgress": "POST /a2a/requests/<id>/progress",
                 "a2aCancel": "POST /a2a/requests/<id>/cancel",
             },
-            "a2a": {"contract": 1, "accepts": ["text", "data", "file"], "completion": ["explicit", "turn_end"]},
+            "a2a": {"contract": 1, "accepts": ["text", "data", "file", "artifact"], "completion": ["explicit", "turn_end"]},
             "service": {"managementSocket": self.socket_path, "owner": self.owner},
         }
 
@@ -2934,8 +3061,14 @@ def _make_handler(plugin: AviaryPlugin) -> type[BaseHTTPRequestHandler]:
             data = json.loads(raw.decode("utf-8") or "{}")
             return data if isinstance(data, dict) else {}
 
+        def _door_allows(self, path: str) -> bool:
+            if not getattr(plugin, "_adapter_only_door", False):
+                return True
+            # Adapter routes plus the identity/liveness probes a watchdog may ask of the discovery URL.
+            return path.startswith("/a2a/") or path in ("/health", "/describe")
+
         def _dispatch(self, method: str, path: str, body: dict[str, Any] | None = None) -> None:
-            if getattr(plugin, "_adapter_only_door", False) and not path.startswith("/a2a/"):
+            if not self._door_allows(path):
                 self._write(
                     404,
                     {"content-type": "application/json; charset=utf-8", "cache-control": "no-store"},
@@ -2948,7 +3081,7 @@ def _make_handler(plugin: AviaryPlugin) -> type[BaseHTTPRequestHandler]:
         def do_GET(self) -> None:  # noqa: N802 — BaseHTTPRequestHandler's spelling
             try:
                 path = urlparse(self.path).path.rstrip("/") or "/"
-                if getattr(plugin, "_adapter_only_door", False) and not path.startswith("/a2a/"):
+                if not self._door_allows(path):
                     self._write(
                         404,
                         {"content-type": "application/json; charset=utf-8", "cache-control": "no-store"},

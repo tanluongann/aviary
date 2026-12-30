@@ -384,6 +384,25 @@ export class HttpConnector implements Connector {
   }
 
   /**
+   * Rename a session: Aviary's own title override, stored by the bridge over the harness's title. The
+   * bridge answers with the title the session now has (the harness's own when cleared with "").
+   */
+  async renameSession(agentId: string, _runtimeId: string, sessionId: string, title: string): Promise<string> {
+    const response = await fetch(
+      `${this.base}/sessions/${encodeURIComponent(sessionId)}/title?agent=${encodeURIComponent(agentId)}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title }),
+        signal: AbortSignal.timeout(15_000),
+      },
+    );
+    const body = (await response.json().catch(() => ({}))) as { title?: unknown; error?: string };
+    if (!response.ok) throw new Error(body.error || `${response.status} ${response.statusText}`);
+    return typeof body.title === "string" ? body.title : title;
+  }
+
+  /**
    * The bridge asks the harness's plugin for a new session. A harness without that power answers 501,
    * and its reason travels; a title the harness has not chosen yet is left empty rather than invented.
    */

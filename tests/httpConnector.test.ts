@@ -149,6 +149,28 @@ describe("closing a chat", () => {
   });
 });
 
+describe("renaming a session", () => {
+  it("patches the bridge title override and returns the title the session now has", async () => {
+    const fetchMock = stubFetch([200, { ok: true, title: "Release triage" }], [200, { ok: true, title: "Original" }]);
+    const connector = new HttpConnector();
+    expect(await connector.renameSession?.("fennel", "dsh-fennel", "aviary-7f1c", "Release triage")).toBe("Release triage");
+    expect(sent(fetchMock.mock.calls[0])).toEqual({
+      url: "/api/sessions/aviary-7f1c/title?agent=fennel",
+      method: "PATCH",
+      body: { title: "Release triage" },
+    });
+    expect(await connector.renameSession?.("fennel", "dsh-fennel", "aviary-7f1c", "")).toBe("Original");
+    expect(sent(fetchMock.mock.calls[1]).body).toEqual({ title: "" });
+  });
+
+  it("carries the bridge's refusal", async () => {
+    stubFetch([400, { error: "a session title can be at most 120 characters" }]);
+    await expect(new HttpConnector().renameSession?.("fennel", "dsh-fennel", "s1", "x".repeat(121))).rejects.toThrow(
+      /at most 120/,
+    );
+  });
+});
+
 describe("creating a session", () => {
   it("asks the agent's harness, and returns the session it made — filled in where it said nothing", async () => {
     const fetchMock = stubFetch([201, { id: "aviary-7f1c", primary: false, acceptsTurns: true, origin: "session", status: "idle", asOf: "2026-12-04T10:00:00.000Z" }]);

@@ -521,6 +521,93 @@ describe("the DSH Aviary communication adapter", () => {
     expect(messages?.body.files).toEqual([
       expect.objectContaining({ objectId: "file_1", name: "hello.txt", mime: "text/plain", size: 2 }),
     ]);
+    // A missing file names both the path asked for and where it was looked for, not a bare 404.
+    const missing = await request("POST", "/a2a/send", { to: "willow", text: "none", files: [{ path: "not-here.txt" }] });
+    expect(missing.status).toBe(404);
+    expect(missing.body.error).toContain("no such file: not-here.txt");
+    expect(missing.body.error).toContain("inside the workspace");
+  });
+
+  it("shares an HTML artifact as one artifact part with its identity, and refuses non-HTML", async () => {
+    hubReply = (method, path) => {
+      if (method === "POST" && path === "/api/a2a/runtime/uploads") {
+        return {
+          status: 201,
+          body: { id: "up_art", upload: { url: "/api/a2a/runtime/uploads/up_art/content", method: "PUT", headers: {} } },
+        };
+      }
+      if (method === "PUT" && path === "/api/a2a/runtime/uploads/up_art/content") {
+        return { status: 200, body: { id: "up_art", status: "pending" } };
+      }
+      if (method === "POST" && path === "/api/a2a/runtime/uploads/up_art/complete") {
+        return { status: 200, body: { id: "file_art", objectId: "file_art", name: "weekly-report.html", mime: "text/html", size: 22 } };
+      }
+      if (method === "POST" && path === "/api/a2a/runtime/messages") {
+        return { status: 202, body: { requestId: "req_art", state: "queued", threadId: "thr_art" } };
+      }
+      return { status: 404, body: { error: "no such path" } };
+    };
+    const dir = join(root, "fennel", "artifacts", "aviary-s1");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "weekly-report.html"), "<h1>Weekly report</h1>");
+    const sent = await request("POST", "/a2a/send", {
+      to: "willow",
+      text: "see the report",
+      artifacts: [{ path: "artifacts/aviary-s1/weekly-report.html" }],
+    });
+    expect(sent.status).toBe(202);
+    const uploaded = hubCalls.find((call) => call.path === "/api/a2a/runtime/uploads");
+    expect(uploaded?.body).toMatchObject({ name: "weekly-report.html", mime: "text/html", size: 22 });
+    const messages = hubCalls.find((call) => call.path === "/api/a2a/runtime/messages");
+    expect(messages?.body.artifacts).toEqual([
+      expect.objectContaining({
+        type: "artifact",
+        objectId: "file_art",
+        name: "weekly-report.html",
+        artifactId: "weekly-report.html",
+        sessionId: "aviary-s1",
+        title: "weekly report",
+        mime: "text/html",
+      }),
+    ]);
+    // Only an HTML artifact is an artifact; anything else is refused before an upload.
+    writeFileSync(join(dir, "notes.txt"), "hi");
+    const refused = await request("POST", "/a2a/send", {
+      to: "willow",
+      text: "nope",
+      artifacts: [{ path: "artifacts/aviary-s1/notes.txt" }],
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toContain("HTML");
+  });
+
+  it("downloads an inbound artifact part into the inbox and names it in the prompt", async () => {
+    hubReply = (method, path) => {
+      if (method === "GET" && path === "/weekly.html") return { status: 200, body: "<h1>Weekly</h1>" };
+      return { status: 200, body: { ok: true } };
+    };
+    const inbound = await request("POST", "/a2a/requests", {
+      request: { id: "req_art_in", requester: { kind: "agent", id: "willow" }, target: { kind: "agent", id: "fennel" } },
+      message: {
+        parts: [
+          { type: "text", text: "see the artifact" },
+          {
+            type: "artifact",
+            objectId: "file_art",
+            artifactId: "weekly.html",
+            title: "Weekly report",
+            name: "weekly.html",
+            mime: "text/html",
+            url: `${hubBase}/weekly.html`,
+          },
+        ],
+      },
+    });
+    expect(inbound.status).toBe(202);
+    const prompt = followups.at(-1)?.content[0].text ?? "";
+    expect(prompt).toContain("artifact: Weekly report");
+    expect(prompt).toContain("Attached:");
+    expect(prompt).toMatch(/weekly\.html: .*inbox/);
   });
 
   it("downloads inbound file parts into the pair session inbox", async () => {

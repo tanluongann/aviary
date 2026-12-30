@@ -129,7 +129,7 @@ const standardParts = (parts) =>
   (Array.isArray(parts) ? parts : []).map((part) => {
     if (part?.type === "text") return { text: String(part.text ?? "") };
     if (part?.type === "data") return { data: part.data };
-    if (part?.type === "file") return filePart(part);
+    if (part?.type === "file" || part?.type === "artifact") return filePart(part);
     return { text: "" };
   });
 
@@ -148,8 +148,12 @@ export function taskOf(detail, request = detail?.request) {
         parts: [{ text: textParts.join("\n") }],
       });
     }
-    for (const part of result.parts.filter((item) => item.type === "file")) {
-      artifacts.push({ artifactId: `${r.id}-${part.objectId}`, name: part.name ?? part.objectId, parts: [filePart(part)] });
+    for (const part of result.parts.filter((item) => item.type === "file" || item.type === "artifact")) {
+      artifacts.push({
+        artifactId: `${r.id}-${part.artifactId ?? part.objectId}`,
+        name: part.title ?? part.name ?? part.objectId,
+        parts: [filePart(part)],
+      });
     }
   }
   const statusMessage = result

@@ -275,6 +275,26 @@ describe("speakItem", () => {
     expect(speechSnapshot()).toEqual({ status: "idle" });
   });
 
+  it("uses an agent's own voice and model over the person's stored choice", async () => {
+    writeSpeechVoiceId("voice-warm", "avery");
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === "/api/speech/voices") return jsonBody(catalog);
+        bodies.push(JSON.parse(String(init?.body ?? "{}")));
+        return { ok: true, status: 200, blob: async () => new Blob(["ID3"], { type: "audio/mpeg" }) };
+      }),
+    );
+    // "hope" is not in the account's listed catalog here; the agent's configured id is still trusted
+    // (the bridge enforces its allowlist and the provider is the final judge).
+    const reading = speakItem("item-agent-voice", "Hello", { userId: "avery", voiceId: "hope", modelId: "eleven_v4" });
+    await waitFor(() => expect(FakeAudio.instances).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ voiceId: "hope", modelId: "eleven_v4" });
+    FakeAudio.instances[0].finish();
+    await reading;
+  });
+
   it("falls back to the device voices when the provider is not configured", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonBody({ enabled: false, voices: [] })));
     const reading = speakItem("item-3", "[excited] Hello from the fallback", { userId: "avery" });

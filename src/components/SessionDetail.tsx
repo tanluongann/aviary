@@ -17,6 +17,7 @@ import { droppedFiles, isFileDrag } from "../lib/drag";
 import { SourceTag } from "./SourceTag";
 import { TurnError } from "./TurnError";
 import { WorkSummary } from "./WorkSummary";
+import { SessionSchedules } from "./SessionSchedules";
 
 /** a reader this close to the last line is following the conversation, and is kept there */
 const AT_END_PX = 48;
@@ -536,6 +537,14 @@ export function SessionDetail({
         {session.approvals.map((a: Approval) => (
           <ApprovalCard key={a.id} approval={a} onDecide={onDecide} />
         ))}
+        {!self && (
+          <SessionSchedules
+            schedules={(agent?.runtimes ?? [])
+              .filter((item) => !runtime || item.id === runtime.id)
+              .flatMap((item) => (item.schedules ?? []).filter((schedule) => schedule.sessionId === session.id))}
+            now={now}
+          />
+        )}
         <Items
           items={session.items}
           progress={session.progress}
@@ -603,6 +612,7 @@ export function SessionDetail({
           audioInput={audioInput ?? runtime?.capabilities.audioInput === true}
           filesInput={allowFiles}
           agentName={agent?.name}
+          agentVoice={agent?.voice}
           voiceCall={!self}
           autoFocus={autoFocus}
           placeholder={placeholder}

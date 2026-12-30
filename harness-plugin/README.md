@@ -12,7 +12,7 @@ Status: **contract 1**, live on DSH instances on agent-host since 2026-12-04.
 
 | route | what it does |
 |---|---|
-| `GET /describe` | the handshake: agent, runtime, `primarySessionId`, capabilities, and which services the host actually offered |
+| `GET /describe`, `GET /health` | the handshake: agent, runtime, `primarySessionId`, capabilities, and which services the host actually offered; both answer on the adapter-only door too, so a watchdog can probe the discovery URL |
 | `GET /sessions` | every session in the profile's persisted store, plus the live ring; titles/status/model come from the harness's own `session/list` when the `rpc` port is configured |
 | `GET /sessions/:id` | the live transcript when the ring has it, else the persisted log (a cold session after a restart) — projected from the harness's own events |
 | `POST /sessions/:id/messages` | `{ text, mode, voice? }`: `turn` starts one (`agent.followup`), `steer` goes into the running one (`agent.steer`), and `409` when there is no turn to steer. `voice: true` injects a short spoken-reply instruction as next-step context (`source.kind: "voice-call"`, hidden from Aviary's transcript projection) and, for a running turn, cancels it and queues the spoken turn as a fresh turn instead of steering. An `audio` part is refused with `415`: DSH's providers cannot represent it |
@@ -22,6 +22,7 @@ Status: **contract 1**, live on DSH instances on agent-host since 2026-12-04.
 | `GET /events` | `text/event-stream` of `status` / `item` / `approval` events, 15 s heartbeat |
 | `GET /debug` | the discovery seam: what the host offers right now (keys, prototypes, store size) — this is how the mapping was measured instead of guessed |
 | `GET\|PUT /tags` | the agent's own tags, from `aviary-tags.json` in its profile; read fresh on every request, so the agent's own edit needs no restart |
+| `GET /voice` | the agent's own read-aloud/call voice, from `aviary-voice.json` (`{voiceId, modelId?}`) in its profile; read fresh, validated, `{voice: {}}` when none (docs/AGENT-VOICE.md) |
 | `GET /schedules` | the profile's active scheduled work (daily, weekly, cron, every, one-shot reminders), read from `@deepseek-ai/dsh-schedule`'s host-wide catalog and filtered to this profile's sessions; advertised only when the profile mounts the schedule service |
 | session `tags` | optional per-session tags from `aviary-session-tags.json` in the profile (`{"sessions": {"<id>": ["nsfw"]}}`), read fresh on the list and detail; see `docs/SESSION-TAGS.md` |
 | `POST /a2a/requests` | the Aviary communication adapter: an idempotent hub-delivered request mapped into the `a2a-<sender>-<agent>` pair session; lifecycle events (`started`, `progress`, `completed`/`failed`) report back to the hub with provenance |

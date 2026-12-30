@@ -54,7 +54,7 @@ stays on the loopback API instead of failing the agent.
 | `GET /sessions` | every session (root, dreaming lane, and `child:` sessions as read-only a2a) plus the tasks attached to them, as session-shaped rows (SPEC §3.4) |
 | `GET /sessions/:id` | the windowed transcript from `session_items` joined to `events`, with inbound media's blob pointers, chat media aerie attached to the item, and pending approvals for that session's tasks |
 | `GET /sessions/task-<id>` | one task: objective, result ref, error |
-| `GET /health` | the same payload as `/describe` (the bridge's reachability probe) |
+| `GET /health` | the same payload as `/describe`; answers on the adapter-only door too, like `/describe`, so a watchdog can probe the discovery URL |
 | `GET /attachments/:session/:id` | inbound voice-note / image bytes and queued chat media from the content-addressed blob store, after a SHA-256 and size check, with `Range`; also serves panel files this plugin copied and files a human uploaded into the workspace inbox |
 | `POST /sessions/:id/messages` | `chat.send` on the management socket — conscious session only; `mode: turn` starts a turn, `mode: steer` joins the running foreground turn (aerie routes a same-scope `chat.message.received` into it); optional `files` are written to `<workspace>/inbox/<session>/` and the model gets their paths |
 | `POST /sessions/:id/interrupt` | `tasks.cancel` for the running task in that session |
@@ -63,6 +63,7 @@ stays on the loopback API instead of failing the agent.
 | `POST /sessions/:id/close` / `unclose` | Aviary visibility flag, not a harness archive; refused while a turn is running |
 | `GET /closed` | the session ids this agent has closed in Aviary |
 | `GET\|PUT /tags` | the agent's own tags, from `aviary-tags-<agent>.json` in the state dir; read per request, so the agent's own edit needs no restart |
+| `GET /voice` | the agent's own read-aloud/call voice, from `~/.aviary/voice.json` (`{voiceId, modelId?}`); read fresh, validated, `{voice: {}}` when none (docs/AGENT-VOICE.md) |
 | `GET /schedules` | the agent's recurring schedules from the `schedules` table, with the next armed occurrence and last firing from `timers`; dreaming carries its session id, digests their peer target |
 | session `tags` | optional per-session tags from `aviary-session-tags-<agent>.json` in the state dir (`{"sessions": {"<id>": ["nsfw"]}}`), read fresh on the list and detail; see `docs/SESSION-TAGS.md` |
 | `GET /events` | SSE: `aviary/say`, `aviary/closed`, `aviary/progress` |

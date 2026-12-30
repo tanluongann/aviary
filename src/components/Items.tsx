@@ -1,5 +1,5 @@
 import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
-import type { Attachment, CurrentUser, SessionItem, TaskProgress } from "../types";
+import type { AgentVoice, Attachment, CurrentUser, SessionItem, TaskProgress } from "../types";
 import { pairToolCalls, type ToolEntry } from "../lib/derive";
 import { Code } from "./Code";
 import { Markdown } from "./Markdown";
@@ -108,7 +108,7 @@ export function Items({
   error?: string;
   /** read the transcript again after a failure */
   onRetry?: () => void;
-  agent?: { id: string; name: string };
+  agent?: { id: string; name: string; voice?: AgentVoice };
   /** the signed-in human: their avatar sits on the right of their own messages */
   user?: CurrentUser;
   /** the other side of this session: human, peer agent, nightly lane, delegation or system */
@@ -500,7 +500,23 @@ export function Items({
                         aria-pressed={reading}
                         title={reading ? "stop reading aloud" : "read aloud"}
                         data-testid={`speak-${item.id}`}
-                        onClick={() => void speakItem(item.id, item.text, { userId })}
+                        onClick={() => {
+                          // Only an agent's own line uses its configured voice; a peer's words in a hub
+                          // thread keep the person's choice rather than borrowing this agent's voice.
+                          const ownAgentVoice =
+                            agent?.voice && (item.role === "assistant" || !item.sender || item.sender.id === agent.id)
+                              ? agent.voice
+                              : undefined;
+                          void speakItem(item.id, item.text, {
+                            userId,
+                            ...(ownAgentVoice
+                              ? {
+                                  voiceId: ownAgentVoice.voiceId,
+                                  ...(ownAgentVoice.modelId ? { modelId: ownAgentVoice.modelId } : {}),
+                                }
+                              : {}),
+                          });
+                        }}
                       >
                         <Icon name={reading ? "stop" : "volume"} size={13} />
                       </button>

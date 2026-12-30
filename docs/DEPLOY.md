@@ -117,6 +117,10 @@ AVIARY_TRUST_PROXY=1
 AVIARY_FLEET=/etc/aviary/fleet.json
 AVIARY_LEGACY_PLUGINS=0
 
+# ---- which commit this origin runs (written by the deploy; shown on /healthz) ----
+# AVIARY_BUILD_REF=a206ba6
+# AVIARY_BUILT_AT=2026-12-31T00:00:00Z
+
 # ---- human authentication (Better Auth, local SQLite) ----
 AVIARY_AUTH=better
 BETTER_AUTH_SECRET_FILE=/var/lib/aviary/auth.secret
@@ -133,6 +137,7 @@ AVIARY_AUDIT=/var/lib/aviary/audit.jsonl
 AVIARY_PREFS=/var/lib/aviary/preferences.json
 AVIARY_NOTES=/var/lib/aviary/notes.json
 AVIARY_NOTE_BLOBS=/var/lib/aviary/notes-blobs
+AVIARY_SESSION_TITLES=/var/lib/aviary/session-titles.json
 AVIARY_RUNTIME_TOKENS=/var/lib/aviary/runtime-tokens.json
 AVIARY_DEVICES=/var/lib/aviary/devices.json
 AVIARY_AVATARS=/var/lib/aviary/avatars
@@ -170,6 +175,7 @@ sudo chmod 0640 /etc/aviary/aviary.env
 | `AVIARY_PUBLIC_URL` | `http://127.0.0.1:<port>` | Exact public origin, no trailing path. It is the Better Auth base URL, passkey RP/origin, trusted origin, secure-cookie switch, and link prefix. Choose the final hostname before registering passkeys; changing it invalidates them. |
 | `AVIARY_FLEET` | `fleet.json` beside `server/fleet.mjs` | Path to the deployment roster. Set it explicitly so the roster lives outside the checkout. |
 | `AVIARY_LEGACY_PLUGINS` | enabled unless `0` | Set `0` for a normal deployment. Plugins connect outbound over the runtime channel; the bridge does not dial legacy loopback/RPC ports. |
+| `AVIARY_BUILD_REF` / `AVIARY_BUILT_AT` | unset (or `build.json` beside the app) | The commit sha or tag this origin runs and when it was deployed. Written by `deploy-origin.sh` or the deployment pipeline; reported on `/healthz`, `/health` and `/api/health` as `ref` / `builtAt` so a probe never guesses. |
 | `AVIARY_TRUST_PROXY` | unset | Set `1` behind nginx/Caddy/ALB/CloudFront so Better Auth rate-limits by `X-Forwarded-For`. Ensure the proxy strips or appends the header itself. |
 | `AVIARY_AUTH` | auto-detected | `better` (default with `BETTER_AUTH_SECRET_FILE`), `oidc` for an external IdP, or `off` for loopback development only. In production, `off` and missing auth refuse startup. |
 | `BETTER_AUTH_SECRET` / `BETTER_AUTH_SECRET_FILE` | — | Required for `AVIARY_AUTH=better`. Prefer the `0600` file; generate with `openssl rand -base64 48`. |
@@ -189,12 +195,12 @@ The chat's speaker button reads agent replies through ElevenLabs when the bridge
 | `ELEVENLABS_ALLOWED_VOICE_IDS` | unset | Optional comma-separated allowlist; when set, only those voices are listed and accepted. |
 | `ELEVENLABS_OUTPUT_FORMAT` | `mp3_44100_128` | ElevenLabs output format; MP3 plays in the web/PWA and desktop shell. |
 | `ELEVENLABS_CALL_MODEL_ID` | `eleven_turbo_v2_5` | Model used only by hands-free voice-call replies (`purpose: "call"`), so call latency does not have to match read-aloud's `eleven_v3`. |
-| `ELEVENLABS_CALL_VOICE_ID` | unset (uses the selected/default voice) | Optional fixed voice for voice-call replies; useful for giving calls one consistent agent voice without changing each person's read-aloud voice. Must be in the allowlist when one is configured. |
+| `ELEVENLABS_CALL_VOICE_ID` | unset (uses the selected/default voice) | Optional fallback voice for voice-call replies when the caller names no voice (and the agent has configured none, see `docs/AGENT-VOICE.md`). An agent's own `voiceId` and modelId win over this and over `ELEVENLABS_CALL_MODEL_ID`. Must be in the allowlist when one is configured. |
 | `ELEVENLABS_CALL_OUTPUT_FORMAT` | `pcm_24000` | PCM (`pcm_<rate>`) format for call replies; the Mac helper plays the streamed 16-bit mono PCM while it arrives. |
 | `ELEVENLABS_BASE_URL` | `https://api.elevenlabs.io` | Override only for a proxy or test double. |
 | `ELEVENLABS_ENABLED` | enabled with key | Set `0`/`false`/`off` to disable without removing the key. |
 
-The bridge exposes `GET /api/speech/voices` (cached voice list) and `POST /api/speech/tts` (session-authenticated, 3,000-character cap, per-user rate limit). Replies are sent to ElevenLabs only when read aloud is requested; the bridge stores no audio and audits only `speech.tts` metadata (voice, character count, model/format), never the text. `POST /api/speech/tts` passes the upstream stream through as chunks; a request with `purpose: "call"` uses the call model/voice/PCM format and returns `x-audio-sample-rate`, `x-audio-channels` and `x-audio-encoding` headers so the Mac helper can play it progressively. The account API key needs only TTS and voices-read permissions.
+The bridge exposes `GET /api/speech/voices` (cached voice list) and `POST /api/speech/tts` (session-authenticated, 3,000-character cap, per-user rate limit). Replies are sent to ElevenLabs only when read aloud is requested; the bridge stores no audio and audits only `speech.tts` metadata (voice, character count, model/format), never the text. `POST /api/speech/tts` passes the upstream stream through as chunks; a request with `purpose: "call"` uses the call model/voice/PCM format and returns `x-audio-sample-rate`, `x-audio-channels` and `x-audio-encoding` headers so the Mac helper can play it progressively. A request may carry `modelId` (an agent's configured model override); a requested `voiceId` wins over `ELEVENLABS_CALL_VOICE_ID` for calls too, so an agent with its own voice file sounds like itself. Agents configure a voice in their own home (`docs/AGENT-VOICE.md`). The account API key needs only TTS and voices-read permissions.
 
 ### Authentication, people and sign-in
 
@@ -225,6 +231,7 @@ Every path below can be pointed at one persistent directory as in the sample env
 | `AVIARY_AUDIT` | `<repo>/data/audit.jsonl` | append-only hash-chained audit log |
 | `AVIARY_PREFS` | `<repo>/data/preferences.json` | per-person UI preferences |
 | `AVIARY_NOTES` / `AVIARY_NOTE_BLOBS` | `<repo>/data/notes.json` + `notes-blobs/` | notes-to-self records and private blobs |
+| `AVIARY_SESSION_TITLES` | `<repo>/data/session-titles.json` | the human's renaming of sessions over the harness's own titles |
 | `AVIARY_RUNTIME_TOKENS` | `./data/runtime-tokens.json` | SHA-256 hashes of agent runtime tokens (never plaintext) |
 | `AVIARY_DEVICES` | `./data/devices.json` | Native app device records: owner, label/platform, last-seen, revocation and SHA-256 token hashes (never plaintext) |
 | `AVIARY_AVATARS` | `<repo>/data/avatars/` | copies of portraits agents declared |
@@ -347,14 +354,14 @@ Set `AVIARY_PUBLIC_URL` to this exact HTTPS origin and `AVIARY_TRUST_PROXY=1`. D
 ## 7. Verify
 
 ```bash
-curl -fsS http://127.0.0.1:4173/healthz                 # liveness: "ok"
+curl -fsS http://127.0.0.1:4173/healthz                 # {"ok":true,"ref":"a206ba6","builtAt":"..."}
 curl -fsS https://aviary.example.com/api/auth-config    # {"mode":"better","passkeys":true,"email":...}
 sudo systemctl is-active aviary
 sudo journalctl -u aviary -n 50 --no-pager
 ```
 
-- `/healthz` is public liveness only.
-- `/health` and `/api/health` are signed-in readiness checks — sign in, then open the app or query them with a session (or a service-account bearer). Readiness is `200` only when every rostered harness's plugin answers and can be read; `/api/health` lists the agents the caller may see, while `/health` returns a minimal `{ok, asOf}` summary.
+- `/healthz` is public liveness: `{"ok":true}` plus the deployed `ref`/`builtAt` (and `version` when a `build.json` names one). An empty or malformed ref is omitted, never invented.
+- `/health` and `/api/health` are signed-in readiness checks — sign in, then open the app or query them with a session (or a service-account bearer). Readiness is `200` only when every rostered harness's plugin answers and can be read; `/api/health` lists the agents the caller may see, while `/health` returns a minimal `{ok, asOf}` summary. Both carry the same deploy ref fields.
 - If an agent shows `down`, confirm the plugin is running, its `bridge` URL and token match, and outbound WSS to your origin works. The legacy `file`/`cli` read paths should not appear on a channel-only deployment.
 
 ## 8. Data, backup and upgrades
@@ -375,7 +382,7 @@ sudo systemctl restart aviary
 
 Auth migrations run at startup. Restarting the bridge does not require restarting harness plugins; restarting a harness instance ends its active turns. A plugin update on a harness host likewise takes effect on that harness's next restart.
 
-**Automated deployments:** the repository's `infra/terraform/upload-ui.sh` and `deploy-origin.sh` show one S3/CloudFront + SSM deployment pattern; the Terraform example in [`infra/terraform/`](../infra/terraform) provisions a reference AWS origin and delivery layer. Hosted-instance deployment pipelines live outside this source repository; this document covers the server contract they deploy.
+**Automated deployments:** the repository's `infra/terraform/upload-ui.sh` and `deploy-origin.sh` show one S3/CloudFront + SSM deployment pattern; the Terraform example in [`infra/terraform/`](../infra/terraform) provisions a reference AWS origin and delivery layer. `deploy-origin.sh` takes the bundle's commit sha or tag as its tenth argument (`build-ref`) and records it with the deploy time as `AVIARY_BUILD_REF` / `AVIARY_BUILT_AT` in `/etc/aviary/aviary.env`, so `/healthz` reports the deployed ref; pass `github.sha` from the pipeline. Hosted-instance deployment pipelines live outside this source repository; this document covers the server contract they deploy.
 
 ## Run it locally
 

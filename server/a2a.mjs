@@ -106,6 +106,25 @@ function normalizePart(part, index) {
     if (typeof part.sha256 === "string" && part.sha256.trim()) file.sha256 = part.sha256.trim().slice(0, 128);
     return file;
   }
+  if (part.type === "artifact") {
+    // An artifact shared with a peer: the sender's plugin snapshots the HTML into the object store and
+    // the message carries the durable reference plus the artifact's identity for the peer's client.
+    const objectId = typeof part.objectId === "string" ? part.objectId.trim() : "";
+    if (!objectId) throw fail(`part ${index} artifact needs an objectId (local paths are not valid)`);
+    const artifact = { type: "artifact", objectId };
+    for (const [key, limit] of [
+      ["artifactId", 200],
+      ["sessionId", 200],
+      ["title", 220],
+      ["name", 220],
+      ["mime", 120],
+      ["sha256", 128],
+    ]) {
+      if (typeof part[key] === "string" && part[key].trim()) artifact[key] = part[key].trim().slice(0, limit);
+    }
+    if (Number.isFinite(part.size)) artifact.size = Number(part.size);
+    return artifact;
+  }
   throw fail(`part ${index} has an unknown type ${JSON.stringify(part.type)}`);
 }
 
@@ -138,6 +157,27 @@ export function normalizeParts(body = {}) {
         );
       }
     }
+    if (Array.isArray(body.artifacts)) {
+      for (const artifact of body.artifacts) {
+        if (!isObject(artifact)) throw fail("each artifact must be an object");
+        parts.push(
+          normalizePart(
+            {
+              type: "artifact",
+              objectId: artifact.objectId ?? artifact.id,
+              artifactId: artifact.artifactId,
+              sessionId: artifact.sessionId,
+              title: artifact.title,
+              name: artifact.name,
+              mime: artifact.mime,
+              size: artifact.size,
+              sha256: artifact.sha256,
+            },
+            parts.length,
+          ),
+        );
+      }
+    }
   }
   if (parts.length > MAX_PARTS) throw fail(`at most ${MAX_PARTS} parts`);
   return parts;
@@ -150,11 +190,17 @@ function resultParts(result, explicitParts) {
     if (Array.isArray(result.parts)) return normalizeParts({ parts: result.parts });
     // `text`, `data` and `files` are each optional: a reply that is only a file is that file, and
     // one with nothing of any of them is no answer at all (the caller records that it says so).
-    if (typeof result.text === "string" || result.data !== undefined || Array.isArray(result.files)) {
+    if (
+      typeof result.text === "string" ||
+      result.data !== undefined ||
+      Array.isArray(result.files) ||
+      Array.isArray(result.artifacts)
+    ) {
       return normalizeParts({
         ...(typeof result.text === "string" ? { text: result.text } : {}),
         ...(result.data !== undefined ? { data: result.data } : {}),
         ...(Array.isArray(result.files) ? { files: result.files } : {}),
+        ...(Array.isArray(result.artifacts) ? { artifacts: result.artifacts } : {}),
       });
     }
     if (Object.keys(result).length === 0) return [];
@@ -789,7 +835,7 @@ export function createA2A({
       else if (body.data === undefined) partsBody = { ...body, data: { items: projectedItems } };
     }
     effectiveParts = normalizeParts(partsBody);
-    if (effectiveParts.length === 0 && state !== "rejected") throw fail("text, data, files or parts are required", 400);
+    if (effectiveParts.length === 0 && state !== "rejected") throw fail("text, data, files, artifacts or parts are required", 400);
     if (toPerson && state !== "rejected" && effectiveParts.some((part) => part.type !== "text")) {
       throw fail("a message to a person carries text only — a chat cannot show a file or data", 400);
     }

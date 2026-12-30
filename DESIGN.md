@@ -402,9 +402,15 @@ panel, which owns the menu and clipboard; inputs and editable fields keep their 
 **Home is the first tab, and it is not a document.** The panel lands on it when nothing is open, and
 it can never be closed. It is a **dossier read top-down**, not a dashboard: the agent is one line —
 avatar, name, `harness · instance · host`, its computed state as a badge in that same line, and a quiet
-**overview** link; then the session leads with its title (and the **close session** pill, which becomes
-**unclose** once closed and is disabled while a turn runs — closing is the same Aviary visibility flag
-the agent uses: the session leaves the rail but stays here and on the agent page's closed list) and a
+**overview** link; then the session leads with its **editable title** — click it and type: a pause in
+typing auto-saves the name (no save button), Enter or blur commits at once, Escape cancels, and a blank
+field keeps a chat's current name (a note clears back to its derived title). A harness exposes no
+rename, so the bridge keeps the human's title override beside its other state and returns it in the
+session list and detail, which puts the renamed title on the rail row, the chat header, the agent page
+and the palette alike; the harness's own title stays underneath (cleared through the bridge when the
+override is removed). Beside the title is the **Close** pill, which becomes **unclose** once closed and
+is disabled while a turn runs — closing is the same Aviary visibility flag
+the agent uses: the session leaves the rail but stays here and on the agent page's closed list — and a
 labelled fact grid: status, model, **harness**, **context** (meter + used / window + percent),
 **started** from the harness's creation time or — when it reports only the last activity — the session
 log's birth time on disk, and only when it reads differently from active (the latest activity is never
@@ -835,6 +841,13 @@ change because a lease is held.
 The header is one line: the agent's identity left, the session's title and state right, both two lines
 tall so the 30 px avatar sits level with the title block. Four stacked lines were a third of a laptop
 pane spent on saying who and what.
+
+**Scheduled work bound to a conversation sits at the top of the transcript, not in the header.** A
+quiet `.list-card` strip — a small clock glyph and a faint label above title/meta rows — carries the
+same facts as the agent page's schedules fact, scoped to what delivers here: next fire, cadence, last
+delivery. An active schedule with no armed occurrence says `no next fire` in the amber warning tone
+(`.chip-warn`) rather than quietly reading as active; an off row is muted, and a missing last delivery
+says `no delivery yet`. It is a read-only fact like the dossier row, not a message and not a control.
 
 ## Browser surfaces are part of the design
 

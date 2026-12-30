@@ -4,7 +4,7 @@
 // "accepted, no reply yet", so nothing that is not a delivery may ever exit 2.
 
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -262,6 +262,22 @@ describe("Aviary's messaging client", () => {
     });
   });
 
+  it("resolves relative --file paths from the client's cwd, so a workspace-relative path is not lost", async () => {
+    mkdirSync(join(work, "reports"), { recursive: true });
+    writeFileSync(join(work, "reports", "weekly.md"), "# weekly\n");
+    const expected = join(realpathSync(work), "reports", "weekly.md");
+    const py = await a2a("send", "maple", "see attached", "--file", "reports/weekly.md");
+    expect(py.status, py.stderr).toBe(0);
+    expect(posted[0].body.files).toEqual([{ path: expected }]);
+    const node = await nodeClient("send", "maple", "see attached", "--file", "./reports/weekly.md");
+    expect(node.status, node.stderr).toBe(0);
+    expect(posted[1].body.files).toEqual([{ path: expected }]);
+    // reply resolves the same way
+    const replied = await a2a("reply", "req_1", "--text", "here", "--file", "reports/weekly.md");
+    expect(replied.status, replied.stderr).toBe(0);
+    expect(posted[2].body.files).toEqual([{ path: expected }]);
+  });
+
   it("reply reads its text from --body-file, whole, so the shell never parses it", async () => {
     const file = join(work, "answer.md");
     const text = `Done.\n\nDusk's reply, verbatim:\n\n    Why don't scientists trust atoms? Because they make up everything!\n`;
@@ -288,6 +304,33 @@ describe("Aviary's messaging client", () => {
     expect((await a2a("send", "maple", "note", "--wait", "--timeout", "0.2")).status).toBe(3);
     requestState = "delivered";
     expect((await a2a("await", "req_1", "--timeout", "0.2")).status).toBe(2);
+  });
+
+  it("sends --artifact paths as artifacts, resolved from the client's cwd, and prints fetched artifact paths", async () => {
+    mkdirSync(join(work, "artifacts", "s1"), { recursive: true });
+    writeFileSync(join(work, "artifacts", "s1", "weekly.html"), "<h1>Weekly</h1>");
+    const expected = join(realpathSync(work), "artifacts", "s1", "weekly.html");
+    const py = await a2a("send", "maple", "see artifact", "--artifact", "artifacts/s1/weekly.html");
+    expect(py.status, py.stderr).toBe(0);
+    expect(posted[0].body.artifacts).toEqual([{ path: expected }]);
+    const node = await nodeClient("send", "maple", "see artifact", "--artifact", "./artifacts/s1/weekly.html");
+    expect(node.status, node.stderr).toBe(0);
+    expect(posted[1].body.artifacts).toEqual([{ path: expected }]);
+    requestDetail = {
+      request: { id: "req_1", state: "completed" },
+      messages: [
+        {
+          kind: "result",
+          parts: [
+            { type: "artifact", title: "Weekly report", name: "weekly.html", path: "/ws/inbox/req_1/weekly.html" },
+            { type: "artifact", title: "Remote", name: "remote.html", url: "https://example.test/remote.html" },
+          ],
+        },
+      ],
+    };
+    expect((await a2a("status", "req_1")).stdout).toBe(
+      "req_1 completed\nartifact: Weekly report -> /ws/inbox/req_1/weekly.html\nartifact: Remote (download: https://example.test/remote.html)\n",
+    );
   });
 
   it("names where an answer's file was saved, and shows a completion that has no answer of its own", async () => {

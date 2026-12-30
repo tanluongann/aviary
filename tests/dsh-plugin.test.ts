@@ -239,8 +239,12 @@ describe("the DSH plugin answers the harness contract", () => {
     // tags are the agent's own file; the plugin serves them on the same handshake
     expect(body.capabilities).toContain("tags");
     expect(body.routes.tags).toBe("GET|PUT /tags");
+    expect(body.routes.voice).toBe("GET /voice");
     expect(body.capabilities).toContain("schedules");
     expect(body.routes.schedules).toBe("GET /schedules");
+    // watchdogs probe /health; it is the same handshake as /describe
+    expect(body.routes.health).toBe("GET /health");
+    expect((await request("GET", "/health")).status).toBe(200);
   });
 
   it("does not advertise schedules when the profile has no schedule service", async () => {
@@ -577,6 +581,20 @@ describe("the DSH plugin answers the harness contract", () => {
     const read = await request("GET", "/sessions/s-context");
     const items = read.body.items as Array<{ text: string }>;
     expect(items.map((i) => i.text)).toEqual(["the real message"]);
+  });
+
+  it("serves the agent's own voice file, read fresh and validated", async () => {
+    expect((await request("GET", "/voice")).body).toEqual({ voice: {} });
+    writeFileSync(join(profileDir, "aviary-voice.json"), JSON.stringify({ voiceId: "hope", modelId: "eleven_v4" }));
+    expect((await request("GET", "/voice")).body).toEqual({ voice: { voiceId: "hope", modelId: "eleven_v4" } });
+    // the obvious aliases work; junk is dropped rather than reported
+    writeFileSync(join(profileDir, "aviary-voice.json"), JSON.stringify({ voice: "hope", model: "eleven_v4" }));
+    expect((await request("GET", "/voice")).body).toEqual({ voice: { voiceId: "hope", modelId: "eleven_v4" } });
+    writeFileSync(join(profileDir, "aviary-voice.json"), JSON.stringify({ voiceId: "bad voice!", modelId: "ok" }));
+    expect((await request("GET", "/voice")).body).toEqual({ voice: {} });
+    writeFileSync(join(profileDir, "aviary-voice.json"), "not json");
+    expect((await request("GET", "/voice")).body).toEqual({ voice: {} });
+    rmSync(join(profileDir, "aviary-voice.json"));
   });
 
   it("serves the agent's own appearance and portrait", async () => {

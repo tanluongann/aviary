@@ -12,6 +12,7 @@ import {
   threadToSession,
 } from "../src/lib/threads";
 import type { Agent, HubThreadDetail, HubThreadSummary } from "../src/types";
+import { tabFromAttachment } from "../src/lib/content";
 
 const roster = (id: string, name: string, hue: number): Agent => ({ id, name, runtimes: [], theme: { hue } });
 const agents = [roster("hazel", "Hazel", 250), roster("dusk", "Dusk", 10)];
@@ -179,6 +180,51 @@ describe("hub thread helpers", () => {
     expect(session.items[2].attachments).toEqual([
       { id: "obj_3", kind: "image", url: "https://cdn.example/pixel.png", mime: "image/png", title: "pixel.png" },
     ]);
+  });
+
+  it("renders a peer artifact part as an openable HTML attachment with its title", () => {
+    const detail: HubThreadDetail = {
+      thread: thread(),
+      participants: thread().participants,
+      messages: [
+        {
+          seq: 1,
+          id: "msg_art",
+          threadId: "thr_1",
+          sender: { kind: "agent", id: "dusk" },
+          kind: "result",
+          parts: [
+            {
+              type: "artifact",
+              objectId: "file_art",
+              artifactId: "weekly-report.html",
+              sessionId: "sess-1",
+              title: "Weekly report",
+              name: "weekly-report.html",
+              mime: "text/html",
+              url: "https://files.example/weekly-report.html",
+            },
+          ],
+          createdAt: "2026-12-19T10:02:00.000Z",
+        },
+      ],
+      requests: [request("r1", "completed")],
+    };
+    const session = threadDetailToSession(detail, "hazel", agents, "2026-12-19T10:06:00.000Z");
+    const attachment = session.items[0].attachments?.[0];
+    expect(attachment).toMatchObject({
+      id: "file_art",
+      kind: "file",
+      url: "https://files.example/weekly-report.html",
+      mime: "text/html",
+      title: "Weekly report",
+    });
+    // The content panel opens it in the same sandboxed HTML reader as the peer's own artifacts.
+    expect(tabFromAttachment(attachment!)).toMatchObject({
+      kind: "html",
+      title: "Weekly report",
+      url: "https://files.example/weekly-report.html",
+    });
   });
 
   it("cleans malformed summaries and details instead of trusting the wire", () => {

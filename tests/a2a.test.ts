@@ -128,6 +128,60 @@ const humans = {
 };
 
 describe("the communication hub", () => {
+  it("carries a shared artifact as its own part type, with the sender's identity and a durable object id", () => {
+    const hub = makeHub();
+    const sent = hub.submit(
+      {
+        to: "willow",
+        text: "see the report",
+        clientId: "art-1",
+        artifacts: [
+          {
+            objectId: "file_art",
+            artifactId: "weekly.html",
+            sessionId: "sess-1",
+            title: "Weekly report",
+            name: "weekly.html",
+            mime: "text/html",
+            size: 24,
+            sha256: "a".repeat(64),
+          },
+        ],
+      },
+      { sender: dusk },
+    ) as any;
+    expect(sent.httpStatus).toBe(202);
+    expect(sent.message.parts).toEqual([
+      { type: "text", text: "see the report" },
+      {
+        type: "artifact",
+        objectId: "file_art",
+        artifactId: "weekly.html",
+        sessionId: "sess-1",
+        title: "Weekly report",
+        name: "weekly.html",
+        mime: "text/html",
+        size: 24,
+        sha256: "a".repeat(64),
+      },
+    ]);
+    // Local paths and missing object ids are refused, exactly like a file part.
+    expect(() =>
+      hub.submit({ to: "willow", artifacts: [{ path: "/etc/passwd" }] }, { sender: dusk }),
+    ).toThrow(/objectId/);
+    // An answer can carry one too: result artifacts become parts on the result message.
+    const answered = hub.pluginState({
+      agentId: "willow",
+      requestId: sent.request.id,
+      state: "completed",
+      result: { text: "here", artifacts: [{ objectId: "file_art2", title: "Second", mime: "text/html" }] },
+    }) as any;
+    expect(answered.message.parts).toEqual([
+      { type: "text", text: "here" },
+      { type: "artifact", objectId: "file_art2", title: "Second", mime: "text/html" },
+    ]);
+  });
+
   it("creates one direct thread per pair and delivers a request through its lifecycle", async () => {
     const delivered: Array<{ agent: string; payload: any }> = [];
     const hub = makeHub({

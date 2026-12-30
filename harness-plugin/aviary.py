@@ -9,9 +9,11 @@ authenticated runtime binding, never a flag.
 
 Usage:
   aviary send <agent> | user:<person> "message" [--text ...] [--body-file ...] [--intent K] [--purpose K]
-                    [--topics a,b] [--client-id ID] [--file PATH ...] [--wait] [--timeout N] [--json]
+                    [--topics a,b] [--client-id ID] [--file PATH ...] [--artifact PATH ...] [--wait]
+                    [--timeout N] [--json]
                     [--session ID]     # to a person: the chat to say it in
-  aviary reply <request-id> (--text "final answer" | --body-file FILE) [--data JSON] [--parts JSON] [--file PATH ...] [--json]
+  aviary reply <request-id> (--text "final answer" | --body-file FILE) [--data JSON] [--parts JSON]
+                    [--file PATH ...] [--artifact PATH ...] [--json]
   aviary progress <request-id> --label "..." [--percent N] [--eta N] [--text ...]
   aviary status <request-id> | aviary await <request-id> [--timeout N]
   aviary agents [--json]        # who you can talk to, topics, interests, skills
@@ -89,6 +91,12 @@ def target_of(value: str) -> dict | str:
     return value
 
 
+def attach_specs(paths: list[str]) -> list[dict]:
+    """Attach paths as the caller's shell meant them: relative paths resolve from this client's cwd,
+    not from the plugin's workspace root. The plugin still rejects anything outside the workspace."""
+    return [{"path": os.path.abspath(os.path.expanduser(path))} for path in paths]
+
+
 def call(method: str, path: str, body: dict | None = None, url: str | None = None) -> tuple[int, dict]:
     base = discover_url(url)
     data = json.dumps(body).encode("utf-8") if body is not None else None
@@ -130,6 +138,16 @@ def file_line(part: dict) -> str:
     return f"file: {name}" + (f" (download: {part['url']})" if part.get("url") else "")
 
 
+def artifact_line(part: dict) -> str:
+    """An artifact in a message: its title, and where the adapter fetched it on this machine."""
+    title = str(part.get("title") or part.get("name") or part.get("artifactId") or part.get("objectId") or "artifact")
+    if part.get("path"):
+        return f"artifact: {title} -> {part['path']}"
+    if part.get("note"):
+        return f"artifact: {title} ({part['note']})"
+    return f"artifact: {title}" + (f" (download: {part['url']})" if part.get("url") else "")
+
+
 def text_of(message: dict | None) -> str:
     parts = (message or {}).get("parts")
     if not isinstance(parts, list):
@@ -144,6 +162,8 @@ def text_of(message: dict | None) -> str:
             rendered.append(json.dumps(part.get("data")))
         elif part.get("type") == "file":
             rendered.append(file_line(part))
+        elif part.get("type") == "artifact":
+            rendered.append(artifact_line(part))
     return "\n".join(item for item in rendered if item)
 
 
@@ -216,6 +236,7 @@ def main() -> None:
     p.add_argument("--client-id", default=None)
     p.add_argument("--data", default=None)
     p.add_argument("--file", action="append", default=[], help="attach a workspace file (repeatable)")
+    p.add_argument("--artifact", action="append", default=[], help="share an HTML artifact from the workspace (repeatable)")
     p.add_argument("--wait", action="store_true")
     p.add_argument("--timeout", type=float, default=120)
     p.add_argument("--json", action="store_true")
@@ -231,6 +252,7 @@ def main() -> None:
     p.add_argument("--data", default=None)
     p.add_argument("--parts", default=None)
     p.add_argument("--file", action="append", default=[], help="attach a workspace file (repeatable)")
+    p.add_argument("--artifact", action="append", default=[], help="share an HTML artifact from the workspace (repeatable)")
     p.add_argument("--json", action="store_true")
 
     p = sub.add_parser("progress", help="report interim progress")
@@ -337,9 +359,11 @@ def main() -> None:
                 except ValueError:
                     die("--data must be JSON")
             if args.file:
-                body["files"] = [{"path": path} for path in args.file]
-            if not text and "data" not in body and "files" not in body:
-                die("send needs a message, --text, --body-file, --data or --file")
+                body["files"] = attach_specs(args.file)
+            if args.artifact:
+                body["artifacts"] = attach_specs(args.artifact)
+            if not text and "data" not in body and "files" not in body and "artifacts" not in body:
+                die("send needs a message, --text, --body-file, --data, --file or --artifact")
             status, receipt = call("POST", "/a2a/send", body, url)
             if not (200 <= status < 300):
                 # A refusal is its own exit code whichever output was asked for: a caller that reads
@@ -386,9 +410,11 @@ def main() -> None:
                 except ValueError:
                     die("--parts must be JSON")
             if args.file:
-                body["files"] = [{"path": path} for path in args.file]
+                body["files"] = attach_specs(args.file)
+            if args.artifact:
+                body["artifacts"] = attach_specs(args.artifact)
             if not body:
-                die("reply needs --text, --body-file, --data, --parts or --file")
+                die("reply needs --text, --body-file, --data, --parts, --file or --artifact")
             print_request(request_json("POST", f"/a2a/requests/{args.requestId}/reply", body, url), args.json)
             return
         if args.cmd == "progress":

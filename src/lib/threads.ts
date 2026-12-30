@@ -80,15 +80,21 @@ const cleanPart = (value: unknown): HubMessagePart | undefined => {
   if (!isObject(value)) return undefined;
   if (value.type === "text") return typeof value.text === "string" ? { type: "text", text: value.text } : undefined;
   if (value.type === "data") return { type: "data", data: value.data };
-  if (value.type === "file") {
+  if (value.type === "file" || value.type === "artifact") {
     const objectId = text(value.objectId);
     const name = text(value.name);
     const mime = text(value.mime);
     const url = text(value.url);
     const expiresAt = text(value.expiresAt);
+    const artifactId = text(value.artifactId);
+    const sessionId = text(value.sessionId);
+    const title = text(value.title);
     return {
-      type: "file",
+      type: value.type,
       ...(objectId ? { objectId } : {}),
+      ...(artifactId ? { artifactId } : {}),
+      ...(sessionId ? { sessionId } : {}),
+      ...(title ? { title } : {}),
       ...(name ? { name } : {}),
       ...(mime ? { mime } : {}),
       ...(typeof value.size === "number" && Number.isFinite(value.size) ? { size: value.size } : {}),
@@ -270,11 +276,15 @@ const messageToItem = (message: HubMessage, agentId: string, agents: Agent[] = [
       if (part.text?.trim()) texts.push(part.text);
     } else if (part.type === "data") {
       texts.push(`data: ${JSON.stringify(part.data)}`);
-    } else if (part.type === "file") {
-      const title = part.name ?? part.objectId ?? "file";
+    } else if (part.type === "file" || part.type === "artifact") {
+      const isArtifact = part.type === "artifact";
+      const title = isArtifact
+        ? part.title ?? part.name ?? part.artifactId ?? part.objectId ?? "artifact"
+        : part.name ?? part.objectId ?? "file";
       if (part.url) {
         attachments.push({
           id: part.objectId ?? `${message.id}-${attachments.length}`,
+          // an HTML artifact opens as an html tab in the content panel through the same attachment path
           kind: attachmentKind(part.mime),
           url: part.url,
           ...(part.mime ? { mime: part.mime } : {}),
@@ -282,7 +292,7 @@ const messageToItem = (message: HubMessage, agentId: string, agents: Agent[] = [
           title,
         });
       } else {
-        texts.push(`file: ${title} (unavailable)`);
+        texts.push(`${isArtifact ? "artifact" : "file"}: ${title} (unavailable)`);
       }
     }
   }

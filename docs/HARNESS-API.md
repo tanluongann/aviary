@@ -8,6 +8,7 @@ Where this document says "session", it means that object.
 
 ```
 GET  /describe                      → { contract: 1, agent, runtime, capabilities }
+GET  /health                        → the same handshake (a watchdog probe; never 404)
 GET  /sessions                      → Session[]            (projections, no items)
 GET  /sessions/:id?before=<cursor>  → Session + items + artifacts (windowed; `before` = the page older than this line)
 GET  /sessions/:id/artifacts         → { artifacts: Artifact[] } (full payloads)
@@ -25,6 +26,7 @@ POST /approvals/:id                 { verdict, note? }     → { ok: true }
 GET  /attachments/:session/:id      → the bytes (or a `ui` part's markup), range-capable
 GET  /theme                         → { hue?, avatar: { hue?, initials?, image?: "/avatar", version? } }  (when `theme` is advertised)
 GET  /avatar                        → the agent's portrait bytes (image/gif, image/png, …)
+GET  /voice                         → { voice: { voiceId, modelId? } }                      (the agent's own voice file; `{}` when none)
 GET  /tags                          → { tags: string[] }                                   (when `tags` is advertised)
 PUT  /tags                          { tags: string[] } → { tags: string[] }                 (the full list replaces the old one)
 GET  /schedules                     → { schedules: Schedule[] }                             (when `schedules` is advertised)
@@ -49,6 +51,13 @@ Rules:
   without a real timestamp must omit it rather than send `now`. The client already has an index with
   both, and an invented value overrides a good one — measured 2026-12-04, when a plugin echoing the id
   renamed every row in the window to a uuid.
+- **An agent's voice is its own file too.** `GET /voice` returns `{voice: {voiceId, modelId?}}` from
+  the agent's home (`~/.aviary/voice.json` in aerie, `aviary-voice.json` in the DSH profile; see
+  `docs/AGENT-VOICE.md`). The bridge normalises it onto `Agent.voice` in `GET /api/agents`; the window
+  reads that agent's replies aloud and calls it in that voice/model, overriding the person's default
+  read-aloud voice and the bridge-wide call voice. A missing or malformed file is `{}`, never an error.
+- **`/health` and `/describe` answer on every loopback door**, including the ephemeral adapter-only
+  door: watchdogs probe the discovery URL from `.aviary.json` while no harness session route is exposed.
 - **`/sessions` is what the harness can name, not what exists.** A harness may hold only what it has
   touched since it started; the client's index is the authority on the full list, and the plugin is the
   authority on a session's *live* state and transcript. A miss is `404`, never an empty session.

@@ -83,6 +83,9 @@ const VOICE_TURN_INSTRUCTION =
 // reads it (the harness owns the agent's machine); Aviary only ever asks the plugin. A missing or broken
 // file is "no appearance", never an error.
 const THEME_FILE = "aviary-theme.json";
+// The agent's voice for read-aloud and calls (docs/AGENT-VOICE.md): `{voiceId, modelId?}`, its own
+// file, read fresh on every request. Missing or broken means "no voice of its own", never an error.
+const VOICE_FILE = "aviary-voice.json";
 /**
  * Tags are the agent's own too: the same small file it can write with its normal tools
  * (docs/AGENT-TAGS.md). Read fresh on every request, so an agent's edit needs no restart; written
@@ -1044,6 +1047,23 @@ export function apply(ctx, config = {}) {
     }
     return { theme, name };
   };
+  /** The agent's voice file, validated: only a safe voice id (and optional model) leaves. */
+  const agentVoice = () => {
+    if (!profileDir) return {};
+    let value;
+    try {
+      value = JSON.parse(readFileSync(join(profileDir, VOICE_FILE), "utf8"));
+    } catch {
+      return {};
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    const voiceInput = typeof value.voiceId === "string" ? value.voiceId : typeof value.voice === "string" ? value.voice : "";
+    const modelInput = typeof value.modelId === "string" ? value.modelId : typeof value.model === "string" ? value.model : "";
+    const out = {};
+    if (/^[A-Za-z0-9_-]{1,80}$/.test(voiceInput.trim())) out.voiceId = voiceInput.trim();
+    if (/^[A-Za-z0-9._-]{1,60}$/.test(modelInput.trim())) out.modelId = modelInput.trim();
+    return out.voiceId ? out : {};
+  };
 
   // ---- the agent's tags (its own file; the plugin validates, nothing else reads it) ----
   const cleanTag = (value) => (typeof value === "string" ? value.trim().replace(/^#+/, "").trim() : "");
@@ -1423,6 +1443,44 @@ export function apply(ctx, config = {}) {
     }
     return result;
   };
+  /** Upload one file's bytes to the hub object store; returns the object ref fields. */
+  const a2aUploadBytes = async ({ name, mime, bytes }) => {
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const ticketResult = await a2aHubCall("POST", "/api/a2a/runtime/uploads", {
+      name,
+      mime,
+      size: bytes.length,
+      sha256,
+    });
+    if (!ticketResult.ok) {
+      throw Object.assign(new Error(String(ticketResult.body?.error ?? "upload ticket failed")), {
+        status: ticketResult.status,
+      });
+    }
+    const ticket = ticketResult.body;
+    const uploadUrl = /^https?:\/\//i.test(ticket.upload?.url ?? "")
+      ? ticket.upload.url
+      : `${bridgeBase}${ticket.upload?.url ?? ""}`;
+    const put = await fetch(uploadUrl, {
+      method: ticket.upload?.method ?? "PUT",
+      headers: { ...(ticket.upload?.headers ?? {}), "content-type": mime },
+      body: bytes,
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!put.ok) throw Object.assign(new Error(`upload failed (${put.status})`), { status: 502 });
+    const done = await a2aHubCall("POST", `/api/a2a/runtime/uploads/${encodeURIComponent(ticket.id)}/complete`, {});
+    if (!done.ok) {
+      throw Object.assign(new Error(String(done.body?.error ?? "upload completion failed")), { status: done.status });
+    }
+    const file = done.body;
+    return {
+      objectId: file.objectId ?? file.id,
+      name: file.name ?? name,
+      mime: file.mime ?? mime,
+      size: file.size ?? bytes.length,
+      ...(file.sha256 ?? sha256 ? { sha256: file.sha256 ?? sha256 } : {}),
+    };
+  };
   /** Upload agent workspace files to the hub object store; returns object refs for message parts. */
   const a2aUploadFiles = async (files) => {
     if (!Array.isArray(files) || files.length === 0) return [];
@@ -1437,13 +1495,16 @@ export function apply(ctx, config = {}) {
       }
       const source = typeof raw.path === "string" ? raw.path : typeof raw.file === "string" ? raw.file : "";
       if (!source) throw Object.assign(new Error("a file needs a path"), { status: 400 });
+      const candidate = isAbsolute(source) ? source : join(root, source);
       let real;
       let info;
       try {
-        real = realpathSync(isAbsolute(source) ? source : join(root, source));
+        real = realpathSync(candidate);
         info = statSync(real);
       } catch {
-        throw Object.assign(new Error(`no such file: ${source}`), { status: 404 });
+        throw Object.assign(new Error(`no such file: ${source} (looked for ${candidate} inside the workspace ${root})`), {
+          status: 404,
+        });
       }
       if (real !== root && !real.startsWith(root + sep)) {
         throw Object.assign(new Error("path is outside the agent's workspace"), { status: 403 });
@@ -1455,40 +1516,76 @@ export function apply(ctx, config = {}) {
       const name = safeFileName(raw.name ?? basename(real));
       const mime = safeMime(raw.mime ?? ATTACHMENT_TYPES[extname(real).slice(1).toLowerCase()]);
       const bytes = await readFile(real);
-      const sha256 = createHash("sha256").update(bytes).digest("hex");
-      const ticketResult = await a2aHubCall("POST", "/api/a2a/runtime/uploads", {
-        name,
-        mime,
-        size: bytes.length,
-        sha256,
-      });
-      if (!ticketResult.ok) {
-        throw Object.assign(new Error(String(ticketResult.body?.error ?? "upload ticket failed")), {
-          status: ticketResult.status,
+      out.push(await a2aUploadBytes({ name, mime, bytes }));
+    }
+    return out;
+  };
+  /**
+   * Upload HTML artifacts from the workspace to the object store as `artifact` refs. The bytes are
+   * the artifact snapshot at send time; the ref keeps its id, session and title so the peer's client
+   * renders it as an artifact instead of a raw file, and only one reference travels.
+   */
+  const a2aUploadArtifacts = async (artifacts) => {
+    if (!Array.isArray(artifacts) || artifacts.length === 0) return [];
+    const root = realpathSync(workspaceCwd ?? profileDir ?? ".");
+    const artifactsRoot = join(root, "artifacts");
+    const out = [];
+    let total = 0;
+    for (const raw of artifacts) {
+      if (!raw || typeof raw !== "object") throw Object.assign(new Error("each artifact must be an object"), { status: 400 });
+      if (typeof raw.objectId === "string" && raw.objectId) {
+        out.push({ type: "artifact", ...raw });
+        continue;
+      }
+      const source = typeof raw.path === "string" ? raw.path : typeof raw.file === "string" ? raw.file : "";
+      if (!source) throw Object.assign(new Error("an artifact needs a path"), { status: 400 });
+      const candidate = isAbsolute(source) ? source : join(root, source);
+      let real;
+      let info;
+      try {
+        real = realpathSync(candidate);
+        info = statSync(real);
+      } catch {
+        throw Object.assign(new Error(`no such artifact: ${source} (looked for ${candidate} inside the workspace ${root})`), {
+          status: 404,
         });
       }
-      const ticket = ticketResult.body;
-      const uploadUrl = /^https?:\/\//i.test(ticket.upload?.url ?? "")
-        ? ticket.upload.url
-        : `${bridgeBase}${ticket.upload?.url ?? ""}`;
-      const put = await fetch(uploadUrl, {
-        method: ticket.upload?.method ?? "PUT",
-        headers: { ...(ticket.upload?.headers ?? {}), "content-type": mime },
-        body: bytes,
-        signal: AbortSignal.timeout(30_000),
-      });
-      if (!put.ok) throw Object.assign(new Error(`upload failed (${put.status})`), { status: 502 });
-      const done = await a2aHubCall("POST", `/api/a2a/runtime/uploads/${encodeURIComponent(ticket.id)}/complete`, {});
-      if (!done.ok) {
-        throw Object.assign(new Error(String(done.body?.error ?? "upload completion failed")), { status: done.status });
+      if (real !== root && !real.startsWith(root + sep)) {
+        throw Object.assign(new Error("path is outside the agent's workspace"), { status: 403 });
       }
-      const file = done.body;
+      if (!info.isFile() || info.size === 0) throw Object.assign(new Error("not a regular non-empty file"), { status: 400 });
+      if (info.size > MAX_ARTIFACT_BYTES) throw Object.assign(new Error("artifact is too large; 256 KiB"), { status: 413 });
+      total += info.size;
+      if (total > MAX_ARTIFACT_BYTES) throw Object.assign(new Error("artifacts are too large; 256 KiB in total"), { status: 413 });
+      const fileName = basename(real);
+      if (!/\.html?$/i.test(fileName)) throw Object.assign(new Error("an artifact must be an HTML file (.html)"), { status: 400 });
+      const name = safeFileName(raw.name ?? fileName);
+      const bytes = await readFile(real);
+      const stored = await a2aUploadBytes({ name, mime: "text/html", bytes });
+      const insideArtifacts = real.startsWith(artifactsRoot + sep);
+      const relative = insideArtifacts ? real.slice(artifactsRoot.length + 1).split(sep) : [];
+      const artifactId =
+        typeof raw.artifactId === "string" && raw.artifactId.trim()
+          ? raw.artifactId.trim()
+          : relative.length === 2
+            ? relative[1]
+            : fileName;
+      const sessionId =
+        typeof raw.sessionId === "string" && raw.sessionId.trim()
+          ? raw.sessionId.trim()
+          : relative.length === 2
+            ? relative[0]
+            : undefined;
+      const title =
+        typeof raw.title === "string" && raw.title.trim()
+          ? raw.title.trim()
+          : fileName.replace(/\.html?$/i, "").replace(/[-_]+/g, " ").trim() || "artifact";
       out.push({
-        objectId: file.objectId ?? file.id,
-        name: file.name ?? name,
-        mime: file.mime ?? mime,
-        size: file.size ?? bytes.length,
-        ...(file.sha256 ?? sha256 ? { sha256: file.sha256 ?? sha256 } : {}),
+        type: "artifact",
+        ...stored,
+        artifactId,
+        ...(sessionId ? { sessionId } : {}),
+        title,
       });
     }
     return out;
@@ -1501,13 +1598,13 @@ export function apply(ctx, config = {}) {
    * their names and a copy already fetched is used again instead of being fetched twice.
    */
   const a2aFetchFiles = async (dir, parts, { reuse = false } = {}) => {
-    const due = (Array.isArray(parts) ? parts : []).filter((part) => part?.type === "file");
+    const due = (Array.isArray(parts) ? parts : []).filter((part) => part?.type === "file" || part?.type === "artifact");
     if (due.length === 0) return [];
     mkdirSync(dir, { recursive: true });
     const out = [];
     let total = 0;
     for (const [index, part] of due.entries()) {
-      const name = safeFileName(part.name ?? part.objectId ?? `file-${index + 1}`);
+      const name = safeFileName(part.name ?? part.title ?? part.objectId ?? `file-${index + 1}`);
       const entry = { part, name, path: undefined, note: undefined };
       out.push(entry);
       let target = join(dir, `${randomUUID()}-${name}`);
@@ -1558,7 +1655,7 @@ export function apply(ctx, config = {}) {
     const parts = (Array.isArray(detail?.messages) ? detail.messages : [])
       .filter((message) => message?.kind === "result" || message?.kind === "error")
       .flatMap((message) => (Array.isArray(message.parts) ? message.parts : []))
-      .filter((part) => part?.type === "file");
+      .filter((part) => part?.type === "file" || part?.type === "artifact");
     if (!requestId || parts.length === 0) return;
     for (const { part, path, note } of await a2aFetchFiles(inboxOf(requestId), parts, { reuse: true })) {
       if (path) part.path = path;
@@ -1601,6 +1698,9 @@ export function apply(ctx, config = {}) {
         if (part?.type === "file") {
           return `file: ${part.name ?? part.objectId} (${part.mime ?? "application/octet-stream"}, objectId ${part.objectId})`;
         }
+        if (part?.type === "artifact") {
+          return `artifact: ${part.title ?? part.name ?? part.objectId} (${part.mime ?? "text/html"}, objectId ${part.objectId})`;
+        }
         return "";
       })
       .filter(Boolean)
@@ -1619,7 +1719,7 @@ export function apply(ctx, config = {}) {
       "---",
       "This is a request from another agent through Aviary. Reply in this turn or, when the work outlives the turn, record the final answer with the client:",
       `  ${aviaryCommand} reply ${request?.id ?? "<request-id>"} --text "<final answer>"`,
-      "When the requester asked for a file, add --file <path in this workspace> for each one.",
+      "When the requester asked for a file, add --file <path in this workspace> for each one; to share an HTML artifact from this workspace, add --artifact <path> instead.",
       `Interim status, display only:  ${aviaryCommand} progress ${request?.id ?? "<request-id>"} --label "<status>"`,
       `The client speaks as this agent; do not use --from. If you do not call reply, the last assistant text at the end of your turn is reported as a turn-end completion.`,
       `Discover who you can talk to and their interests with:  ${aviaryCommand} agents`,
@@ -1912,6 +2012,7 @@ export function apply(ctx, config = {}) {
     // The handshake is also the discovery surface: an agent should not have to guess `/attachments`.
     routes: {
       describe: "GET /describe",
+      health: "GET /health",
       sessions: "GET /sessions",
       session: "GET /sessions/:id?before=<seq>",
       create: "POST /sessions",
@@ -1927,6 +2028,7 @@ export function apply(ctx, config = {}) {
       progressRemove: "DELETE /sessions/:id/progress/:taskId",
       events: "GET /events",
       theme: "GET /theme",
+      voice: "GET /voice",
       avatar: "GET /avatar",
       tags: "GET|PUT /tags",
       ...(schedules ? { schedules: "GET /schedules" } : {}),
@@ -1944,7 +2046,7 @@ export function apply(ctx, config = {}) {
     },
     a2a: {
       contract: 1,
-      accepts: ["text", "data", "file"],
+      accepts: ["text", "data", "file", "artifact"],
       completion: ["explicit", "turn_end"],
     },
     // what the plugin can actually see, so a client never has to guess
@@ -2247,7 +2349,7 @@ export function apply(ctx, config = {}) {
   const handle = async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host ?? host}`);
     try {
-      if (url.pathname === "/describe") return json(res, 200, describe());
+      if (url.pathname === "/describe" || url.pathname === "/health") return json(res, 200, describe());
 
       // ---- Aviary communication adapter (docs/AVIARY-MESSAGES.md) ----
       // Hub → plugin: deliver one request into its pair session (idempotent by request id).
@@ -2347,6 +2449,9 @@ export function apply(ctx, config = {}) {
         const body = (await readBody(req, 512 * 1024)) ?? {};
         try {
           if (Array.isArray(body.files) && body.files.length) body.files = await a2aUploadFiles(body.files);
+          if (Array.isArray(body.artifacts) && body.artifacts.length) {
+            body.artifacts = await a2aUploadArtifacts(body.artifacts);
+          }
         } catch (error) {
           return json(res, Number(error?.status) || 400, { error: String(error?.message ?? error) });
         }
@@ -2438,8 +2543,10 @@ export function apply(ctx, config = {}) {
         const requestId = decodeURIComponent(a2aReply[1]);
         const body = (await readBody(req, 512 * 1024)) ?? {};
         let files;
+        let artifacts;
         try {
           if (Array.isArray(body.files) && body.files.length) files = await a2aUploadFiles(body.files);
+          if (Array.isArray(body.artifacts) && body.artifacts.length) artifacts = await a2aUploadArtifacts(body.artifacts);
         } catch (error) {
           return json(res, Number(error?.status) || 400, { error: String(error?.message ?? error) });
         }
@@ -2462,6 +2569,7 @@ export function apply(ctx, config = {}) {
                     ...(body.text !== undefined ? { text: String(body.text) } : {}),
                     ...(body.data !== undefined ? { data: body.data } : {}),
                     ...(files?.length ? { files } : {}),
+                    ...(artifacts?.length ? { artifacts } : {}),
                   },
                 }
               : {}),
@@ -2510,6 +2618,8 @@ export function apply(ctx, config = {}) {
       }
 
       if (url.pathname === "/theme") return json(res, 200, appearance().theme);
+      // The agent's own voice for replies read aloud and voice calls, read fresh like tags.
+      if (url.pathname === "/voice" && req.method === "GET") return json(res, 200, { voice: agentVoice() });
       // The agent's tags: its own file, read fresh so an agent's own write is seen at once; a human's
       // save arrives here through the bridge (the plugin is the only writer on this side).
       if (url.pathname === "/tags") {
@@ -2673,11 +2783,12 @@ export function apply(ctx, config = {}) {
         } catch {
           return json(res, 500, { error: "the agent's workspace is not on disk" });
         }
+        const candidate = isAbsolute(source) ? source : join(root, source);
         let real;
         try {
-          real = realpathSync(isAbsolute(source) ? source : join(root, source));
+          real = realpathSync(candidate);
         } catch {
-          return json(res, 404, { error: "no such file" });
+          return json(res, 404, { error: `no such file: ${source} (looked for ${candidate} inside the workspace ${root})` });
         }
         if (real !== root && !real.startsWith(root + sep)) {
           return json(res, 403, { error: "path is outside the agent's workspace" });
@@ -2686,7 +2797,7 @@ export function apply(ctx, config = {}) {
         try {
           info = statSync(real);
         } catch {
-          return json(res, 404, { error: "no such file" });
+          return json(res, 404, { error: `no such file: ${candidate}` });
         }
         if (!info.isFile()) return json(res, 400, { error: "not a regular file" });
         if (info.size === 0) return json(res, 400, { error: "the file is empty" });
@@ -3092,7 +3203,10 @@ export function apply(ctx, config = {}) {
         } catch {
           /* a malformed request is not an adapter route */
         }
-        if (!path.startsWith("/a2a/")) return json(res, 404, { error: "no such endpoint" });
+        // Adapter routes plus the identity/liveness probes a watchdog may ask of the discovery URL.
+        if (!path.startsWith("/a2a/") && path !== "/health" && path !== "/describe") {
+          return json(res, 404, { error: "no such endpoint" });
+        }
         return handle(req, res);
       });
 

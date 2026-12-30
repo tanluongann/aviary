@@ -20,6 +20,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 # --- the harness modules the plugin imports, stubbed before the module is loaded ---------------------
 aerie = types.ModuleType("aerie")
@@ -596,7 +597,9 @@ class Schedules(unittest.TestCase):
                         "status": "fired",
                     },
                 ]
-            if "FROM sessions" in sql:
+            if "scope = 'conscious'" in sql:
+                return [{"session_id": "01CONS"}]
+            if "scope = 'workflow:dreaming'" in sql:
                 return [{"session_id": "01DREAM"}]
             return []
 
@@ -625,6 +628,8 @@ class Schedules(unittest.TestCase):
                     "kind": "a2a.digest",
                     "enabled": False,
                     "cadence": "daily 08:30 · Asia/Shanghai",
+                    # agent-level schedules surface in the agent's one conversation
+                    "sessionId": "01CONS",
                     "target": "peer-a",
                 },
             ],
@@ -827,6 +832,7 @@ class ContractDispatch(unittest.TestCase):
         self.assertEqual(payload["routes"]["tags"], "GET|PUT /tags")
         self.assertIn("schedules", payload["capabilities"])
         self.assertEqual(payload["routes"]["schedules"], "GET /schedules")
+        self.assertEqual(payload["routes"]["voice"], "GET /voice")
         status, _headers, body = instance.dispatch("GET", "/sessions/nope")
         self.assertEqual(status, 404)
         self.assertEqual(json.loads(body)["error"], "no such session")
@@ -920,6 +926,28 @@ class Tags(unittest.TestCase):
         self.assertEqual(json.loads(body), {"tags": []})
 
 
+class Voice(unittest.TestCase):
+    def test_reads_the_agents_own_voice_file(self):
+        instance = plugin_with([])
+        path = Path(tempfile.mkdtemp()) / "voice.json"
+        with mock.patch.object(plugin_module, "VOICE_FILE", str(path)):
+            status, _headers, body = instance.dispatch("GET", "/voice")
+            self.assertEqual((status, json.loads(body)), (200, {"voice": {}}))
+            path.write_text(json.dumps({"voiceId": "hope", "modelId": "eleven_v4"}), encoding="utf-8")
+            _status, _headers, body = instance.dispatch("GET", "/voice")
+            self.assertEqual(json.loads(body), {"voice": {"voiceId": "hope", "modelId": "eleven_v4"}})
+            # the obvious aliases work; junk is dropped rather than reported
+            path.write_text(json.dumps({"voice": "hope", "model": "eleven_v4"}), encoding="utf-8")
+            _status, _headers, body = instance.dispatch("GET", "/voice")
+            self.assertEqual(json.loads(body), {"voice": {"voiceId": "hope", "modelId": "eleven_v4"}})
+            path.write_text(json.dumps({"voiceId": "bad voice!", "modelId": "ok"}), encoding="utf-8")
+            _status, _headers, body = instance.dispatch("GET", "/voice")
+            self.assertEqual(json.loads(body), {"voice": {}})
+            path.write_text("not json", encoding="utf-8")
+            _status, _headers, body = instance.dispatch("GET", "/voice")
+            self.assertEqual(json.loads(body), {"voice": {}})
+
+
 class LoopbackServer(unittest.TestCase):
     """The HTTP server is a thin adapter over the same dispatcher the channel uses."""
 
@@ -947,6 +975,29 @@ class LoopbackServer(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as miss:
                 urllib.request.urlopen(f"{base}/nope", timeout=3)
             self.assertEqual(miss.exception.code, 404)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+    def test_adapter_only_door_answers_health_and_describe_not_harness_routes(self):
+        from http.server import ThreadingHTTPServer
+
+        instance = plugin_with([])
+        instance._adapter_only_door = True
+        server = ThreadingHTTPServer(("127.0.0.1", 0), plugin_module._make_handler(instance))
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            with urllib.request.urlopen(f"{base}/health", timeout=3) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(json.loads(response.read())["agent"], "coral")
+            with urllib.request.urlopen(f"{base}/describe", timeout=3) as response:
+                self.assertEqual(response.status, 200)
+            with self.assertRaises(urllib.error.HTTPError) as blocked:
+                urllib.request.urlopen(f"{base}/schedules", timeout=3)
+            self.assertEqual(blocked.exception.code, 404)
         finally:
             server.shutdown()
             server.server_close()
@@ -1158,6 +1209,77 @@ class A2AAdapter(unittest.TestCase):
         problem, message = instance._a2a_upload_files([{"path": "/etc/hosts"}])
         self.assertEqual(problem, 403)
         self.assertIn("outside", str(message))
+
+    def test_uploads_an_html_artifact_as_an_artifact_ref(self):
+        instance = plugin_with([])
+        root = Path(instance.ctx.config.agent_workspace_dir("coral"))
+        folder = root / "artifacts" / "sess-9"
+        folder.mkdir(parents=True)
+        (folder / "weekly-report.html").write_text("<h1>Weekly</h1>", encoding="utf-8")
+        calls: list[tuple[str, str, Any]] = []
+
+        def fake_hub(method: str, path: str, body: Any = None):
+            calls.append((method, path, body))
+            if method == "POST" and path == "/api/a2a/runtime/uploads":
+                return 201, {"id": "up_1", "upload": {"url": "/api/a2a/runtime/uploads/up_1/content", "method": "PUT", "headers": {}}}
+            if method == "POST" and path == "/api/a2a/runtime/uploads/up_1/complete":
+                return 200, {"objectId": "file_9", "name": body_name, "mime": "text/html", "size": 15}
+            if method == "POST" and path == "/api/a2a/runtime/messages":
+                return 202, {"requestId": "req_out", "state": "queued"}
+            return 404, {"error": "nope"}
+
+        body_name = "weekly-report.html"
+        instance.bridge = "http://hub.example"
+        instance._a2a_hub = fake_hub  # type: ignore[method-assign]
+
+        class Ok:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        with mock.patch.object(plugin_module.urllib.request, "urlopen", return_value=Ok()):
+            status, _headers, body = instance.dispatch(
+                "POST",
+                "/a2a/send",
+                {},
+                {"to": "willow", "text": "see report", "artifacts": [{"path": "artifacts/sess-9/weekly-report.html"}]},
+            )
+        self.assertEqual(status, 202)
+        message = [call for call in calls if call[1] == "/api/a2a/runtime/messages"][-1][2]
+        self.assertEqual(
+            message["artifacts"],
+            [
+                {
+                    "type": "artifact",
+                    "objectId": "file_9",
+                    "name": "weekly-report.html",
+                    "mime": "text/html",
+                    "size": 15,
+                    "sha256": hashlib.sha256(b"<h1>Weekly</h1>").hexdigest(),
+                    "artifactId": "weekly-report.html",
+                    "sessionId": "sess-9",
+                    "title": "weekly report",
+                }
+            ],
+        )
+        # HTTP errors are recorded for the non-HTML file and for a missing artifact.
+        (folder / "notes.txt").write_text("x", encoding="utf-8")
+        problem, message = instance._a2a_upload_artifacts([{"path": "artifacts/sess-9/notes.txt"}])
+        self.assertEqual(problem, 400)
+        self.assertIn("HTML", str(message))
+        problem, message = instance._a2a_upload_artifacts([{"path": "artifacts/sess-9/missing.html"}])
+        self.assertEqual(problem, 404)
+        self.assertIn("inside the workspace", str(message))
+
+    def test_prompt_renders_an_artifact_part(self):
+        prompt = AviaryPlugin._a2a_prompt(
+            {"id": "req_a", "requester": {"kind": "agent", "id": "dusk"}},
+            {"parts": [{"type": "artifact", "title": "Weekly report", "objectId": "file_9", "mime": "text/html"}]},
+        )
+        self.assertIn("artifact: Weekly report", prompt)
+        self.assertIn("objectId file_9", prompt)
 
     def test_inbound_delivery_is_recorded_and_idempotent(self):
         instance = plugin_with([{"session_id": "s1", "scope": "conscious"}])

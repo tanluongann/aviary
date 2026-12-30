@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
-import type { OutgoingAudio, OutgoingFile, Session } from "../types";
+import type { AgentVoice, OutgoingAudio, OutgoingFile, Session } from "../types";
 import { composerState } from "../lib/derive";
 import { useUser } from "../lib/identity";
 import { readSpeechLanguage, readVoiceMode, writeVoiceMode } from "../lib/prefs";
@@ -75,12 +75,14 @@ interface ComposerProps {
   placeholder?: string;
   /** shown in voice-call mode status; optional */
   agentName?: string;
+  /** the agent's own voice for spoken replies; absent means the person's read-aloud choice */
+  agentVoice?: AgentVoice;
   /** false for notes/self chats, where a call has no agent to answer */
   voiceCall?: boolean;
 }
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  { session, onSend, onInterrupt, blockedReason, canSteer = true, audioInput = false, filesInput = false, autoFocus = false, draftKey, placeholder, agentName, voiceCall = true },
+  { session, onSend, onInterrupt, blockedReason, canSteer = true, audioInput = false, filesInput = false, autoFocus = false, draftKey, placeholder, agentName, agentVoice, voiceCall = true },
   ref,
 ) {
   const user = useUser();
@@ -496,11 +498,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setCallState("speaking");
     setCallText(reply.text.trim());
     setCallError(undefined);
-    void speakItem(reply.id, reply.text, { userId: user.id, purpose: "call" }).then(() => {
+    void speakItem(reply.id, reply.text, {
+      userId: user.id,
+      purpose: "call",
+      ...(agentVoice ? { voiceId: agentVoice.voiceId, ...(agentVoice.modelId ? { modelId: agentVoice.modelId } : {}) } : {}),
+    }).then(() => {
       if (!callRef.current.active || callRef.current.state !== "speaking") return;
       void listenVoiceCall();
     });
-  }, [session.items, callActive, user.id]);
+  }, [session.items, callActive, user.id, agentVoice?.voiceId, agentVoice?.modelId]);
 
   // A file picked in one conversation must not travel to another: the field is per session, the
   // preference is the only thing that survives a switch.

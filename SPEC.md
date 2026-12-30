@@ -75,7 +75,11 @@ target?}`. Aerie reads its `schedules` table plus the armed `timers`; DSH reads 
 answer (read-only, absent optional fields stay absent) and attaches it as `Runtime.schedules` on
 `GET /api/agents`; absent means the harness cannot report schedules, `[]` means it reports none. The
 agent page's dossier renders a read-only **schedules** fact; a row bound to a `sessionId` opens that
-session.
+session. The **same bound schedules appear in the conversation view** — a compact strip above the
+transcript listing next fire, cadence and last delivery, with explicit `no next fire` (an active
+schedule that is not armed) and `no delivery yet` states so "active ≠ can fire" is visible where the
+conversation lives, not only in the dossier. Aerie attaches every agent-level schedule to its one
+conscious session (dreaming keeps its own); DSH attaches each schedule to its bound session.
 
 ### 2.3 Model is transient, context is derived
 
@@ -135,6 +139,16 @@ reply, so nothing stays open on the agent's side. A line to a person is text onl
 cell **and** the person's `read` grant on the agent (`no_read_grant` otherwise; the directory and the
 admin matrix say so). The window labels a conversation between agents `peer`; the stored surface
 value stays `a2a`.
+
+**Peer artifacts travel as artifact references, not copied files.** A hub message part may be
+`{type: "artifact", objectId, artifactId, sessionId?, title, name: "…html", mime: "text/html", size,
+sha256}`: the sender's plugin snapshots the workspace HTML artifact (≤ 256 KiB) into the object store
+through the same upload ticket as a file and sends `artifacts`; the hub validates and signs it on
+delivery/read exactly like a file part. The CLI flag is `aviary send|reply --artifact <path>`. The
+receiving plugin downloads it into its inbox like a file and names it in the prompt as
+`artifact: <title>`; the person's window renders it as an HTML attachment that opens in the content
+panel through the ordinary sandboxed reader, so a shared artifact renders as itself instead of a raw
+copy. Results may carry `result.artifacts` too.
 
 What the window models in a harness is the **result**: an existing peer exchange
 (`a2a-<sender>-<agent>`) is still listed with `surface: a2a` and `peer: {id}`, read-only in the
@@ -637,10 +651,20 @@ attaches a short first-person spoken-reply instruction as non-user next-step con
 (`source.kind: "voice-call"`), so the stored user message and transcript stay clean and ordinary
 session history — the same history the agent's memory/dreaming reads. Call turns send transcript text
 only (a WAV per turn is not attached). Replies are auto-read through the bridge's ElevenLabs
-`/api/speech/tts` with `purpose: "call"`: the bridge selects the call model/voice (default
-`eleven_turbo_v2_5`, optional fixed `ELEVENLABS_CALL_VOICE_ID`) and `pcm_24000`, streams PCM through
+`/api/speech/tts` with `purpose: "call"`: an agent with its own voice (below) is called in that voice
+and model; otherwise the bridge selects the call model/voice (default `eleven_turbo_v2_5`, optional
+fixed `ELEVENLABS_CALL_VOICE_ID`) and `pcm_24000`, streams PCM through
 `x-audio-sample-rate`/`x-audio-channels` headers, and the renderer feeds chunks into the native helper
-for progressive playback instead of waiting for a complete audio blob. Barge-in still stops playback
+for progressive playback instead of waiting for a complete audio blob.
+
+**An agent's voice is its own file.** Each agent can set `{voiceId, modelId?}` in
+`~/.aviary/voice.json` (aerie) or `aviary-voice.json` (DSH); its plugin answers `GET /voice` fresh and
+the bridge normalises it onto `Agent.voice` in `GET /api/agents`. The window reads that agent's replies
+aloud and calls it in its configured voice (and model, when set), overriding the person's default
+read-aloud voice and the bridge-wide call voice; the person's Settings choice still applies to agents
+with no voice, and `ELEVENLABS_CALL_VOICE_ID` stays the fallback. `POST /api/speech/tts` accepts
+`voiceId` and `modelId`, validates both, and lets a requested voice win over the call voice (including
+for `purpose: "call"`). See `docs/AGENT-VOICE.md`. Barge-in still stops playback
 immediately. The browser/PWA keeps its HTML audio + system-voice fallback; no tailnet or local plugin
 process is required.
 
@@ -1241,6 +1265,12 @@ palette can toggle the open session's mark.
   cache of preferences or events must be losable at no cost.
 - Auth: single-user first (identity from the tailnet); M7 adds invite-only sign-in for a small, known
   group (§2.7). Any browser-visible token is short-lived and per-device; no shared bearer in a URL.
+- **The origin records the deployed ref.** The deploy pipeline passes the commit sha/tag (the tenth
+  argument of `deploy-origin.sh`), which writes `AVIARY_BUILD_REF` / `AVIARY_BUILT_AT` into
+  `/etc/aviary/aviary.env` (or a `build.json` beside the app). `GET /healthz` returns
+  `{ok: true, ref, builtAt, version?}` (still 200), and `/health` / `/api/health` carry the same
+  fields, so an agent probing the origin knows which commit it is running without guessing; an empty
+  ref clears the old one instead of reporting a stale commit.
 - **Packages and updates:** a `v<version>` release builds the macOS arm64 DMG/zip and signed Android
   APK, publishes a GitHub Release, and mirrors them plus `latest.json` and `SHA256SUMS` to
   `<origin>/downloads/`; the public download page is `<origin>/downloads.html`. The web app loads live
@@ -1288,6 +1318,12 @@ A2A/communication hub log is channel state, not a harness transcript).
 
 | date | decision | why |
 |---|---|---|
+| 2026-12-31 | **An agent's voice is its own file: read-aloud and calls sound like the agent.** Both plugins answer `GET /voice` from the agent's home (`voice.json` / `aviary-voice.json`: `{voiceId, modelId?}`), the bridge normalises it onto `Agent.voice`, and the window passes it to `/api/speech/tts`; a requested voice wins over `ELEVENLABS_CALL_VOICE_ID` for calls and over the person's read-aloud default, and the optional `modelId` overrides the read-aloud/call model. | Feedback: *"let each agent configure its voice id, so a call with me sounds like me (Hope, eleven_v4 — your A/B winner), not a shared system voice"* — calls were bridge-wide by design; an agent-owned file follows the theme/tags pattern |
+| 2026-12-31 | **A shared artifact travels as an `artifact` part, not raw files.** `aviary send\|reply --artifact <path>` snapshots a workspace HTML artifact (≤ 256 KiB) into the object store through the runtime upload ticket and sends `{type: "artifact", objectId, artifactId, sessionId?, title, …}`; the hub validates/signs it like a file part, the peer's plugin downloads it into its inbox (`artifact: <title>`), and the person's window opens it as an HTML attachment in the content panel's sandbox. | Feedback: *"sharing with willow worked but shipped two files; a hub message should carry an artifact reference the peer's client renders"* |
+| 2026-12-31 | **Schedules appear in the conversation where they deliver.** A compact strip above the transcript shows the schedules bound to the session's `sessionId` — next fire, cadence, last delivery — with an explicit amber `no next fire` for active-but-unarmed rows and `no delivery yet`; aerie binds agent-level schedules to the conscious session, DSH already binds per session. | Feedback: *"surface next-fire + last delivery where the conversation lives, so 'active ≠ can fire' is visible to you, not just to me"* |
+| 2026-12-31 | **The deployed ref is recorded and reported; probes are not blind.** `deploy-origin.sh` takes the build ref, stores `AVIARY_BUILD_REF`/`AVIARY_BUILT_AT`, and `/healthz` (JSON, still 200), `/health` and `/api/health` return `{ok, ref, builtAt, version?}`; an empty/malformed ref is omitted, and an empty deploy ref clears the stale one. | Feedback: *"Record the deployed ref — still my standing wish; I probe blind without knowing which commit the origin runs"* |
+| 2026-12-31 | **Client paths resolve from the caller's cwd; plugins answer `/health` on every door.** `aviary.py`/`aviary.mjs` send absolute paths for `--file`/`--artifact` (relative to the shell's cwd) while plugins still enforce the workspace boundary and name the path + workspace root in a miss; both plugins' adapter-only doors allow `/health` and `/describe`, and the DSH plugin adds `/health` as an alias of its handshake. | Feedback: *"`aviary.py --file` rejects relative paths with a bare 'no such file'; the plugin lost its `/health` probe (404 now)"* — the adapter-only loopback door was hiding `/health` from every watchdog |
+| 2026-12-30 | **A session can be renamed in place from the content home, and the bridge owns the title override.** The home's title is editable for any chat when the connector offers `renameSession` (same in-place editor as a note): a pause in typing auto-saves, Enter/blur commits at once, Escape cancels, and no save button exists; a blank field keeps the chat's name. The bridge stores the human's title per agent/session in `data/session-titles.json` (`AVIARY_SESSION_TITLES`, 0600, atomic; cleared with an empty title as a tombstone that restores the harness's own title) and returns the override as `title` in the session list and detail, so the rail, header, agent page and palette agree; the rename keeps the harness's activity clock. `PATCH /api/sessions/:id/title?agent=…` requires the agent's `send` grant and refuses titles over 120 characters. The home's session pill is labelled **Close** (becomes **unclose** once closed). | Feedback: *"In the right panel session view, can we enable session renaming? (auto-saving - no save button)"* and *"Rename close session with 'Close'"*. No harness plugin exposes a session rename (the open question below), so the bridge keeps Aviary's label instead of writing the harness |
 | 2026-12-29 | **The content panel's tab strip uses the standard document-tab pattern.** 32 px pill tabs with a 16 px glyph and a 14 px medium title, one filled active pill with a soft shadow, and the close control revealed only on the active, hovered or focused tab; tabs size to their title up to one ceiling, a long title fades at its right edge, the scrolling strip fades at the edge that hides more tabs, and `+` sits beside the strip. A tab closes on its X, by middle-click, or from its context menu (Close, Close other tabs, Close all tabs — home is never closable); Escape leaves the URL field instead of closing the panel. The home tab, the reader-owned open/closed model and the docked/sheet geometry are unchanged. | Feedback: *"Can we improve the right panel and tabs UI/UX, to be closer to the standard (Zcode, Codex...)"* — the old strip was 13 px labels with a permanently visible X and a width jump on selection; the reference strips (ZCode measured in its renderer, 156 px max, 28 px tall, hover-revealed close, middle-click and close-others/all) define the standard |
 | 2026-12-29 | **Voice calls are a local loop in the Mac client over ordinary Aviary sessions: no separate voice plugin, no Aviary-hosted ASR.** `AviarySpeech.app` owns capture/AEC/VAD/on-device ASR/barge-in; spoken turns are normal session messages with `voice: true` (text only), the DSH plugin hides a short voice prompt in non-user context, the bridge selects ElevenLabs call model/voice and streams PCM for progressive native playback, and a new spoken turn interrupts a pending turn. Transcripts therefore live in the same session history that dreaming reads. | Quality of the working DSH Voice demo came from local Mac capture plus ElevenLabs; the Aviary Mac client already had the native call loop and bridge message path. A separate local plugin would add a daemon/tunnel without benefit, and duplicating transcripts outside sessions would starve memory/dreaming. |
 | 2026-12-29 | **Lists are one card with item separators.** A shared `.list-card` is a 1 px bordered, rounded card on the card tone whose direct items are separated by a single 1 px rule. Applied to settings (appearance and voice rows, agents-in-rail list, devices), the agent and user pages (harness, models, schedules, sessions; tags block) and the content home (properties/facts, tasks, files; note tags), so lists read as grouped objects instead of loose rows. | Feedback: *"Can we group lists in settings, agents page and content panel in a single card with borders and each item with a single border separator?"* — e.g. the agent page's properties, schedules and sessions as list cards |
@@ -1444,7 +1480,7 @@ A2A/communication hub log is channel state, not a harness transcript).
 3. Multi-runtime agents: does one agent ever run on two harnesses *simultaneously* in practice, and does
    the UI then need "active runtime" per session? (Aerie and DSH both answer "no" today.)
 4. Aerie `waiting_on` expiry: does the harness notify on a missed deadline, or must the UI poll?
-5. Does any harness expose a session *rename*, or is `title` always derived?
+5. Does any harness expose a session *rename*, or is `title` always derived? (2026-12-30: no plugin exposes one; Aviary keeps a bridge-owned title override per session — see the answers table. A harness-native rename would still need a contract route.)
 6. Serving *cold* history from the plugin: loading a session into the harness may take a lease. Is there a
    read-only load that does not, and does a session loaded for reading block its real owner?
 7. ~~Steering an aerie turn~~ — answered 2026-12-16: a same-scope `chat.message.received` event from

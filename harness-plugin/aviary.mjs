@@ -10,7 +10,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 const args = process.argv.slice(2);
 const command = args.shift() ?? "";
@@ -25,6 +25,7 @@ for (let i = 0; i < args.length; i += 1) {
     } else if (i + 1 < args.length && !args[i + 1].startsWith("--")) {
       const value = args[++i];
       if (key === "file") flags.file = [...(Array.isArray(flags.file) ? flags.file : []), value];
+      else if (key === "artifact") flags.artifact = [...(Array.isArray(flags.artifact) ? flags.artifact : []), value];
       else flags[key] = value;
     } else {
       flags[key] = true;
@@ -44,6 +45,10 @@ function fail(message, code = 1) {
   process.stderr.write(`aviary: ${message}\n`);
   process.exit(code);
 }
+
+/** Attach paths as the caller's shell meant them: relative paths resolve from this client's cwd, not
+ *  from the plugin's workspace root. The plugin still rejects anything outside the workspace. */
+const attachSpecs = (paths) => paths.map((path) => ({ path: resolve(String(path)) }));
 
 function discoverUrl() {
   if (flags.url || process.env.AVIARY_A2A_URL) return String(flags.url ?? process.env.AVIARY_A2A_URL);
@@ -109,10 +114,28 @@ const fileLine = (part) => {
   return `file: ${name}${part.url ? ` (download: ${part.url})` : ""}`;
 };
 
+/** An artifact in a message: its title, and where the adapter fetched it on this machine. */
+const artifactLine = (part) => {
+  const title = part.title ?? part.name ?? part.artifactId ?? part.objectId ?? "artifact";
+  if (part.path) return `artifact: ${title} -> ${part.path}`;
+  if (part.note) return `artifact: ${title} (${part.note})`;
+  return `artifact: ${title}${part.url ? ` (download: ${part.url})` : ""}`;
+};
+
 const textOf = (message) => {
   const parts = Array.isArray(message?.parts) ? message.parts : [];
   return parts
-    .map((part) => (part.type === "text" ? part.text : part.type === "data" ? JSON.stringify(part.data) : part.type === "file" ? fileLine(part) : ""))
+    .map((part) =>
+      part.type === "text"
+        ? part.text
+        : part.type === "data"
+          ? JSON.stringify(part.data)
+          : part.type === "file"
+            ? fileLine(part)
+            : part.type === "artifact"
+              ? artifactLine(part)
+              : "",
+    )
     .filter(Boolean)
     .join("\n");
 };
@@ -175,8 +198,8 @@ async function main() {
   if (!command || command === "help" || command === "--help") {
     process.stdout.write(
       [
-        "usage: aviary send <agent> | user:<person> [message] [--text ...] [--body-file ...] [--purpose K] [--intent K] [--topics a,b] [--client-id ID] [--session ID] [--wait] [--timeout N] [--json]",
-        "       aviary reply <request-id> [--text ...] [--data JSON] [--parts JSON] [--json]",
+        "usage: aviary send <agent> | user:<person> [message] [--text ...] [--body-file ...] [--purpose K] [--intent K] [--topics a,b] [--client-id ID] [--file PATH ...] [--artifact PATH ...] [--session ID] [--wait] [--timeout N] [--json]",
+        "       aviary reply <request-id> [--text ...] [--data JSON] [--parts JSON] [--file PATH ...] [--artifact PATH ...] [--json]",
         "       aviary progress <request-id> [--label ...] [--percent N] [--eta N] [--text ...]",
         "       aviary status <request-id> | aviary await <request-id> [--timeout N]",
         "       aviary threads [--limit N] | aviary sessions | aviary cancel <request-id>",
@@ -190,7 +213,7 @@ async function main() {
     const to = positional.shift();
     const text = readText() || positional.join(" ");
     if (!to) fail("send needs an agent id");
-    if (!text && flags.data === undefined && flags.files === undefined && flags.file === undefined) fail("send needs text, --body-file, --data or --file");
+    if (!text && flags.data === undefined && flags.files === undefined && flags.file === undefined && flags.artifact === undefined) fail("send needs text, --body-file, --data, --file or --artifact");
     const target = targetOf(to);
     const toPerson = typeof target === "object" && target.kind === "human";
     if (flags.session && !toPerson) fail("an agent chooses its own session; --session is for a message to a person (user:<id>)");
@@ -203,7 +226,8 @@ async function main() {
       ...(flags.topics ? { topics: String(flags.topics).split(",").map((item) => item.trim()).filter(Boolean) } : {}),
       ...(flags["client-id"] ? { clientId: flags["client-id"] } : {}),
       ...(parseData() !== undefined ? { data: parseData() } : {}),
-      ...(flags.file ? { files: (Array.isArray(flags.file) ? flags.file : [flags.file]).map((path) => ({ path })) } : {}),
+      ...(flags.file ? { files: attachSpecs(Array.isArray(flags.file) ? flags.file : [flags.file]) } : {}),
+      ...(flags.artifact ? { artifacts: attachSpecs(Array.isArray(flags.artifact) ? flags.artifact : [flags.artifact]) } : {}),
     };
     const receipt = await call("POST", "/a2a/send", body);
     if (flags.json) {
@@ -227,9 +251,10 @@ async function main() {
       ...(flags["body-file"] !== undefined ? { text: readText() } : {}),
       ...(flags.data !== undefined ? { data: parseData() } : {}),
       ...(flags.parts !== undefined ? { parts: JSON.parse(String(flags.parts)) } : {}),
-      ...(flags.file ? { files: (Array.isArray(flags.file) ? flags.file : [flags.file]).map((path) => ({ path })) } : {}),
+      ...(flags.file ? { files: attachSpecs(Array.isArray(flags.file) ? flags.file : [flags.file]) } : {}),
+      ...(flags.artifact ? { artifacts: attachSpecs(Array.isArray(flags.artifact) ? flags.artifact : [flags.artifact]) } : {}),
     };
-    if (Object.keys(body).length === 0) fail("reply needs --text, --body-file, --data, --parts or --file");
+    if (Object.keys(body).length === 0) fail("reply needs --text, --body-file, --data, --parts, --file or --artifact");
     const detail = await call("POST", `/a2a/requests/${encodeURIComponent(id)}/reply`, body);
     printRequest(detail);
     return;

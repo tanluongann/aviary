@@ -435,14 +435,14 @@ function blobToBytes(blob: Blob): Promise<Uint8Array> {
   });
 }
 
-async function ttsAudio(text: string, voiceId: string, token: number): Promise<Blob> {
+async function ttsAudio(text: string, voiceId: string, token: number, modelId?: string): Promise<Blob> {
   const controller = new AbortController();
   requestAbort = controller;
   try {
     const response = await fetch("/api/speech/tts", {
       method: "POST",
       headers: { "content-type": "application/json", accept: "audio/mpeg" },
-      body: JSON.stringify({ text, voiceId }),
+      body: JSON.stringify({ text, voiceId, ...(modelId ? { modelId } : {}) }),
       signal: controller.signal,
     });
     if (!response.ok) throw new Error(`read aloud refused (${response.status})`);
@@ -554,8 +554,9 @@ function speakTextSystem(text: string, lang: string, token: number): Promise<voi
 }
 
 /**
- * Read one transcript line aloud. Calling it for the line already reading stops it. `voiceId` is a
- * provider id, "system" for device voices, or omitted to use the person's stored preference.
+ * Read one transcript line aloud. Calling it for the line already reading stops it. `voiceId` is an
+ * agent's own provider id, a person's stored preference, "system" for device voices, or omitted to
+ * use the person's stored preference; `modelId` is an optional model override (an agent's voice file).
  */
 /** Stream one call-purpose reply from the bridge into the native helper as PCM chunks. */
 async function streamNativeClip(
@@ -564,6 +565,7 @@ async function streamNativeClip(
   token: number,
   lang: string,
   nativeSpeech: NonNullable<ReturnType<typeof desktopBridge>>["speech"] & object,
+  modelId?: string,
 ): Promise<{ ok: boolean; reason?: string; error?: string; started?: boolean }> {
   const controller = new AbortController();
   requestAbort = controller;
@@ -572,7 +574,7 @@ async function streamNativeClip(
     const response = await fetch("/api/speech/tts", {
       method: "POST",
       headers: { "content-type": "application/json", accept: "audio/pcm" },
-      body: JSON.stringify({ text, voiceId, purpose: "call" }),
+      body: JSON.stringify({ text, voiceId, ...(modelId ? { modelId } : {}), purpose: "call" }),
       signal: controller.signal,
     });
     if (!response.ok) throw new Error(`read aloud refused (${response.status})`);
@@ -671,7 +673,7 @@ async function streamNativeClip(
 export async function speakItem(
   itemId: string,
   markdown: string,
-  options: { userId?: string; voiceId?: string; lang?: string; purpose?: "call" } = {},
+  options: { userId?: string; voiceId?: string; modelId?: string; lang?: string; purpose?: "call" } = {},
 ): Promise<void> {
   if (snapshot.status !== "idle" && snapshot.itemId === itemId) {
     stopSpeech();
@@ -687,7 +689,15 @@ export async function speakItem(
     readSpeechLanguage(options.userId) ||
     (typeof navigator !== "undefined" && navigator.language) ||
     "en-US";
-  const preference = options.voiceId ?? readSpeechVoiceId(options.userId);
+  const requestedVoice =
+    typeof options.voiceId === "string" && options.voiceId !== "system" && /^[A-Za-z0-9_-]{1,80}$/.test(options.voiceId.trim())
+      ? options.voiceId.trim()
+      : undefined;
+  const modelId =
+    typeof options.modelId === "string" && /^[A-Za-z0-9._-]{1,60}$/.test(options.modelId.trim())
+      ? options.modelId.trim()
+      : undefined;
+  const preference = requestedVoice ?? readSpeechVoiceId(options.userId);
   const chunks = chunkSpeechText(spoken);
 
   let provider: SpeechProvider = "system";
@@ -697,7 +707,10 @@ export async function speakItem(
     if (token !== generation) return;
     if (catalog.enabled) {
       provider = "elevenlabs";
+      // An agent's own voice is trusted as configured (the bridge enforces the allowlist); a person's
+      // stored preference still falls back when that voice is no longer in the account's list.
       voiceId =
+        requestedVoice ??
         (preference && catalog.voices.some((voice) => voice.id === preference) ? preference : undefined) ??
         catalog.defaultVoiceId ??
         catalog.voices[0]?.id;
@@ -725,7 +738,7 @@ export async function speakItem(
         publish({ status: "speaking", itemId, provider: "elevenlabs", voiceId });
         for (const chunk of chunks) {
           if (token !== generation) return;
-          const result = await streamNativeClip(chunk, voiceId, token, lang, nativeSpeech);
+          const result = await streamNativeClip(chunk, voiceId, token, lang, nativeSpeech, modelId);
           if (token !== generation) return;
           if (!result.ok) {
             if (result.reason === "barge_in") {
@@ -761,7 +774,7 @@ export async function speakItem(
       let nativeAvailable = typeof nativeSpeech?.play === "function";
       for (const chunk of chunks) {
         if (token !== generation) return;
-        const blob = await ttsAudio(chunk, voiceId, token);
+        const blob = await ttsAudio(chunk, voiceId, token, modelId);
         if (token !== generation) return;
         publish({ status: "speaking", itemId, provider: "elevenlabs", voiceId });
         let heardNatively = false;

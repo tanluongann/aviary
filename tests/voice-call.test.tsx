@@ -257,6 +257,31 @@ describe("voice call mode", () => {
     expect(playStreamChunk.mock.calls[0][0]).toMatchObject({ audio: expect.any(Uint8Array) });
   });
 
+  it("reads call replies in the agent's own voice and model when it configures one", async () => {
+    const onSend = vi.fn();
+    const agentVoice = { voiceId: "hope", modelId: "eleven_v4" };
+    const view = render(
+      <Composer session={session} onSend={onSend as never} audioInput agentName="Fennel" agentVoice={agentVoice} />,
+    );
+    await waitFor(() => expect(listeners).toHaveLength(1));
+    await startCall();
+    emit({ type: "listening", id: "utt-1" });
+    emit({ type: "final", id: "utt-1", text: "hello", durationMs: 500 });
+    const nextSession = {
+      ...session,
+      items: [
+        ...session.items,
+        { id: "call-reply-own-voice", role: "assistant" as const, text: "It is me.", at: new Date().toISOString() },
+      ],
+    };
+    view.rerender(
+      <Composer session={nextSession} onSend={onSend as never} audioInput agentName="Fennel" agentVoice={agentVoice} />,
+    );
+    await waitFor(() =>
+      expect(ttsBodies.some((body) => body.voiceId === "hope" && body.modelId === "eleven_v4")).toBe(true),
+    );
+  });
+
   it("resumes listening after a reply finishes when the helper does not emit listening", async () => {
     const onSend = vi.fn();
     const view = draw(onSend);

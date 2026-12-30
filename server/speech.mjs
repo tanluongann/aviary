@@ -190,20 +190,26 @@ export function createSpeech({ env = process.env, fetchImpl = fetch, now = Date.
     };
   }
 
-  async function synthesize({ text, voiceId, purpose, signal } = {}) {
+  async function synthesize({ text, voiceId, modelId: modelOverride, purpose, signal } = {}) {
     if (!enabled) throw new SpeechError("read aloud is not configured", 503, "disabled");
     const clean = cleanSpeechText(text);
     const call = purpose === "call";
-    const selectedModel = call ? callModelId : modelId;
+    const requestedModel = typeof modelOverride === "string" && modelOverride.trim() ? modelOverride.trim() : "";
+    if (requestedModel && !MODEL_ID_RE.test(requestedModel)) throw new SpeechError("unknown model", 400, "bad-model");
+    // An agent's own model (configured in its own file) wins over the bridge default for both
+    // read-aloud and calls; without one the call/read-aloud defaults stay as deployed.
+    const selectedModel = requestedModel || (call ? callModelId : modelId);
     const selectedFormat = call ? callOutputFormat : outputFormat;
     const requestedVoice = typeof voiceId === "string" && voiceId.trim() ? voiceId.trim() : "";
     let voice = "";
-    if (call && callVoiceId && (!allowedVoices || allowedVoices.has(callVoiceId))) {
-      voice = callVoiceId;
-    } else if (requestedVoice) {
+    if (requestedVoice) {
+      // A caller that names a voice (an agent's own, or a person's choice) gets it, calls included;
+      // the bridge-wide call voice is the fallback for callers that express no preference.
       if (!VOICE_ID_RE.test(requestedVoice)) throw new SpeechError("unknown voice", 400, "bad-voice");
       if (allowedVoices && !allowedVoices.has(requestedVoice)) throw new SpeechError("unknown voice", 400, "bad-voice");
       voice = requestedVoice;
+    } else if (call && callVoiceId && (!allowedVoices || allowedVoices.has(callVoiceId))) {
+      voice = callVoiceId;
     } else if (allowedVoices && !allowedVoices.has(defaultVoiceId)) {
       const listed = await listVoices();
       voice = listed.defaultVoiceId ?? "";

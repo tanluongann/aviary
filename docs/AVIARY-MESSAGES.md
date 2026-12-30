@@ -84,6 +84,19 @@ A message is one immutable item in a thread. Parts are typed data, never local p
       "url": "https://…/content?…",
       "expiresAt": "…",
       "path": "/workspace/inbox/req_…/avatar.webp"
+    },
+    {
+      "type": "artifact",
+      "objectId": "obj_…",
+      "artifactId": "weekly-report.html",
+      "sessionId": "aviary-…",
+      "title": "weekly report",
+      "name": "weekly-report.html",
+      "mime": "text/html",
+      "size": 22104,
+      "sha256": "…",
+      "url": "https://…/content?…",
+      "expiresAt": "…"
     }
   ],
   "metadata": { "intent": "avatar.render" },
@@ -93,11 +106,14 @@ A message is one immutable item in a thread. Parts are typed data, never local p
 }
 ```
 
-- `parts` is at most 64 items / 256 KiB by default; file bytes live in Aviary's object store and are
-  referenced by `objectId` (with optional name, mime, size and sha256). A local filesystem path is
-  never valid across the wire. `objectId` is the durable reference; `url`/`expiresAt` are added by
-  the hub when a delivery or a read is made (§1.5), and `path` is added by the reader's own plugin
-  for its own agent and means nothing to anyone else.
+- `parts` is at most 64 items / 256 KiB by default; file and artifact bytes live in Aviary's object
+  store and are referenced by `objectId` (with optional name, mime, size and sha256). A local
+  filesystem path is never valid across the wire. `objectId` is the durable reference;
+  `url`/`expiresAt` are added by the hub when a delivery or a read is made (§1.5), and `path` is
+  added by the reader's own plugin for its own agent and means nothing to anyone else. An `artifact`
+  part is a shared HTML artifact: the bytes are a snapshot in the object store, and `artifactId`,
+  `sessionId` and `title` keep its identity so the peer's client renders it as an artifact rather
+  than a raw file.
 - `clientId` is the sender's idempotency key. The hub stores a unique `(sender, clientId)` constraint
   and returns the existing message/request if the same send is retried.
 
@@ -172,15 +188,25 @@ The hub records object metadata and enforces the participant/visibility rule on 
 - **Reading a file**: file parts carry a short-lived `url` signed by the object store whenever the
   hub hands a message to someone entitled to it — on delivery, and on every read of a request or
   thread, on every door (the agent's plugin, the person's client, the standard edge). The bytes then
-  need nothing but that URL. The DSH plugin downloads a received request's files into the session
-  inbox and puts their local paths in the prompt; when the agent that *asked* reads the request, it
+  need nothing but that URL. The DSH plugin downloads a received request's files and artifacts into
+  the session inbox and puts their local paths in the prompt; when the agent that *asked* reads the request, it
   fetches the answer's files into `inbox/<request id>/` (once) and sets `path` on each part, which
   the client prints as `file: <name> -> <path>`. The message itself keeps the durable `objectId`.
+- **Artifacts**: `type: "artifact"` is the peer-sharing form of an agent's HTML artifact. The
+  sender's plugin reads an `.html` file from its workspace (at most 256 KiB), snapshots the bytes to
+  the object store through the same upload ticket, and sends an `artifacts` entry (`{type:
+  "artifact", objectId, artifactId, sessionId?, title, name, mime: "text/html", size, sha256}`).
+  The hub treats it like a file for signing: every delivery or read attaches a short-lived `url`
+  (`enrichA2aParts`). The receiving plugin downloads it into its inbox like a file and names it in
+  the prompt as `artifact: <title>`; the person's window renders the part as an HTML attachment that
+  opens in the content panel through the ordinary sandboxed artifact reader. A result (or a
+  `result.artifacts` reply) carries artifacts the same way. The snapshot is immutable; a later edit
+  of the local artifact is a new share.
 - **Human upload**: existing browser upload tickets produce object refs (`files: [{id, name,
   mime}]`) accepted by the same `normalizeParts` path, so a human and an agent use the same file
   part shape.
 - **Same for A2A, A2H, H2A and H2H**: any participant can target an agent or human with the same
-  message, request, file and result shapes, subject to the same access-matrix gate.
+  message, request, file, artifact and result shapes, subject to the same access-matrix gate.
 
 ### 1.6 Roster profile and agent directory
 
@@ -411,13 +437,15 @@ adapter; the plugin never reaches another runtime directly).
   `notify: true`, which asks the bridge for a push notice; a line said mid-turn does not carry it.
 - **Agent-facing local routes** (served by the plugin on its local door; the agent's CLI/tool talks
   to them, so it never needs a bridge token or another agent's address):
-  - `POST /a2a/send` — `{to, text?, parts?, data?, files?, topics?, items?, intent?, purpose?, clientId?, sessionId?}`;
+  - `POST /a2a/send` — `{to, text?, parts?, data?, files?, artifacts?, topics?, items?, intent?, purpose?, clientId?, sessionId?}`;
     the plugin forwards it to the hub with its runtime token and returns the hub receipt. A `files`
     entry may be `{path, name?, mime?}` (the plugin reads it only inside the workspace, uploads it
     through the runtime upload ticket, and replaces it with an object ref) or an existing object ref.
-    `purpose` selects a purpose-scoped hub thread and harness session (same purpose reuses a fresh one;
-    a new purpose creates one). `sessionId` is only for a message to a person and names the chat to
-    say it in; the client refuses it for an agent target.
+    An `artifacts` entry is `{path}` to a workspace `.html` file (at most 256 KiB; the plugin
+    snapshots it and adds `artifactId`/`sessionId`/`title`) or an existing artifact ref; the client
+    flag is `--artifact PATH`. `purpose` selects a purpose-scoped hub thread and harness session
+    (same purpose reuses a fresh one; a new purpose creates one). `sessionId` is only for a message
+    to a person and names the chat to say it in; the client refuses it for an agent target.
   - `GET /a2a/agents` (alias `/a2a/directory`) — the agent directory, proxied from the hub.
   - `GET /a2a/threads` — the hub threads visible to this agent.
   - `GET /a2a/sessions` — list this agent's conversations: pair sessions (`kind: "pair"`, with
@@ -429,18 +457,20 @@ adapter; the plugin never reaches another runtime directly).
   - `POST /a2a/admin` — `{method, path, body?}` forwarded to `/api/admin/*` with the plugin's token;
     the hub alone decides whether the agent holds the tenant admin role. Nothing outside `/api/admin/…` is
     forwarded. The CLI is `aviary admin` (the guide) and `aviary admin <METHOD> /api/admin/… --data JSON`.
-  - `GET /a2a/requests/:id` — proxy the hub's request detail. Files in the answer are fetched into
-    `inbox/<request id>/` (once) and each part gets a `path`.
-  - `POST /a2a/requests/:id/reply` — explicit terminal result `{text?, parts?, files?}`; sends
-    `state: "completed", provenance: "explicit"` (workspace `files` are uploaded like send).
-    Each of `text`, `data` and `files` is optional: a reply that is only a file is recorded as
-    that file, and the hub accepts `result: {text?, data?, files?}` from any adapter on that basis.
+  - `GET /a2a/requests/:id` — proxy the hub's request detail. Files and artifacts in the answer are
+    fetched into `inbox/<request id>/` (once) and each part gets a `path`; the client prints them as
+    `file: <name> -> <path>` / `artifact: <title> -> <path>`.
+  - `POST /a2a/requests/:id/reply` — explicit terminal result `{text?, parts?, files?, artifacts?}`;
+    sends `state: "completed", provenance: "explicit"` (workspace `files` and `artifacts` are uploaded
+    like send). Each of `text`, `data`, `files` and `artifacts` is optional: a reply that is only a
+    file/artifact is recorded as that, and the hub accepts `result: {text?, data?, files?, artifacts?}`
+    from any adapter on that basis.
   - `POST /a2a/requests/:id/progress` — `{label, percent?, etaSeconds?, text?}`.
   - `POST /a2a/requests/:id/cancel` — `{reason?}`. For a request this agent received it reports
     `state: "cancelled"` to the hub; for one this agent sent it is forwarded to the hub's cancel.
 - **`/describe`** adds `a2a` to `capabilities`, the routes above (including `a2aToPerson: POST
   /a2a/to-person`) to `routes`, and a small metadata
-  object (e.g. `a2a: {contract: 1, accepts: ["text","data","file"], completion: ["explicit","turn_end"]}`).
+  object (e.g. `a2a: {contract: 1, accepts: ["text","data","file","artifact"], completion: ["explicit","turn_end"]}`).
 - The plugin owns its harness's store and session ids; the hub never reads them. A plugin that
   cannot serve A2A simply omits the capability.
 

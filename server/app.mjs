@@ -19,15 +19,18 @@ import { pageByMessages } from "./page.mjs";
 import { fleet, fleetAll, setFleetOverlay, setHiddenAgents } from "./fleet.mjs";
 import { storedAvatar, storeAvatar } from "./avatar-store.mjs";
 import { healthSummary } from "./health.mjs";
+import { buildInfo } from "./build-info.mjs";
 import { createSpeech } from "./speech.mjs";
 import { extOfType, publicTheme } from "./theme.mjs";
 import { normaliseTags, validateTags } from "./tags.mjs";
 import { normaliseSchedules } from "./schedules.mjs";
+import { normaliseVoice } from "./voice.mjs";
 import { pushHiddenFor, sessionIsSensitive } from "./privacy.mjs";
 import { connector as aerieConnector } from "./aerie.mjs";
 import { channelPortFor, createRuntimeChannel, legacyEnabled } from "./runtime-channel.mjs";
 import { CONTROL_PLANE_URL, CURRENT_USER, mergeAcks, mergeReads, readAcks, readPreferences, readReads, writePreferences } from "./user-store.mjs";
 import { appendItem, createNote, deleteNote, getNote, listNotes, readArtifact, readAttachment, removeUserNotes, updateNote } from "./notes-store.mjs";
+import { SESSION_TITLE_MAX, readSessionTitles, sessionTitleOf, setSessionTitle } from "./session-titles.mjs";
 import { selfSession, selfSessionSummary } from "./self-sessions.mjs";
 import { createControlPlane } from "./control-plane.mjs";
 import { createPush } from "./push.mjs";
@@ -57,6 +60,8 @@ import { createAuth } from "./auth.mjs";
 import { toNodeHandler, fromNodeHeaders } from "better-auth/node";
 
 const PORT = Number(process.argv[2] ?? process.env.PORT ?? 4173);
+/** The deployed commit/tag this origin runs, recorded by the deploy (see server/build-info.mjs). */
+const BUILD = buildInfo();
 // A reverse-proxied deployment binds loopback; the LAN/tailnet deployment keeps 0.0.0.0.
 const HOST = String(process.env.AVIARY_HOST || "0.0.0.0");
 const ROOT = fileURLToPath(new URL("../dist/", import.meta.url));
@@ -360,7 +365,9 @@ async function enrichA2aParts(parts) {
   if (!Array.isArray(parts)) return parts;
   return Promise.all(
     parts.map(async (part) => {
-      if (!part || part.type !== "file" || typeof part.objectId !== "string" || !part.objectId) return part;
+      if (!part || (part.type !== "file" && part.type !== "artifact") || typeof part.objectId !== "string" || !part.objectId) {
+        return part;
+      }
       try {
         const file = OBJECT_STORE.getFile(part.objectId);
         if (!file || file.status !== "active") return { ...part, unavailable: true };
@@ -1179,6 +1186,30 @@ async function pluginSession(plugin, id, before, { agentId, fullArtifacts = fals
 }
 
 /**
+ * What the harness calls one session right now, or undefined when it does not know the id. The list
+ * snapshot answers for almost every session; a cold one falls back to its own detail read. Used to
+ * verify a rename target and to restore the harness's title when a human's override is cleared.
+ */
+async function sessionBaselineTitle(agentId, id) {
+  const other = otherAgents().find((agent) => agent.id === agentId);
+  if (other) {
+    const seen = (await otherSnapshot())[agentId];
+    if (!seen?.ok) throw Object.assign(new Error("this runtime did not answer"), { status: 503 });
+    const row = seen.sessions.find((session) => session.id === id);
+    if (row) return row.title ?? "";
+    const read = await other.read(id).catch(() => undefined);
+    return read ? read.title ?? "" : undefined;
+  }
+  if (!fleet().dsh.some((agent) => agent.id === agentId)) return undefined;
+  const snap = await snapshot();
+  if (!snap.reach[agentId]) throw Object.assign(new Error("this runtime did not answer"), { status: 503 });
+  const row = (snap.byAgent[agentId] ?? []).find((session) => session.id === id);
+  if (row) return row.title ?? "";
+  const live = await pluginSession(await pluginFor(agentId), id, undefined, { agentId }).catch(() => undefined);
+  return live ? live.title ?? "" : undefined;
+}
+
+/**
  * A session's artifact HTML, read without projecting its transcript when the plugin offers the
  * dedicated route; an older plugin falls back to the full detail.
  */
@@ -1347,6 +1378,28 @@ async function writePluginTags(agentId, tags) {
   }
 }
 
+/** An agent's own voice for read-aloud and calls, read through its plugin; `undefined` means it has
+ *  none configured (or the plugin predates the route). Cached like tags; a miss keeps the last answer. */
+const voiceCache = new Map();
+const VOICE_TTL_MS = 30_000;
+async function pluginVoice(agentId) {
+  const cached = voiceCache.get(agentId);
+  if (cached && Date.now() - cached.at < VOICE_TTL_MS) return cached.value;
+  const port = await pluginPortOf(agentId);
+  let value = cached?.value;
+  if (port) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/voice`, { signal: AbortSignal.timeout(3000) });
+      if (response.ok) value = normaliseVoice(await response.json());
+      else if (response.status === 404) value = undefined;
+    } catch {
+      /* a miss keeps the last good answer; the next read tries again */
+    }
+  }
+  voiceCache.set(agentId, { at: Date.now(), value });
+  return value;
+}
+
 /** An agent's scheduled work, read through its plugin; `undefined` means this harness does not report
  *  schedules (404 or a silent plugin). A short cache keeps the fleet poll from asking every 2.5 s;
  *  a transient miss keeps the last good answer. */
@@ -1375,12 +1428,14 @@ const agentsPayload = async (snap, other, pluginAlive = {}) => {
   const dsh = await Promise.all(
     fleet().dsh.map(async (agent) => {
       const schedules = await pluginSchedules(agent.id);
+      const voice = await pluginVoice(agent.id);
       return {
         id: agent.id,
         name: agent.name,
         // tags are the agent's own file, read through its plugin; absent means "cannot hold tags"
         tags: await pluginTags(agent.id),
         theme: publicTheme(agent.id, agent.hue, await pluginTheme(agent.id)),
+        ...(voice ? { voice } : {}),
         runtimes: [
           {
             id: `dsh-${agent.id}`,
@@ -1427,11 +1482,13 @@ const agentsPayload = async (snap, other, pluginAlive = {}) => {
   const others = await Promise.all(
     otherAgents().map(async (agent) => {
       const schedules = await pluginSchedules(agent.id);
+      const voice = await pluginVoice(agent.id);
       return {
         id: agent.id,
         name: agent.name,
         tags: await pluginTags(agent.id),
         theme: publicTheme(agent.id, agent.hue, await pluginTheme(agent.id)),
+        ...(voice ? { voice } : {}),
         runtimes: [
           {
             ...agent.runtime,
@@ -1601,8 +1658,10 @@ const server = createServer(async (req, res) => {
     // authenticated readiness. Reserving the liveness path before the static fallback is the point:
     // an unknown path answers with the SPA shell and a 200.
     if (url.pathname === "/healthz") {
-      res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
-      return res.end("ok");
+      // Liveness stays public and minimal; the deployed ref rides along so a probe can tell which
+      // commit answered. Callers that check status only are unaffected; `ok` stays true as JSON.
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      return res.end(JSON.stringify({ ok: true, ...BUILD }));
     }
     // Magic links are minted by the admin CLI and the in-process admin API. The public request
     // endpoint would only let an unauthenticated caller create verification rows and in-memory link
@@ -2247,6 +2306,7 @@ const server = createServer(async (req, res) => {
         ok: body.ok,
         asOf: body.asOf,
         ...(body.uptimeMs !== undefined ? { uptimeMs: body.uptimeMs } : {}),
+        ...BUILD,
       });
     }
 
@@ -2600,7 +2660,7 @@ const server = createServer(async (req, res) => {
         (agent) => principal.role === "admin" || controlPlane.can(principal, agent.id, "read"),
       );
       const { status, body } = healthSummary(visible, { uptimeMs: Math.round(process.uptime() * 1000) });
-      return json(res, status, body);
+      return json(res, status, { ...body, ...BUILD });
     }
 
     // Approving or denying a native device request is a browser-session action. A signed-in device
@@ -2717,6 +2777,7 @@ const server = createServer(async (req, res) => {
         const audio = await SPEECH.synthesize({
           text: body.text,
           voiceId: typeof body.voiceId === "string" ? body.voiceId : undefined,
+          modelId: typeof body.modelId === "string" ? body.modelId : undefined,
           purpose: body.purpose === "call" ? "call" : undefined,
           signal: abort.signal,
         });
@@ -3572,6 +3633,14 @@ const server = createServer(async (req, res) => {
       // read the row). A client that already holds the list asks only for rows that moved.
       const sinceRaw = url.searchParams.get("since");
       const since = sinceRaw && Number.isFinite(Date.parse(sinceRaw)) ? sinceRaw : undefined;
+      // A human's rename outranks the harness's title in every row. It is display state, not harness
+      // activity, so it does not bend the row's clock: the renaming window updates itself and the
+      // periodic full reconcile carries the title to other windows.
+      const titles = readSessionTitles(agentId);
+      const titled = (session) => {
+        const override = titles[session.id]?.title;
+        return override ? { ...session, title: override } : session;
+      };
       // A task's own `updatedAt` moves the status word without moving the session's clock, so it is
       // part of "did this row move". Without it a progress-only change never reaches the 5 s poll.
       const movedSince = (session) =>
@@ -3588,7 +3657,7 @@ const server = createServer(async (req, res) => {
         if (!seen?.ok) return json(res, 503, { error: "this runtime did not answer" });
         const closed = await closedIdsFor(agentId);
         const rows = seen.sessions.map((session) =>
-          closed.has(session.id) ? { ...session, closed: true } : session,
+          titled(closed.has(session.id) ? { ...session, closed: true } : session),
         );
         return json(res, 200, changed(rows));
       }
@@ -3602,7 +3671,9 @@ const server = createServer(async (req, res) => {
       // A connected plugin that could not hand over its store is not an empty agent: keep the cache.
       if (!snap.reach[agent.id]) return json(res, 503, { error: "this runtime did not answer" });
       const closed = await closedIdsFor(agent.id, plugin);
-      const rows = (snap.byAgent[agent.id] ?? []).map((session) => (closed.has(session.id) ? { ...session, closed: true } : session));
+      const rows = (snap.byAgent[agent.id] ?? []).map((session) =>
+        titled(closed.has(session.id) ? { ...session, closed: true } : session),
+      );
       // The plugin's live list can be empty after a restart (its store is loaded lazily), but its
       // handshake still names the session the harness calls its main one; pin that row here.
       const primaryId = plugin?.primarySessionId;
@@ -3685,9 +3756,10 @@ const server = createServer(async (req, res) => {
         warmAttachments(otherAgent.id, id, projection.items);
         // the same debt rule as the DSH branch: say whether a plugin produced this or a fallback read
         const implementation = (await otherAgent.describe()) ? "plugin" : otherAgent.runtime.implementation ?? "file";
+        const override = sessionTitleOf(otherAgent.id, id);
         return json(res, 200, {
           ...base,
-          title: projection.title ?? base.title,
+          title: override ?? projection.title ?? base.title,
           ...(projection.surface ? { surface: projection.surface } : {}),
           ...(projection.lineage ? { lineage: projection.lineage } : {}),
           ...(projection.peer ? { peer: projection.peer } : {}),
@@ -3718,13 +3790,41 @@ const server = createServer(async (req, res) => {
       if (!live) return json(res, 404, { error: "no such session" });
       warmAttachments(named.id, id, live.items);
       const closed = await closedIdsFor(named.id);
+      const override = sessionTitleOf(named.id, id);
       return json(res, 200, {
         ...live,
         ...(closed.has(id) ? { closed: true } : {}),
+        ...(override ? { title: override } : {}),
         progress: Array.isArray(live.progress) ? live.progress : await progressOf(named.id, id),
         source: "plugin",
         asOf: new Date().toISOString(),
       });
+    }
+
+    // A human's title for a session: Aviary keeps the override itself (a harness exposes no rename),
+    // stores it beside its other state, and returns the title the session now has — the override, or
+    // the harness's own title when the field was cleared. An absent title field is a 400, never a clear.
+    const titleRoute = url.pathname.match(/^\/api\/sessions\/([^/]+)\/title$/);
+    if (titleRoute) {
+      if (req.method !== "PATCH") return json(res, 405, { error: "use PATCH" });
+      const id = decodeURIComponent(titleRoute[1]);
+      if (!isSafeId(id)) return json(res, 400, { error: "bad session id" });
+      const agentId = url.searchParams.get("agent") ?? "";
+      if (!agentId) throw Object.assign(new Error("no such session"), { status: 404 });
+      requireAgent(agentId, "send");
+      const body = (await readJson(req)) ?? {};
+      if (typeof body.title !== "string") return json(res, 400, { error: "a title is required" });
+      if (body.title.trim().length > SESSION_TITLE_MAX) {
+        return json(res, 400, { error: `a session title can be at most ${SESSION_TITLE_MAX} characters` });
+      }
+      try {
+        const baseline = await sessionBaselineTitle(agentId, id);
+        if (baseline === undefined) return json(res, 404, { error: "no such session" });
+        const entry = setSessionTitle(agentId, id, body.title);
+        return json(res, 200, { ok: true, title: entry.title || baseline });
+      } catch (error) {
+        return json(res, Number(error?.status) || 400, { error: String(error?.message ?? error) });
+      }
     }
 
     // The agent's own portrait, as its harness plugin serves it. The bytes are copied into Aviary's own

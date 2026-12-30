@@ -321,9 +321,21 @@ export interface ChatTheme {
   };
 }
 
+/**
+ * The voice an agent configured for itself (its own `voice.json` / `aviary-voice.json`, read by its
+ * plugin): the ElevenLabs voice id replies are read aloud in and calls sound like, with an optional
+ * model override. Absent means the person's read-aloud choice / the bridge default applies.
+ */
+export interface AgentVoice {
+  voiceId: string;
+  modelId?: string;
+}
+
 export interface Agent {
   id: string;
   name: string;
+  /** the agent's own voice for read-aloud and calls; absent means no voice of its own */
+  voice?: AgentVoice;
   /**
    * Labels the agent and its admins share to say what it is for. Present only when the harness can
    * hold tags (its plugin serves /tags); absent means "this harness has no tags", never "none".
@@ -409,10 +421,14 @@ export interface HubRequestSummary {
 
 /** One typed part of a hub message; file parts carry a signed `url` when the bridge read them for us. */
 export interface HubMessagePart {
-  type: "text" | "data" | "file";
+  type: "text" | "data" | "file" | "artifact";
   text?: string;
   data?: unknown;
   objectId?: string;
+  /** an artifact part: the sender's artifact identity, for the peer's client to render it */
+  artifactId?: string;
+  sessionId?: string;
+  title?: string;
   name?: string;
   mime?: string;
   size?: number;
@@ -775,6 +791,12 @@ export interface Connector {
    * Resolves false when the harness refused (e.g. a turn is still running).
    */
   setSessionClosed?(agentId: string, runtimeId: string, sessionId: string, closed: boolean): Promise<boolean>;
+  /**
+   * Rename a session: Aviary's own title override, stored by the bridge over the harness's title.
+   * Resolves the title the session now has — the trimmed name, or the harness's own title when the
+   * field is cleared with an empty string.
+   */
+  renameSession?(agentId: string, runtimeId: string, sessionId: string, title: string): Promise<string>;
   /**
    * Start a new, empty session on a runtime that advertises `createSession`. Rejects when the harness
    * refused — the tree must not gain a row the harness does not have.

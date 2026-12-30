@@ -251,7 +251,16 @@ try {
   section("Public surface");
   await test("liveness answers", async () => {
     const health = await call("GET", "/healthz", { bearer: null });
-    check(health.status === 200 && /^ok$/i.test(health.text.trim()), `expected 200 "ok", got ${health.status} ${clip(health.text)}`);
+    // Current origins answer {"ok":true, ref?, builtAt?}; older ones answered the bare text "ok".
+    let alive = /^ok$/i.test(health.text.trim());
+    if (!alive) {
+      try {
+        alive = JSON.parse(health.text)?.ok === true;
+      } catch {
+        alive = false;
+      }
+    }
+    check(health.status === 200 && alive, `expected 200 liveness, got ${health.status} ${clip(health.text)}`);
     return `200 "${health.text.trim()}"`;
   });
   await test("the app shell and its assets are served", async () => {

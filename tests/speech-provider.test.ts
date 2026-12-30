@@ -95,7 +95,7 @@ describe("the bridge speech provider", () => {
     expect(calls.some((url) => url.includes("/v1/text-to-speech/one/stream"))).toBe(true);
   });
 
-  it("uses the call model, call voice and PCM format for call-purpose synthesis", async () => {
+  it("uses the call model, call voice and PCM format for call-purpose synthesis, and lets a requested voice/mode win", async () => {
     const calls: Array<{ url: string; body: unknown }> = [];
     const fetchImpl = vi.fn(async (input: string, init?: { body?: string }) => {
       calls.push({ url: input, body: init?.body ? JSON.parse(init.body) : undefined });
@@ -107,11 +107,12 @@ describe("the bridge speech provider", () => {
         ELEVENLABS_MODEL_ID: "eleven_v3",
         ELEVENLABS_CALL_MODEL_ID: "eleven_turbo_v2_5",
         ELEVENLABS_CALL_VOICE_ID: "call-voice",
-        ELEVENLABS_ALLOWED_VOICE_IDS: "one,call-voice",
+        ELEVENLABS_ALLOWED_VOICE_IDS: "one,call-voice,agent-voice",
       },
       fetchImpl,
     });
-    const audio = await speech.synthesize({ text: "hello", voiceId: "one", purpose: "call" });
+    // No requested voice: the bridge-wide call voice and call model remain the fallback.
+    const audio = await speech.synthesize({ text: "hello", purpose: "call" });
     expect(audio).toMatchObject({
       voiceId: "call-voice",
       modelId: "eleven_turbo_v2_5",
@@ -122,9 +123,24 @@ describe("the bridge speech provider", () => {
     });
     expect(calls[0].url).toContain("/v1/text-to-speech/call-voice/stream?output_format=pcm_24000");
     expect(calls[0].body).toEqual({ text: "hello", model_id: "eleven_turbo_v2_5" });
+    // An agent's own voice and model win over the bridge-wide call voice: a call sounds like the agent.
+    const own = await speech.synthesize({
+      text: "hello",
+      voiceId: "agent-voice",
+      modelId: "eleven_v4",
+      purpose: "call",
+    });
+    expect(own).toMatchObject({ voiceId: "agent-voice", modelId: "eleven_v4", outputFormat: "pcm_24000" });
+    expect(calls[1].url).toContain("/v1/text-to-speech/agent-voice/stream?output_format=pcm_24000");
+    expect(calls[1].body).toEqual({ text: "hello", model_id: "eleven_v4" });
+    // Read-aloud picks the requested voice and keeps the read-aloud model when no model is asked for.
     await speech.synthesize({ text: "hello", voiceId: "one" });
-    expect(calls[1].url).toContain("/v1/text-to-speech/one/stream?output_format=mp3_44100_128");
-    expect(calls[1].body).toEqual({ text: "hello", model_id: "eleven_v3" });
+    expect(calls[2].url).toContain("/v1/text-to-speech/one/stream?output_format=mp3_44100_128");
+    expect(calls[2].body).toEqual({ text: "hello", model_id: "eleven_v3" });
+    await expect(speech.synthesize({ text: "hello", voiceId: "one", modelId: "bad model!" })).rejects.toMatchObject({
+      status: 400,
+      code: "bad-model",
+    });
   });
 
   it("filters the account's voice list through the allowlist and maps only safe fields", async () => {

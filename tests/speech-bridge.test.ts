@@ -229,7 +229,7 @@ describe("ElevenLabs read-aloud through the bridge", () => {
       response = await fetch(`${base}/api/speech/tts`, {
         method: "POST",
         headers: { "content-type": "application/json", origin: base },
-        body: JSON.stringify({ text: "hello on the call", voiceId: "voice-calm", purpose: "call" }),
+        body: JSON.stringify({ text: "hello on the call", purpose: "call" }),
       });
       expect(response.status, logs).toBe(200);
       expect(response.headers.get("content-type")).toBe("audio/pcm");
@@ -253,6 +253,17 @@ describe("ElevenLabs read-aloud through the bridge", () => {
     const call = calls.filter((entry) => entry.path.includes("pcm_24000")).at(-1);
     expect(call?.path).toBe("/v1/text-to-speech/voice-warm/stream?output_format=pcm_24000");
     expect(JSON.parse(call?.body ?? "{}")).toEqual({ text: "hello on the call", model_id: "eleven_turbo_v2_5" });
+    // An agent's own voice and model win over the bridge-wide call voice, still in call-purpose PCM.
+    const own = await fetch(`${base}/api/speech/tts`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: base },
+      body: JSON.stringify({ text: "sounds like me", voiceId: "voice-calm", modelId: "eleven_v4", purpose: "call" }),
+    });
+    expect(own.status).toBe(200);
+    await own.arrayBuffer();
+    const byAgent = calls.filter((entry) => entry.path.includes("pcm_24000")).at(-1);
+    expect(byAgent?.path).toBe("/v1/text-to-speech/voice-calm/stream?output_format=pcm_24000");
+    expect(JSON.parse(byAgent?.body ?? "{}")).toEqual({ text: "sounds like me", model_id: "eleven_v4" });
   });
 
   it("refuses empty, overlong and malformed requests before spending a provider call", async () => {
