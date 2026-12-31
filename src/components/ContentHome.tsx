@@ -19,7 +19,7 @@ import { Avatar } from "../ui/Avatar";
 import { Button, Meter } from "../ui/primitives";
 import { Icon } from "../ui/Icon";
 import { SectionHeader } from "../ui/SectionHeader";
-import { ColorPicker } from "../ui/ColorPicker";
+import { ColorPickerButton } from "../ui/ColorPicker";
 import { RuntimeMeta } from "./AgentIdentity";
 import { ArtifactList } from "./ArtifactList";
 import { StatusBadge } from "./StatusBadge";
@@ -635,7 +635,8 @@ export function ContentHome({
       {onPickTheme && (
         <section className="content-home-colour" aria-label="conversation colour">
           <SectionHeader icon="palette">colour</SectionHeader>
-          <ColorPicker
+          <ColorPickerButton
+            key={`${agent?.id ?? "note"}:${runtime?.id ?? ""}:${session.id}`}
             value={theme?.hue}
             onPick={onPickTheme}
             agentHue={self ? undefined : inheritedHue}
@@ -651,14 +652,17 @@ export function ContentHome({
                   }
                 : undefined
             }
+            label={
+              pickedHue !== undefined
+                ? `your pick · ${pickedHue}°`
+                : theme?.hue !== undefined
+                  ? !self && inheritedHue !== undefined && theme.hue === inheritedHue
+                    ? `the agent's ${inheritedHue}°`
+                    : `the session's ${theme.hue}°`
+                  : "the app default"
+            }
             groupLabel="conversation colour"
           />
-          {/* the agent's hue is the bubble under the wheel; only a human pick (or the app default) needs a word */}
-          {pickedHue !== undefined ? (
-            <p className="content-home-note">{`your pick · ${pickedHue}°`}</p>
-          ) : inheritedHue === undefined ? (
-            <p className="content-home-note">the app default</p>
-          ) : null}
         </section>
       )}
     </div>

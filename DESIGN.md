@@ -435,11 +435,14 @@ opening its tab; no files says so plainly). File rows read like session rows —
 medium title, a right-aligned faint kind, then the transfer actions; each row is a constant 32 px
 tall (shared with the note home's artifact list), the hover wash spans the whole row, and on
 hovering pointers the download/share actions appear on hover or keyboard focus (touch screens keep
-them visible) so a list of files stays quiet. The conversation's **colour** follows: the whole wheel in 16
-steps, the **agent's own hue marked by a bubble under its nearest step**, the in-force step ringed, the
-reset control when the human has a pick, and a line naming the human's pick or the app default — the
-agent's hue is the bubble, so it is not printed again. This is the only colour control now, since the
-chat header's palette was removed. The
+them visible) so a list of files stays quiet. The conversation's **colour** follows as a compact button:
+a pill wearing the colour in force (a filled dot, or a hollow dot for the app default) and its name —
+`your pick · 90°`, `the agent's 165°`, `the session's 180°` or `the app default` — with a chevron. It
+opens a popover holding the whole wheel in 16 steps: the in-force step is ringed, the **agent's own hue
+is ringed and marked by a bubble under its nearest step** when the agent declares one, and the reset
+control (`use the agent's 165°` / `use the app default`) appears when the human has a pick. Picking
+stays open so colours can be tried on; an outside click or Escape closes it. This is the only colour
+control now, since the chat header's palette was removed. The
 session facts name its **surface** and, when the harness refuses turns, **read-only**, so a Feishu or
 subagent session never pretends to be writable. Opening a document keeps that document's tab active;
 home stays first in the strip, one click away. The header's tab count is documents only — home is the

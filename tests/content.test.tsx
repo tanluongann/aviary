@@ -642,7 +642,7 @@ describe("Home — the agent and the session in the panel", () => {
   });
 
 
-  it("lets the human recolour the conversation in place", async () => {
+  it("opens the conversation colour wheel from a colour button and marks the agent's hue", async () => {
     const onPickTheme = vi.fn();
     render(
       <ContentPanel
@@ -653,13 +653,25 @@ describe("Home — the agent and the session in the panel", () => {
         homeActive
       />,
     );
-    // the agent's hue is the bubble under the wheel; the line would repeat it
-    expect(screen.getByTestId("content-home")).not.toHaveTextContent("the agent's 18°");
-    await userEvent.click(screen.getByTestId("swatch-180"));
+    const trigger = screen.getByTestId("colour-trigger");
+    expect(trigger).toHaveTextContent("the session's 180°");
+    expect(trigger.querySelector(".color-trigger-swatch")?.getAttribute("style")).toContain("--swatch-hue: 180");
+    expect(screen.queryByTestId("swatch-180")).toBeNull();
+    await userEvent.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: "conversation colour" });
+    expect(within(dialog).getByTestId("swatch-180")).toHaveAttribute("aria-pressed", "true");
+    // the agent's hue is both ringed on the wheel and named by the bubble below it
+    const agentSwatch = within(dialog).getByTestId("swatch-22.5");
+    expect(agentSwatch).toHaveClass("is-agent");
+    expect(agentSwatch).toHaveAccessibleName("colour 22.5 — the agent's colour");
+    expect(dialog.querySelector(".color-agent-hue")).toBeTruthy();
+    await userEvent.click(within(dialog).getByTestId("swatch-180"));
     expect(onPickTheme).toHaveBeenCalledWith(180);
+    // the popover stays open while trying colours on
+    expect(screen.getByRole("dialog", { name: "conversation colour" })).toBeInTheDocument();
   });
 
-  it("names the human's pick under the wheel", () => {
+  it("names the human's pick on the colour button and offers the reset in its popover", async () => {
     render(
       <ContentPanel
         tabs={[]}
@@ -669,7 +681,11 @@ describe("Home — the agent and the session in the panel", () => {
         homeActive
       />,
     );
-    expect(screen.getByTestId("content-home")).toHaveTextContent("your pick · 180°");
+    const trigger = screen.getByTestId("colour-trigger");
+    expect(trigger).toHaveTextContent("your pick · 180°");
+    expect(screen.queryByRole("button", { name: "use the agent's 18°" })).toBeNull();
+    await userEvent.click(trigger);
+    expect(screen.getByRole("button", { name: "use the agent's 18°" })).toBeInTheDocument();
   });
 
   it("lists live task progress under its own tasks heading", () => {

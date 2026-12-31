@@ -309,6 +309,7 @@ describe("notes to self", () => {
     await waitFor(() => expect(connector.notes[0].tags).toEqual(["work"]));
 
     // conversation colour, stored under the note's own scope
+    await userEvent.click(within(home).getByTestId("colour-trigger"));
     await userEvent.click(within(home).getByTestId("swatch-90"));
     await waitFor(() => expect(within(home).getByTestId("swatch-90")).toHaveAttribute("aria-pressed", "true"));
     expect(window.localStorage.getItem("aviary.user.avery.chat.s.note:notes|note_1")).toBe("90");

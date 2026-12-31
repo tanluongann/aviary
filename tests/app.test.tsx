@@ -251,6 +251,7 @@ describe("The conversation's colour and the scheme", () => {
     await screen.findByRole("navigation", { name: "agents" });
     await userEvent.click(screen.getByTestId("content-toggle"));
     await screen.findByTestId("content-home");
+    await userEvent.click(screen.getByTestId("colour-trigger"));
     await userEvent.click(screen.getByTestId("swatch-90"));
     await waitFor(() => expect(chat().style.getPropertyValue("--chat-hue")).toBe("90"));
     const runningScope = readKey("fennel", "dsh-agent-host:9207", RUNNING);
@@ -271,6 +272,7 @@ describe("The conversation's colour and the scheme", () => {
     await screen.findByRole("navigation", { name: "agents" });
     await userEvent.click(screen.getByTestId("content-toggle"));
     await screen.findByTestId("content-home");
+    await userEvent.click(screen.getByTestId("colour-trigger"));
     await userEvent.click(screen.getByTestId("swatch-225"));
     await waitFor(() => expect(chat().style.getPropertyValue("--chat-hue")).toBe("225"));
     // the picker stays in place while trying colours on
