@@ -629,10 +629,12 @@ text. The mic is feature-detected and a mode the browser or harness cannot serve
 reason. The mic and a linked drop arrow are one control: the arrow selects the audio mode and changes
 the button's icon (voice, transcript, both, or voice call on macOS); clicking the button toggles —
 starting recording and stopping/sending on the second click (transcript fills the field for review).
-Electron's Chromium has no speech service, so
+While recording, the button carries the chat's accent and pulses, and the field becomes the same clean
+status bar as a voice call: one status line with the elapsed timer, the words being heard below, and a
+quiet discard. Electron's Chromium has no speech service, so
 without the macOS helper the desktop shell disables dictation and records voice notes instead. If
 recognition fails or ends while recording, the failure is shown once and the audio keeps recording (or
-dictation-only ends cleanly), never leaving the strip on *listening…*. A native macOS transcription
+dictation-only ends cleanly), never leaving the bar on *listening — speak anytime*. A native macOS transcription
 failure reports the helper's message; `both` falls back to sending the recording as a voice note, and
 `transcript` leaves the field unchanged.
 

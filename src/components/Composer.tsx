@@ -1076,15 +1076,23 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         )}
         {recording ? (
           <div className="voice-recorder" role="group" aria-label="voice message">
-            <span className="voice-dot" aria-hidden="true" />
-            <span className="voice-timer" aria-label={`recording ${formatClock(seconds)}`}>
-              {formatClock(seconds)}
-            </span>
             {audioControl}
-            <p className="voice-heard" aria-live="polite">
-              {heard || (dictating ? "listening…" : "recording…")}
-            </p>
-            <button type="button" className="composer-icon" aria-label="discard recording" onClick={cancel}>
+            <div className="voice-live-body">
+              <span className="voice-live-status-line">
+                <span className="voice-live-status" role="status" data-testid="voice-live-status">
+                  {dictating ? "listening — speak anytime" : "recording — tap to send"}
+                </span>
+                <span className="voice-timer" aria-label={`recording ${formatClock(seconds)}`}>
+                  {formatClock(seconds)}
+                </span>
+              </span>
+              {heard && (
+                <p className="voice-heard" aria-live="polite">
+                  {heard}
+                </p>
+              )}
+            </div>
+            <button type="button" className="composer-icon" aria-label="discard recording" title="Discard recording" onClick={cancel}>
               <Icon name="close" size={14} />
             </button>
           </div>

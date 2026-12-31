@@ -179,6 +179,7 @@ describe("the composer's mic", () => {
     render(<Composer session={session} onSend={sent} audioInput />);
     fireEvent.click(screen.getByTestId("composer-mic"));
     await screen.findByRole("group", { name: "voice message" });
+    expect(screen.getByTestId("composer-mic").closest(".voice-control")).toHaveClass("is-recording");
     act(() => FakeSpeech.instances[0].say("from the keyboard"));
     await userEvent.click(screen.getByRole("button", { name: "stop and send recording" }));
     await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
@@ -223,7 +224,7 @@ describe("the composer's mic", () => {
     const sent = vi.fn();
     render(<Composer session={session} onSend={sent} audioInput />);
     await holdMic();
-    expect(screen.getByText("recording…")).toBeInTheDocument();
+    expect(screen.getByTestId("voice-live-status")).toHaveTextContent("recording — tap to send");
     await releaseMic();
     await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
     expect(sent.mock.calls[0][0]).toBe("");
@@ -254,7 +255,7 @@ describe("the composer's mic", () => {
     await holdMic();
     // the stored `both` preference is remembered for browsers, but this shell falls back to voice
     expect(screen.getByTestId("voice-mode-trigger")).toHaveAttribute("aria-label", "voice mode: voice");
-    expect(screen.getByText("recording…")).toBeInTheDocument();
+    expect(screen.getByTestId("voice-live-status")).toHaveTextContent("recording — tap to send");
     await releaseMic();
     await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
     expect(sent.mock.calls[0][0]).toBe("");
@@ -268,7 +269,7 @@ describe("the composer's mic", () => {
     render(<Composer session={session} onSend={sent} audioInput />);
     await holdMic();
     expect(FakeSpeech.instances).toHaveLength(0);
-    expect(screen.getByText("listening…")).toBeInTheDocument();
+    expect(screen.getByTestId("voice-live-status")).toHaveTextContent("listening — speak anytime");
     await releaseMic();
     await waitFor(() => expect(screen.getByLabelText("message")).toHaveValue("check the disk"));
     expect(transcribe).toHaveBeenCalledTimes(1);
@@ -328,11 +329,11 @@ describe("the composer's mic", () => {
     const sent = vi.fn();
     render(<Composer session={session} onSend={sent} audioInput />);
     await holdMic();
-    expect(screen.getByText("listening…")).toBeInTheDocument();
+    expect(screen.getByTestId("voice-live-status")).toHaveTextContent("listening — speak anytime");
     act(() => FakeSpeech.instances[0].fail("network"));
     expect(await screen.findByText(/recording a voice note instead/)).toBeInTheDocument();
     expect(screen.getByTestId("voice-mode-trigger")).toHaveAttribute("aria-label", "voice mode: voice");
-    expect(screen.getByText("recording…")).toBeInTheDocument();
+    expect(screen.getByTestId("voice-live-status")).toHaveTextContent("recording — tap to send");
     await releaseMic();
     await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
     expect(sent.mock.calls[0][0]).toBe("");

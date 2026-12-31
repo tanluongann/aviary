@@ -593,14 +593,16 @@ thing you send".
   mode menu (**voice / transcript / both**, plus **voice call** on the macOS shell) and the button's
   icon follows the selected mode (mic, transcript, both, phone); the setting is remembered. Clicking
   the button toggles — it starts recording and a second click stops/sends; transcript leaves the words
-  in the field for review. Recording replaces the field's content with one strip: a pulsing rose dot,
-  the timer, the same split control, the words being heard, and discard. A
+  in the field for review. Recording replaces the field with the same clean live status bar as a voice
+  call: the split control on the left with its button coloured and pulsing in the chat's accent, one
+  status line (`listening — speak anytime` or `recording — tap to send`) with the elapsed timer, the
+  words being heard on the line below, and a quiet discard on the right. A
   text-only harness disables voice and both with the reason in the title, and still offers dictation.
   Electron's Chromium has no speech service, so the macOS shell instead records the clip and
   transcribes it on release through a bundled Speech-framework helper (`SFSpeechRecognizer`, on-device
   where supported); no Aviary transcription backend is hosted. Without the helper the shell disables
-  dictation and records voice notes. If browser recognition fails mid-recording, the strip stops
-  *listening…*: the audio keeps recording (voice/both) or dictation-only ends and keeps any partial
+  dictation and records voice notes. If browser recognition fails mid-recording, the status bar stops
+  saying *listening — speak anytime*: the audio keeps recording (voice/both) or dictation-only ends and keeps any partial
   words; a failed native transcription reports the reason, and `both` falls back to the recording as a
   voice note. Nothing records without a visible way to stop it.
 - **A voice call is the same session, heard instead of typed.** On the Mac shell selecting **voice call**
