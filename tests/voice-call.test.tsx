@@ -340,6 +340,41 @@ describe("voice call mode", () => {
     expect(stoppedMic).toHaveAttribute("aria-pressed", "false");
   });
 
+  it("saves each utterance of an answerless note call and resumes listening without waiting for a reply", async () => {
+    const onSend = vi.fn();
+    const noteSession = { ...session, items: session.items.filter((item) => item.role === "user") };
+    render(<Composer session={noteSession} onSend={onSend as never} audioInput voiceCallReply={false} />);
+    await waitFor(() => expect(listeners).toHaveLength(1));
+    await startCall();
+    emit({ type: "listening", id: "utt-1" });
+    expect(screen.getByTestId("voice-call-status")).toHaveTextContent("listening — speak anytime");
+    emit({
+      type: "final",
+      id: "utt-1",
+      text: "buy milk",
+      durationMs: 700,
+      mime: "audio/wav",
+      audio: new Uint8Array([1, 2, 3]),
+    });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    const [text, audio, files, options] = onSend.mock.calls[0];
+    expect(text).toBe("buy milk");
+    expect(audio).toMatchObject({ mime: "audio/wav", durationMs: 700, blob: expect.any(Blob) });
+    expect(files).toBeUndefined();
+    expect(options).toEqual({ voice: true });
+    expect(screen.getByTestId("voice-call-status")).toHaveTextContent("listening — speak anytime");
+    expect(screen.getByTestId("voice-call-status")).not.toHaveTextContent("waiting");
+    await waitFor(() => expect(stub.callListen).toHaveBeenCalledTimes(1));
+    expect(stub.play).not.toHaveBeenCalled();
+
+    emit({ type: "listening", id: "utt-2" });
+    emit({ type: "final", id: "utt-2", text: "call mom", durationMs: 400 });
+    expect(onSend).toHaveBeenCalledTimes(2);
+    expect(onSend.mock.calls[1][0]).toBe("call mom");
+    expect(onSend.mock.calls[1][1]).toBeUndefined();
+    expect(screen.getByTestId("voice-call-status")).toHaveTextContent("listening — speak anytime");
+  });
+
   it("shows a start failure and a helper error in the composer, and hides call in the browser", async () => {
     const onSend = vi.fn();
     stub.callStart.mockResolvedValueOnce({ ok: false, error: "voice helper unavailable" });

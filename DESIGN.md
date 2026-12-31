@@ -614,7 +614,9 @@ thing you send".
   spoken-reply instruction in hidden `voice-call` context, so the transcript stays clean for the session
   and its dreaming. Call replies stream PCM from the bridge (`purpose: "call"`, ElevenLabs call
   model/voice) into the native helper progressively; normal read-aloud still uses the selected voice
-  and audio tags.
+  and audio tags. **A note has no agent to answer**, so voice call there is hands-free note-taking:
+  each spoken utterance is saved as a note entry (with its recording when the helper supplies one) and
+  the helper goes straight back to listening without waiting for or reading a reply.
 - **Stop is in the header, not the field.** A running turn shows a small stop chip beside its `working`
   status, whether it is a session or a task — a task has no composer and can still be stopped. The
   composer stays open for a steer, because stopping and steering are different actions. While the
@@ -749,8 +751,10 @@ the panel.
 
 The composer is the chat's own, with files and voice enabled: Enter sends and Shift+Enter is a line
 break; the mic records a voice message (hold to speak), dictates words into the field, or does both;
-files are picked, pasted or dropped onto the pane; a refused line stays marked "not delivered" with
-resend and cancel; drafts are kept locally per note scope. A note pins and closes through the same
+on the Mac shell **voice call** turns the note into hands-free voice note-taking (each utterance is a
+note entry, listening resumes after each); files are picked, pasted or dropped onto the pane; a
+refused line stays marked "not delivered" with resend and cancel; drafts are kept locally per note
+scope. A note pins and closes through the same
 controls as a chat (rail row hover, pinned shelf, content-home close/unclose); it has no agent reply or
 turn status, and never appears on agent pages, unread, attention, badges, notifications or the agent
 tree.

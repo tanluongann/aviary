@@ -613,7 +613,7 @@ export function SessionDetail({
           filesInput={allowFiles}
           agentName={agent?.name}
           agentVoice={agent?.voice}
-          voiceCall={!self}
+          voiceCallReply={!self}
           autoFocus={autoFocus}
           placeholder={placeholder}
         />

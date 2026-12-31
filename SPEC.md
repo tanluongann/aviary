@@ -322,8 +322,10 @@ session contract and client pipeline as conversations through a bridge-owned **s
   standard transcript and composer, and the same `ContentHome` in the right content panel
   (`?note=<id>&panel=1&tab=…`, §5.10) with the person in the hero, title rename, editable tags,
   conversation colour, files/artifacts and deletion. Voice/transcript composer modes and file
-  attachments work as in a chat, entries render as the person's Markdown lines, and the command
-  palette lists notes in the sessions group (`you · time`). It pins and closes through the same UI and
+  attachments work as in a chat; on the Mac shell **voice call** is hands-free voice note-taking —
+  each spoken utterance is saved as a note entry (with its recording when the helper supplies one)
+  and listening resumes immediately, since there is no agent reply to await. Entries render as the
+  person's Markdown lines, and the command palette lists notes in the sessions group (`you · time`). It pins and closes through the same UI and
   state as any session: the rail row carries the same hover pin and close actions (and the private lock
   for sensitive notes), a pinned note sits on the shared pinned shelf with the owner's avatar, closed
   notes leave the open notes group behind a `closed (N)` switch (with the closed chip and the same

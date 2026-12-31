@@ -10,6 +10,8 @@ import { writePrivacyMode, writeVoiceMode } from "../src/lib/prefs";
 import { FakeConnector } from "./fixtures/fakeConnector";
 import { fixtureNow } from "./fixtures/canonical";
 import { setViewport } from "./setup";
+import { resetSpeechForTests, stopSpeech } from "../src/lib/speech";
+import type { DesktopSpeechEvent } from "../src/lib/desktop";
 import type { Attachment, Connector, Note, NoteItem } from "../src/types";
 
 const NOW = fixtureNow;
@@ -196,6 +198,22 @@ describe("notes to self", () => {
     expect(within(detail).queryByTestId("session-status")).toBeNull();
     expect(input).toHaveValue("");
     expect(screen.getByTestId("session-note_1")).toHaveTextContent("First line");
+  });
+
+  it("shows a failed note start and recovers on the next + press", async () => {
+    const connector = new FakeConnector();
+    renderApp(connector);
+    await screen.findByTestId("new-note");
+    connector.noteError = "signal timed out";
+    await userEvent.click(screen.getByTestId("new-note"));
+    expect(await screen.findByText("could not start a note — signal timed out")).toBeInTheDocument();
+    expect(connector.notes).toHaveLength(0);
+    connector.noteError = undefined;
+    await userEvent.click(screen.getByTestId("new-note"));
+    const detail = await screen.findByTestId("session-detail");
+    expect(detail).toHaveClass("note-detail");
+    expect(connector.notes).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByText("could not start a note — signal timed out")).toBeNull());
   });
 
   it("renders note entries as safe Markdown and marks a refused line undelivered with resend", async () => {
@@ -731,5 +749,68 @@ describe("voice in a note", () => {
     await waitFor(() => expect(connector.notes[0].items).toHaveLength(1));
     expect(connector.notes[0].items[0]).toMatchObject({ text: "remember the milk" });
     expect(connector.notes[0].items[0].attachments).toBeUndefined();
+  });
+
+  it("takes voice notes in call mode: each utterance is saved and listening resumes without waiting for a reply", async () => {
+    const listeners: Array<(event: DesktopSpeechEvent) => void> = [];
+    const speech = {
+      callStart: vi.fn(async () => ({ ok: true })),
+      callStop: vi.fn(async () => ({ ok: true })),
+      callListen: vi.fn(async () => ({ ok: true })),
+      onEvent: vi.fn((listener: (event: DesktopSpeechEvent) => void) => {
+        listeners.push(listener);
+      }),
+    };
+    (window as unknown as { aviaryDesktop?: unknown }).aviaryDesktop = { platform: "darwin", speech };
+    try {
+      const connector = new FakeConnector();
+      seedNote(connector, { id: "note_1", title: "", items: [] });
+      renderApp(connector);
+      await openNotesGroup();
+      await userEvent.click(await screen.findByTestId("session-note_1"));
+      await screen.findByTestId("session-detail");
+      await waitFor(() => expect(listeners).toHaveLength(1));
+
+      await userEvent.click(screen.getByTestId("voice-mode-trigger"));
+      await userEvent.click(screen.getByTestId("voice-mode-call"));
+      await userEvent.click(screen.getByTestId("composer-mic"));
+      await waitFor(() => expect(speech.callStart).toHaveBeenCalledTimes(1));
+      act(() => listeners[0]({ type: "listening", id: "utt-1" }));
+      expect(screen.getByTestId("voice-call-status")).toHaveTextContent("listening — speak anytime");
+
+      act(() =>
+        listeners[0]({
+          type: "final",
+          id: "utt-1",
+          text: "buy milk",
+          durationMs: 700,
+          mime: "audio/wav",
+          audio: new Uint8Array([1, 2, 3]),
+        }),
+      );
+      await waitFor(() => expect(connector.notes[0].items).toHaveLength(1));
+      expect(connector.notes[0].items[0]).toMatchObject({
+        text: "buy milk",
+        attachments: [expect.objectContaining({ kind: "audio", mime: "audio/wav", durationMs: 700 })],
+      });
+      expect(connector.notes[0].title).toBe("buy milk");
+      // a note has no agent to answer: the call keeps listening instead of waiting
+      expect(screen.getByTestId("voice-call-status")).toHaveTextContent("listening — speak anytime");
+      expect(screen.getByTestId("voice-call-status")).not.toHaveTextContent("waiting");
+      await waitFor(() => expect(speech.callListen).toHaveBeenCalled());
+
+      act(() => listeners[0]({ type: "listening", id: "utt-2" }));
+      act(() => listeners[0]({ type: "final", id: "utt-2", text: "call mom" }));
+      await waitFor(() => expect(connector.notes[0].items).toHaveLength(2));
+      expect(connector.notes[0].items[1]).toMatchObject({ text: "call mom" });
+      expect(connector.notes[0].items[1].attachments).toBeUndefined();
+
+      await userEvent.click(screen.getByTestId("composer-mic"));
+      await waitFor(() => expect(speech.callStop).toHaveBeenCalled());
+    } finally {
+      delete (window as unknown as { aviaryDesktop?: unknown }).aviaryDesktop;
+      stopSpeech();
+      resetSpeechForTests();
+    }
   });
 });

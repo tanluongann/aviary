@@ -77,12 +77,14 @@ interface ComposerProps {
   agentName?: string;
   /** the agent's own voice for spoken replies; absent means the person's read-aloud choice */
   agentVoice?: AgentVoice;
-  /** false for notes/self chats, where a call has no agent to answer */
+  /** whether voice-call mode is offered at all (the Mac shell's native helper is required) */
   voiceCall?: boolean;
+  /** true when an agent answers a call; false for notes, where each spoken utterance is saved and listening resumes */
+  voiceCallReply?: boolean;
 }
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  { session, onSend, onInterrupt, blockedReason, canSteer = true, audioInput = false, filesInput = false, autoFocus = false, draftKey, placeholder, agentName, agentVoice, voiceCall = true },
+  { session, onSend, onInterrupt, blockedReason, canSteer = true, audioInput = false, filesInput = false, autoFocus = false, draftKey, placeholder, agentName, agentVoice, voiceCall = true, voiceCallReply = true },
   ref,
 ) {
   const user = useUser();
@@ -146,6 +148,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   });
   callRef.current.active = callActive;
   callRef.current.state = callState;
+  const callRepliesRef = useRef(voiceCallReply);
+  callRepliesRef.current = voiceCallReply;
   const spokenCallIds = useRef<Set<string>>(new Set());
   const callStartedAt = useRef(0);
 
@@ -332,6 +336,30 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             setCallText("");
           }
           void listenVoiceCall();
+          return;
+        }
+        if (!callRepliesRef.current) {
+          // A note has no agent to answer: the utterance is saved as an entry (words and the recording
+          // when the helper supplies it) and the helper goes straight back to listening.
+          const bytes = ArrayBuffer.isView(event.audio)
+            ? new Uint8Array(event.audio.buffer, event.audio.byteOffset, event.audio.byteLength)
+            : undefined;
+          const mime = event.mime || "audio/wav";
+          const audio =
+            bytes && bytes.byteLength > 0
+              ? {
+                  blob: new Blob([bytes as unknown as BlobPart], { type: mime }),
+                  mime,
+                  durationMs: Number.isFinite(Number(event.durationMs)) ? Math.max(0, Number(event.durationMs)) : 0,
+                }
+              : undefined;
+          callRef.current.awaitingReply = false;
+          callRef.current.state = "listening";
+          setCallState("listening");
+          setCallText(heard);
+          setCallError(undefined);
+          onSendRef.current(heard, audio, undefined, { voice: true });
+          if (callRef.current.active) void listenVoiceCall();
           return;
         }
         const wasAwaiting = callRef.current.awaitingReply || callRef.current.state === "thinking";
