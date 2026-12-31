@@ -255,6 +255,59 @@ describe("speakItem", () => {
     delete (window as unknown as { aviaryDesktop?: unknown }).aviaryDesktop;
   });
 
+  it("omits voiceId for a call with no agent voice so the bridge call voice wins", async () => {
+    writeSpeechVoiceId("voice-warm", "avery");
+    const bodies: Array<Record<string, unknown>> = [];
+    (window as unknown as { aviaryDesktop?: unknown }).aviaryDesktop = {
+      platform: "darwin",
+      speech: {
+        playStreamStart: vi.fn(async () => ({ ok: true })),
+        playStreamChunk: vi.fn(async () => ({ ok: true })),
+        playStreamEnd: vi.fn(async () => ({ ok: true, reason: "finished" })),
+        stop: vi.fn(),
+        onEvent: vi.fn(),
+        transcribe: vi.fn(),
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/speech/voices") return jsonBody({ ...catalog, callVoiceId: "call-voice" });
+        bodies.push(JSON.parse(String(init?.body ?? "{}")));
+        return {
+          ok: true,
+          status: 200,
+          headers: {
+            get: (name: string) =>
+              name === "content-type"
+                ? "audio/pcm"
+                : name === "x-audio-sample-rate"
+                  ? "24000"
+                  : name === "x-audio-channels"
+                    ? "1"
+                    : null,
+          },
+          body: {
+            getReader: () => {
+              let done = false;
+              return {
+                read: async () =>
+                  done ? { value: undefined, done: true } : ((done = true), { value: new Uint8Array([1, 2]), done: false }),
+                cancel: async () => undefined,
+              };
+            },
+          },
+        };
+      }),
+    );
+    await speakItem("item-call-default", "Call reply", { userId: "avery", purpose: "call" });
+    expect(bodies[0]).toMatchObject({ text: "Call reply", purpose: "call" });
+    expect(bodies[0]).not.toHaveProperty("voiceId");
+    expect(speechSnapshot()).toEqual({ status: "idle" });
+    delete (window as unknown as { aviaryDesktop?: unknown }).aviaryDesktop;
+  });
+
   it("uses the person's stored voice, and stops the audio when asked", async () => {
     writeSpeechVoiceId("voice-warm", "avery");
     vi.stubGlobal(

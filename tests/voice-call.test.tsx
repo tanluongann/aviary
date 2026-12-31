@@ -251,7 +251,9 @@ describe("voice call mode", () => {
     };
     view.rerender(<Composer session={nextSession} onSend={onSend as never} audioInput agentName="Fennel" />);
     await waitFor(() => expect(playStreamEnd).toHaveBeenCalledTimes(1));
-    expect(ttsBodies.some((body) => body.purpose === "call" && body.voiceId === "voice-calm")).toBe(true);
+    const callBody = ttsBodies.find((body) => body.purpose === "call");
+    expect(callBody).toBeDefined();
+    expect(callBody).not.toHaveProperty("voiceId");
     expect(playStreamStart.mock.calls[0][0]).toMatchObject({ sampleRate: 24000, channels: 1 });
     expect(playStreamChunk).toHaveBeenCalledTimes(1);
     expect(playStreamChunk.mock.calls[0][0]).toMatchObject({ audio: expect.any(Uint8Array) });
