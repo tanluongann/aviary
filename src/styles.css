@@ -303,11 +303,12 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
    fact. Public mode removes sensitive sessions before this list is resolved, so a sensitive pin still
    here is shown with the aura. */
 .rail-pinned { flex: 0 0 auto; max-height: min(36vh, 320px); overflow-y: auto; overscroll-behavior: contain; padding: var(--space-2) var(--space-2) var(--space-2); border-bottom: 1px solid var(--border); }
-.rail-pinned-label { display: flex; align-items: center; gap: var(--space-1); margin: 0 0 var(--space-1); padding: 0 var(--space-2); color: var(--text-faint); font-size: var(--text-xs); line-height: 16px; }
+.rail-pinned-label { display: flex; align-items: center; gap: var(--space-1); margin: 0 0 var(--space-1); padding: 0 var(--space-3); color: var(--text-faint); font-size: var(--text-xs); line-height: 16px; }
 .rail-pinned-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
 .rail-pinned-item { min-width: 0; }
 .rail-pinned-row { position: relative; min-width: 0; border-radius: var(--radius-sm); background: transparent; --row-bg: var(--surface-rail); }
-.pinned-row { width: 100%; min-width: 0; gap: var(--space-2); padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); background: transparent; }
+/* Same horizontal padding and gap as the agent rows so pinned avatars and titles sit in the agents' columns. */
+.pinned-row { width: 100%; min-width: 0; gap: var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: transparent; }
 .rail-pinned-row .pinned-row:hover,
 .rail-pinned-row .pinned-row:focus-visible,
 .rail-pinned-row .pinned-row.is-selected { background: transparent; }
@@ -319,8 +320,6 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 @media (hover: hover) {
   .rail-pinned-row.is-selected:hover { background: var(--fill-selected); --row-bg: linear-gradient(var(--fill-selected), var(--fill-selected)), var(--surface-rail); }
 }
-.pinned-avatar .avatar { width: 26px; height: 26px; font-size: calc(11px * var(--scale)); }
-.pinned-avatar .presence { right: -2px; bottom: -2px; width: 8px; height: 8px; }
 .pinned-body { display: grid; gap: 1px; flex: 1 1 auto; min-width: 0; }
 .pinned-title-line { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .pinned-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: 500; line-height: 18px; letter-spacing: var(--tracking-body); }
