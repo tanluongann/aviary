@@ -30,6 +30,7 @@ const desktop = {
       working: Number(value?.working) || 0,
       attention: Number(value?.attention) || 0,
       unread: Number(value?.unread) || 0,
+      unreadFresh: Boolean(value?.unreadFresh),
     }),
   notify: (notice) =>
     ipcRenderer.send("aviary:notify", {

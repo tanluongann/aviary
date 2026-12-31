@@ -67,7 +67,7 @@ The session persists in Electron, so this is a one-time bootstrap per install.
   the same origin and shares the Electron session (cookies, login, local SQLite/blob cache). Each window
   runs the web app independently against the bridge; the tray, dock badge, menu and notifications are
   shared main-process services, and turn-end notices are de-duplicated across windows.
-- tray icon with the working count, dock badge with the unread messages (then the decisions waiting, then work in flight)
+- tray icon with the unread bullet and the working count; dock badge with the unread count (or a bullet for unread activity with no new message, then the decisions waiting, then work in flight)
 - finish/fail notifications while the window is in the background
 - global `⌘K` opens the command palette (the page's own shortcut)
 - one instance; closing the window keeps Aviary in the tray, `⌘Q` quits

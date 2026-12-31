@@ -1,8 +1,12 @@
 // The macOS shell's optional surface. In a browser this is undefined and every call is a no-op;
 // in Electron the preload exposes the same page to the window's tray, dock badge and notifications.
 
-/** What the rail knows that the shell can show: unread messages first, then decisions waiting and work in flight. */
-export type DesktopBadge = { working: number; attention: number; unread: number };
+/**
+ * What the rail knows that the shell can show: unread messages first, then decisions waiting and work
+ * in flight. `unread` is the message count; `unreadFresh` says anything is unread, including activity
+ * with no new message (the rail's unread bullet), which the shell shows as a bullet.
+ */
+export type DesktopBadge = { working: number; attention: number; unread: number; unreadFresh?: boolean };
 export type DesktopNotice = { title: string; body: string };
 
 export interface DesktopKv {

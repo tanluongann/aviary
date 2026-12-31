@@ -2715,7 +2715,7 @@ describe("Unread — what happened in a chat since you looked", () => {
       // the chat that is open, in a window in front, is being read
       expect(markOf(openId)).toBeNull();
       expect(document.title).toBe("(1) Aviary");
-      expect(setBadge).toHaveBeenLastCalledWith(expect.objectContaining({ unread: 1 }));
+      expect(setBadge).toHaveBeenLastCalledWith(expect.objectContaining({ unread: 1, unreadFresh: true }));
 
       await userEvent.click(screen.getByTestId(`session-${leftId}`));
       await screen.findByText("a reply you have not seen");

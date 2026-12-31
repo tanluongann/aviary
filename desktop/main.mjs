@@ -35,6 +35,7 @@ import {
   parseUpdateManifest,
   verifyAppBundle,
 } from "./updater.mjs";
+import { ZERO_BADGE, cleanBadge, dockBadge, sameBadge, trayTitle, trayTooltip } from "./badge.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ALLOWED_PERMISSIONS = new Set(["media", "clipboard-read", "clipboard-sanitized-write"]);
@@ -51,7 +52,7 @@ let activeWindow;
 let signInDialog;
 let connectDialog;
 let tray;
-let badge = { working: 0, attention: 0, unread: 0 };
+let badge = ZERO_BADGE;
 let localStore;
 const UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 let updateTimer;
@@ -302,21 +303,16 @@ function showFallback(target, message) {
 
 function updateBadge() {
   if (process.platform === "darwin" && app.dock) {
-    // Unread is the number a chat app's icon carries, so it comes first. A decision that waits, then
-    // work in flight, still show when nothing is unread; with neither, the badge clears.
-    const dock = badge.unread > 0 ? badge.unread : badge.attention > 0 ? badge.attention : badge.working;
-    app.dock.setBadge(dock > 0 ? String(dock) : "");
+    // Unread is the number a chat app's icon carries, so it comes first — and a bullet when something
+    // is unread without a message count. A decision that waits, then work in flight, still show when
+    // nothing is unread; with none, the badge clears.
+    app.dock.setBadge(dockBadge(badge));
   }
   if (tray) {
-    tray.setTitle(badge.working > 0 ? String(badge.working) : "");
-    const parts = [
-      badge.unread > 0 ? `${badge.unread} unread` : "",
-      badge.working > 0 ? `${badge.working} working` : "",
-      badge.attention > 0 ? `${badge.attention} need you` : "",
-    ].filter(Boolean);
-    tray.setToolTip(parts.length > 0 ? `Aviary — ${parts.join(" · ")}` : "Aviary");
+    tray.setTitle(trayTitle(badge));
+    tray.setToolTip(trayTooltip(badge));
   }
-  if (!app.isPackaged) console.log(`aviary: badge ${badge.unread} unread / ${badge.working} working / ${badge.attention} need you`);
+  if (!app.isPackaged) console.log(`aviary: badge ${badge.unread} unread${badge.unreadFresh ? " (fresh)" : ""} / ${badge.working} working / ${badge.attention} need you`);
 }
 
 /** The update feed lives beside the app on the tenant's origin: `<origin>/downloads/latest.json`. */
@@ -574,7 +570,7 @@ function createWindow(targetUrl = appUrl) {
     if (activeWindow === win) activeWindow = [...windows].find((candidate) => !candidate.isDestroyed());
     const remaining = currentWindow();
     const next = remaining ? windowBadges.get(remaining.webContents.id) : undefined;
-    if (next && (next.working !== badge.working || next.attention !== badge.attention || next.unread !== badge.unread)) {
+    if (next && !sameBadge(next, badge)) {
       badge = next;
       updateBadge();
     }
@@ -1133,15 +1129,11 @@ function installIpc() {
   ipcMain.handle("aviary:file:start-drag", startDragTransfer);
 
   ipcMain.on("aviary:badge", (event, value) => {
-    const working = Math.max(0, Math.min(999, Number(value?.working) || 0));
-    const attention = Math.max(0, Math.min(999, Number(value?.attention) || 0));
-    const unread = Math.max(0, Math.min(999, Number(value?.unread) || 0));
-    windowBadges.set(event.sender.id, { working, attention, unread });
+    windowBadges.set(event.sender.id, cleanBadge(value));
     const active = currentWindow();
     const next =
       (active && windowBadges.get(active.webContents.id)) ?? [...windowBadges.values()].at(-1);
-    if (!next) return;
-    if (next.working === badge.working && next.attention === badge.attention && next.unread === badge.unread) return;
+    if (!next || sameBadge(next, badge)) return;
     badge = next;
     updateBadge();
   });

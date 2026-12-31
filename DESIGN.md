@@ -862,7 +862,8 @@ says `no delivery yet`. It is a read-only fact like the dossier row, not a messa
 Text selection, caret colour, scrollbars, focus rings and underline offsets are themed from the palette
 (`::selection`, `caret-color`, `scrollbar-color`, `:focus-visible` with `--focus-ring`). The tab's
 title says how many messages wait — `(3) Aviary` — and the installed app's icon carries the same number
-through the Badging API; the Mac shell's dock reads the same count from the page. Settings' account block
+through the Badging API; the Mac shell's dock reads the same count from the page (a bullet when unread
+activity has no message count), and its tray carries the unread bullet and the working count. Settings' account block
 links to `/downloads.html`, a standalone origin page that reads `/downloads/latest.json` and lists the
 current macOS DMG/zip and Android APK with checksums; the macOS updater lives in the shell's menu and
 tray, not in the web chrome.

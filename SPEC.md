@@ -864,7 +864,9 @@ number.
   once in the background (at most three reads at once, one per chat per 10 s). Nothing is asked of a
   harness beyond `updatedAt` and line times, so every harness works unchanged;
 - a window nobody is looking at still reads the fleet, every 15 s instead of 5 s: its tab title
-  (`(3) Aviary`), the installed app's icon and the Mac dock show the count.
+  (`(3) Aviary`), the installed app's icon and the Mac dock show the count; when something is unread
+  without a message count, the Mac dock shows a bullet and its tray carries the unread bullet beside
+  the working count.
 
 **One status, one derivation, on every surface — and never a function of what is selected**
 (2026-12-14; selection-independent 2026-12-15). The agent row, every session row and the chat header

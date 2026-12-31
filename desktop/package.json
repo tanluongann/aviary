@@ -28,6 +28,7 @@
     },
     "files": [
       "main.mjs",
+      "badge.mjs",
       "local-store.mjs",
       "updater.mjs",
       "voice-session.mjs",

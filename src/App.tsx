@@ -2700,10 +2700,16 @@ export function App({
     [visibleAgents, attention],
   );
   useEffect(() => {
-    // unread first: it is the number a chat app's icon carries. A decision that waits, then work in
-    // flight, still show when nothing is unread.
-    desktopBridge()?.setBadge?.({ working, attention: attentionTotal, unread: unreadTotal.count });
-  }, [working, attentionTotal, unreadTotal.count]);
+    // unread first: it is the number a chat app's icon carries, or a bullet when something is unread
+    // without a new message. A decision that waits, then work in flight, still show when nothing is
+    // unread.
+    desktopBridge()?.setBadge?.({
+      working,
+      attention: attentionTotal,
+      unread: unreadTotal.count,
+      unreadFresh: unreadTotal.fresh,
+    });
+  }, [working, attentionTotal, unreadTotal.count, unreadTotal.fresh]);
   useUnreadBadge(unreadTotal.count);
 
   // A session that was running on the previous read and is not running now has just ended. The list
