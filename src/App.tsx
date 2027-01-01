@@ -4262,8 +4262,12 @@ export function App({
   const themeSubject = view === "note" ? noteSession : threadView ? threadSession : session;
   const themeAgent = view === "note" ? undefined : threadView ? agentPage : agent;
   const themeScope = view === "note" ? activeScope : threadView ? undefined : activeScope;
-  const theme = resolveSessionTheme(themeSubject, themeAgent, themeScope ? userHues[themeScope] : undefined);
-  const pickedHue = activeScope ? userHues[activeScope] : undefined;
+  // Read a scope's stored colour on its first render, not only through the effect below: a session
+  // opening with a remembered pick must not paint one frame in the agent's hue before swapping.
+  const rememberedHue = (scope: string | undefined) =>
+    scope ? (scope in userHues ? userHues[scope] : readChatHue(scope, userId)) : undefined;
+  const theme = resolveSessionTheme(themeSubject, themeAgent, rememberedHue(themeScope));
+  const pickedHue = rememberedHue(activeScope);
   const pickTheme = useCallback(
     (hue: number | undefined) => {
       if (!activeScope) return;
