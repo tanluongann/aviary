@@ -53,19 +53,26 @@ The mobile clients live in `mobile/`:
   SHA-256 in `AVIARY_DEVICES`; see [`docs/MULTI-USER.md`](../docs/MULTI-USER.md) §3.6.
 - **The fleet and conversations.** Rail grouped by agent with search and `#tag` filters, notes to self,
   pinned sessions, pull-to-refresh, closed/hidden rules, unread/attention rules, safe Markdown,
-  approvals, progress, failed-turn cards, steering/turn sending, stop, close/reopen, new chat, earlier
-  pages and resumable SSE with reconnect reconciliation and foreground notices.
+  approvals, progress, failed-turn cards, steering/turn sending, stop, close/reopen, chat rename, new
+  chat, earlier pages and resumable SSE with reconnect reconciliation and foreground notices. A pinned
+  shelf resolves chat and note pins in the person's pin order.
+- **Schedules.** The “scheduled in this conversation” strip shows next fire, cadence and last delivery
+  (including the explicit `no next fire` warning), and the agent page carries the agent's schedule list
+  with links to bound sessions.
 - **Composer and media.** Drafts, failed-send recovery, document picker uploads, persisted per-session
   content tabs (images, audio, video, PDF, Markdown, text, HTML artifacts in a sandboxed WebView),
   native share sheet, and voice input (voice note, transcript, or both) through the Swift speech/audio
   bridge.
-- **Notes, pages and settings.** Notes CRUD, agent/user pages, appearance (system/light/dark, text size,
-  accent hue), voice mode, native device list/revoke, privacy mode, downloads and the web admin link.
+- **Notes, pages and settings.** Notes CRUD, notes pin/close with the same closed filter and private lock
+  label as chats, agent/user pages, appearance (system/light/dark, text size, accent hue), voice mode,
+  native device list/revoke, privacy mode, downloads and the web admin link. Note-scoped state shares
+  the web/macOS `note:notes|<id>` key so pins, colour and sensitivity stay in sync.
 - **Platform notes.** iOS hosts `HostBridge.swift` for UIDocumentPicker, UIActivityViewController,
   SFSpeechRecognizer/AVAudioEngine/AVAudioRecorder, AVPlayer, PDFKit and WKWebView. iOS is
   simulator/dev-first; device signing and TestFlight are deferred until Apple Developer Program access is
   available. Background push (FCM/APNs) is deferred by design; the agent page does not yet list hub-only
-  A2A threads (those stay in the admin web console).
+  A2A threads (those stay in the admin web console). Read-aloud and voice calls are not in iOS yet
+  (voice work is tracked separately).
 
 ## Build
 
