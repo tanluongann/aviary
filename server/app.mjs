@@ -1315,13 +1315,17 @@ async function pluginTheme(agentId) {
   const cached = themeCache.get(agentId);
   if (cached && Date.now() - cached.at < THEME_TTL_MS) return cached.value;
   const port = await pluginPortOf(agentId);
-  let value;
+  // A transient miss (timeout, channel reconnect, 5xx) keeps the last good theme: dropping it for a
+  // poll repaints the agent in the roster hue for a few seconds and back.
+  let value = cached?.value;
   if (port) {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/theme`, { signal: AbortSignal.timeout(3000) });
-      value = response.ok ? await response.json() : undefined;
+      if (response.ok) value = await response.json();
+      // an old plugin with no route cannot hold an appearance; another refusal keeps the last answer
+      else if (response.status === 404) value = undefined;
     } catch {
-      value = undefined;
+      /* a miss keeps the last good answer; the next read tries again */
     }
   }
   themeCache.set(agentId, { at: Date.now(), value });
