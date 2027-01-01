@@ -3,7 +3,7 @@
 // is the thing under test. The mic is hold-to-speak: press and hold, release to finish.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Composer } from "../src/components/Composer";
 import { SessionDetail } from "../src/components/SessionDetail";
@@ -359,6 +359,73 @@ describe("the composer's mic", () => {
     act(() => FakeSpeech.instances[0].finish());
     await waitFor(() => expect(screen.getByLabelText("message")).toHaveValue("said that"));
     expect(screen.queryByRole("group", { name: "voice message" })).toBeNull();
+  });
+
+  it("shows shadcn-style keycap shortcuts in the mode menu and switches modes and toggles from the keyboard", async () => {
+    const sent = vi.fn();
+    render(<Composer session={session} onSend={sent} audioInput />);
+    const trigger = screen.getByTestId("voice-mode-trigger");
+    expect(trigger).toHaveAttribute("aria-label", "voice mode: both");
+    expect(screen.getByTestId("composer-mic")).toHaveAttribute("aria-keyshortcuts", "Alt+Space");
+    expect(screen.getByTestId("composer-mic")).toHaveAttribute("title", expect.stringContaining("⌥Space"));
+
+    await userEvent.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: "voice mode" });
+    const voice = within(dialog).getByRole("button", { name: "voice" });
+    expect(voice.querySelector("kbd.kbd")).toHaveTextContent("⌥1");
+    expect(voice).toHaveAttribute("aria-keyshortcuts", "Alt+1");
+    expect(within(dialog).getByRole("button", { name: "transcript" }).querySelector("kbd.kbd")).toHaveTextContent("⌥2");
+    expect(within(dialog).getByRole("button", { name: "both" }).querySelector("kbd.kbd")).toHaveTextContent("⌥3");
+    expect(within(dialog).getByText("toggle recording")).toBeInTheDocument();
+    expect(within(dialog).getByText("⌥Space")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "1", code: "Digit1", altKey: true });
+    expect(screen.queryByRole("dialog", { name: "voice mode" })).toBeNull();
+    expect(screen.getByTestId("voice-mode-trigger")).toHaveAttribute("aria-label", "voice mode: voice");
+    expect(window.localStorage.getItem("aviary.user.avery.voiceMode")).toBe("voice");
+    fireEvent.keyDown(window, { key: "2", code: "Digit2", altKey: true });
+    expect(screen.getByTestId("voice-mode-trigger")).toHaveAttribute("aria-label", "voice mode: transcript");
+    fireEvent.keyDown(window, { key: "3", code: "Digit3", altKey: true });
+    expect(screen.getByTestId("voice-mode-trigger")).toHaveAttribute("aria-label", "voice mode: both");
+
+    // Option+Space toggles recording; pressing it again stops and sends
+    fireEvent.keyDown(window, { key: " ", code: "Space", altKey: true });
+    await screen.findByRole("group", { name: "voice message" });
+    expect(screen.getByTestId("composer-mic").closest(".voice-control")).toHaveClass("is-recording");
+    fireEvent.keyDown(window, { key: " ", code: "Space", altKey: true });
+    await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("group", { name: "voice message" })).toBeNull();
+  });
+
+  it("does not steal Option shortcuts from an input outside the composer", () => {
+    render(<Composer session={session} onSend={vi.fn()} audioInput />);
+    const trigger = screen.getByTestId("voice-mode-trigger");
+    expect(trigger).toHaveAttribute("aria-label", "voice mode: both");
+    const other = document.createElement("input");
+    document.body.appendChild(other);
+    fireEvent.keyDown(other, { key: "1", code: "Digit1", altKey: true });
+    expect(trigger).toHaveAttribute("aria-label", "voice mode: both");
+    other.remove();
+  });
+
+  it("keeps the paperclip in place (disabled) and attached files visible while recording so the row does not jump", async () => {
+    const sent = vi.fn();
+    const { container } = render(<Composer session={session} onSend={sent} audioInput filesInput />);
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(["hello"], "notes.txt", { type: "text/plain" })] } });
+    expect(await screen.findByText("notes.txt")).toBeInTheDocument();
+    const attach = () => screen.getByRole("button", { name: "attach files" });
+    expect(attach()).toBeEnabled();
+
+    await holdMic();
+    expect(attach()).toBeDisabled();
+    expect(screen.getByText("notes.txt")).toBeInTheDocument();
+    act(() => FakeSpeech.instances[0].say("check the disk"));
+    await releaseMic();
+    await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+    expect(sent.mock.calls[0][0]).toBe("check the disk");
+    expect(sent.mock.calls[0][2]).toEqual([expect.objectContaining({ name: "notes.txt" })]);
+    await waitFor(() => expect(attach()).toBeEnabled());
   });
 });
 

@@ -2,7 +2,7 @@
 // auto-send each utterance, auto-read new replies and barge in when the human speaks again.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Composer } from "../src/components/Composer";
 import { resetSpeechForTests, stopSpeech, type BargeInEvent } from "../src/lib/speech";
 import { fixtureSessions } from "./fixtures/canonical";
@@ -338,6 +338,37 @@ describe("voice call mode", () => {
     const stoppedMic = screen.getByTestId("composer-mic");
     expect(stoppedMic).toHaveAttribute("aria-label", "start voice call");
     expect(stoppedMic).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("picks voice call from its Option shortcut, shows keycap hints, keeps the paperclip slot and toggles the call with Option+Space", async () => {
+    const onSend = vi.fn();
+    render(<Composer session={session} onSend={onSend as never} audioInput filesInput agentName="Fennel" />);
+    await waitFor(() => expect(listeners).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "attach files" })).toBeEnabled();
+
+    fireEvent.click(screen.getByTestId("voice-mode-trigger"));
+    const dialog = screen.getByRole("dialog", { name: "voice mode" });
+    const call = within(dialog).getByTestId("voice-mode-call");
+    expect(call.querySelector("kbd.kbd")).toHaveTextContent("⌥4");
+    expect(call).toHaveAttribute("aria-keyshortcuts", "Alt+4");
+    expect(within(dialog).getByText("⌥Space")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "4", code: "Digit4", altKey: true });
+    expect(screen.queryByRole("dialog", { name: "voice mode" })).toBeNull();
+    expect(screen.getByTestId("composer-mic")).toHaveAttribute("data-mode", "call");
+
+    fireEvent.click(screen.getByTestId("voice-mode-trigger"));
+    expect(within(screen.getByRole("dialog", { name: "voice mode" })).getByText("toggle call")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: " ", code: "Space", altKey: true });
+    await waitFor(() => expect(stub.callStart).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId("voice-call")).toBeInTheDocument();
+    // the paperclip stays in its slot while the call bar is shown, so the mic does not shift
+    expect(screen.getByRole("button", { name: "attach files" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "attach files" })).toBeDisabled();
+
+    fireEvent.keyDown(window, { key: " ", code: "Space", altKey: true });
+    await waitFor(() => expect(stub.callStop).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("voice-call")).toBeNull();
+    expect(screen.getByRole("button", { name: "attach files" })).toBeEnabled();
   });
 
   it("saves each utterance of an answerless note call and resumes listening without waiting for a reply", async () => {

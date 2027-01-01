@@ -1121,7 +1121,7 @@ button.attachment-file { cursor: pointer; }
 /* A live recording replaces the field with the same clean status bar as a voice call: the split
    control on the left (its button coloured and pulsing), one status line with the timer, the words
    being heard below, and a quiet discard on the right. It is still one rounded field. */
-.voice-recorder { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-width: 0; min-height: 32px; }
+.voice-recorder { display: flex; align-items: center; gap: var(--space-3); flex: 1 1 auto; min-width: 0; min-height: 32px; }
 .voice-live-body { display: grid; gap: 2px; flex: 1 1 auto; min-width: 0; }
 .voice-live-status-line { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
 .voice-live-status { min-width: 0; overflow: hidden; color: var(--text); font-size: var(--text-sm); font-weight: 500; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
@@ -1145,7 +1145,9 @@ button.attachment-file { cursor: pointer; }
 }
 .composer .voice-mode-trigger { display: inline-flex; align-items: center; justify-content: center; gap: 2px; flex: 0 0 auto; height: 32px; padding: 0 var(--space-2); border-radius: var(--radius-md); }
 .voice-mode-chevron { flex: 0 0 auto; }
-.voice-mode-popover { top: auto; bottom: calc(100% + var(--space-2)); left: 0; min-width: 10rem; display: grid; gap: var(--space-2); padding: var(--space-2); z-index: 20; }
+.voice-mode-popover { top: auto; bottom: calc(100% + var(--space-2)); left: 0; min-width: 11.5rem; display: grid; gap: var(--space-2); padding: var(--space-2); z-index: 20; }
+/* shadcn-style keycaps: a small bordered cap with a heavier bottom edge, quiet beside the hint */
+.kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; border: 1px solid var(--border-strong, var(--border)); border-bottom-width: 2px; border-radius: var(--radius-sm); background: var(--surface-1); color: var(--text-faint); font-family: inherit; font-size: 10px; font-weight: 500; line-height: 1; white-space: nowrap; }
 /* The live toggle keeps the split control; its button carries the chat's accent and pulses while a
    call or a recording is live. */
 .composer .voice-control.is-call .composer-mic,
@@ -1160,16 +1162,20 @@ button.attachment-file { cursor: pointer; }
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--chat-accent, var(--accent)) 55%, transparent); }
   50% { box-shadow: 0 0 0 6px transparent; }
 }
-/* voice call mode and a live recording replace the composer field with one clean status bar */
+/* voice call mode and a live recording replace the composer field with one clean status bar; the
+   paperclip stays in its slot (disabled) so the mic does not shift when the bar appears */
 .composer-field.voice-call,
-.composer-field.is-recording { align-items: center; gap: var(--space-3); min-height: calc(var(--composer-min) + 2 * var(--space-3)); }
+.composer-field.is-recording { align-items: center; min-height: calc(var(--composer-min) + 2 * var(--space-3)); }
+.voice-call-live { display: flex; align-items: center; gap: var(--space-3); flex: 1 1 auto; min-width: 0; }
 .voice-call-body { display: grid; gap: 2px; flex: 1 1 auto; min-width: 0; }
 .voice-call-status { color: var(--text); font-size: var(--text-sm); font-weight: 500; line-height: 18px; }
 .voice-call-text { overflow: hidden; color: var(--text-muted); font-size: var(--text-xs); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .voice-call-error { color: var(--danger); font-size: var(--text-xs); line-height: 1.4; }
 .voice-mode-popover .voice-modes { display: grid; gap: var(--space-1); }
-.voice-mode-popover .voice-mode { justify-content: flex-start; min-height: 28px; text-align: left; }
+.voice-mode-popover .voice-mode { justify-content: flex-start; width: 100%; min-height: 28px; text-align: left; }
+.voice-mode-popover .voice-mode .kbd { margin-left: auto; }
 .voice-mode-hint { max-width: 16rem; color: var(--text-faint); font-size: var(--text-xs); line-height: 1.4; }
+.voice-mode-toggle-hint { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--border); color: var(--text-faint); font-size: var(--text-xs); }
 @media (prefers-reduced-motion: reduce) {
   .composer .voice-control.is-call .composer-mic,
   .composer .voice-control.is-recording .composer-mic { animation: none; }

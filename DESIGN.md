@@ -591,12 +591,17 @@ thing you send".
 - **The mic and its drop arrow are one split toggle, and the icon names the mode.** They sit inside the
   field before the words, only where the browser or harness can serve a mode. The drop arrow opens the
   mode menu (**voice / transcript / both**, plus **voice call** on the macOS shell) and the button's
-  icon follows the selected mode (mic, transcript, both, phone); the setting is remembered. Clicking
+  icon follows the selected mode (mic, transcript, both, phone); the setting is remembered. Each row
+  carries its shadcn-style keycap shortcut (**⌥1** / **⌥2** / **⌥3** / **⌥4**) with a
+  `toggle recording` / `toggle call` footer for **⌥Space**; the same keys work from the composer or
+  the window (but never steal Option characters from another input). Clicking
   the button toggles — it starts recording and a second click stops/sends; transcript leaves the words
   in the field for review. Recording replaces the field with the same clean live status bar as a voice
   call: the split control on the left with its button coloured and pulsing in the chat's accent, one
   status line (`listening — speak anytime` or `recording — tap to send`) with the elapsed timer, the
-  words being heard on the line below, and a quiet discard on the right. A
+  words being heard on the line below, and a quiet discard on the right. The paperclip keeps its slot
+  (disabled) in recording and call bars, and attached file chips stay above the recording bar, so the
+  mic never shifts when the bar appears. A
   text-only harness disables voice and both with the reason in the title, and still offers dictation.
   Electron's Chromium has no speech service, so the macOS shell instead records the clip and
   transcribes it on release through a bundled Speech-framework helper (`SFSpeechRecognizer`, on-device

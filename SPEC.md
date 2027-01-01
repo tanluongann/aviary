@@ -629,9 +629,13 @@ text. The mic is feature-detected and a mode the browser or harness cannot serve
 reason. The mic and a linked drop arrow are one control: the arrow selects the audio mode and changes
 the button's icon (voice, transcript, both, or voice call on macOS); clicking the button toggles —
 starting recording and stopping/sending on the second click (transcript fills the field for review).
-While recording, the button carries the chat's accent and pulses, and the field becomes the same clean
-status bar as a voice call: one status line with the elapsed timer, the words being heard below, and a
-quiet discard. Electron's Chromium has no speech service, so
+Option/Alt + 1–4 pick the modes and Option/Alt + Space toggles recording or the call, with the
+shortcuts shown as shadcn-style keycaps in the mode menu (and on the mic's tooltip); the shortcuts
+yield to typed fields outside the composer. While recording, the button carries the chat's accent and
+pulses, and the field becomes the same clean status bar as a voice call: one status line with the
+elapsed timer, the words being heard below, and a quiet discard. The paperclip stays in its slot,
+disabled, in the recording and call bars (and attached file chips stay above them) so the mic does not
+shift when the bar appears. Electron's Chromium has no speech service, so
 without the macOS helper the desktop shell disables dictation and records voice notes instead. If
 recognition fails or ends while recording, the failure is shown once and the audio keeps recording (or
 dictation-only ends cleanly), never leaving the bar on *listening — speak anytime*. A native macOS transcription

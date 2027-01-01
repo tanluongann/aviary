@@ -48,6 +48,14 @@ const AUDIO_ICON: Record<AudioMode, IconName> = {
   call: "phone",
 };
 const MODES: readonly VoiceMode[] = ["voice", "transcript", "both"];
+/** Option/Alt + digit picks a voice mode; Option/Alt + Space toggles the one in force. */
+const MODE_SHORTCUTS: Record<AudioMode, { digit: string; code: string; label: string }> = {
+  voice: { digit: "1", code: "Digit1", label: "⌥1" },
+  transcript: { digit: "2", code: "Digit2", label: "⌥2" },
+  both: { digit: "3", code: "Digit3", label: "⌥3" },
+  call: { digit: "4", code: "Digit4", label: "⌥4" },
+};
+const TOGGLE_SHORTCUT = { code: "Space", label: "⌥Space" };
 
 export interface ComposerHandle {
   /** Add files picked or dropped outside the form (e.g. dropped anywhere on the conversation). */
@@ -123,6 +131,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [bargeListening, setBargeListening] = useState(false);
   const [files, setFiles] = useState<OutgoingFile[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
+  /** the root of whichever composer form/bar is on screen, for scoping the keyboard shortcuts */
+  const composerRoot = useRef<HTMLElement | null>(null);
+  const setComposerRoot = useMemo(
+    () => (node: HTMLElement | null) => {
+      composerRoot.current = node;
+    },
+    [],
+  );
   const textRef = useRef(text);
   textRef.current = text;
   const filesRef = useRef(files);
@@ -812,6 +828,39 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     toggleMic();
   };
 
+  // Option/Alt + 1–4 picks a mode; Option/Alt + Space toggles recording or the call. Typing in a
+  // field outside the composer keeps its own Option characters — only the composer (or the window
+  // with nothing editable focused) answers.
+  const shortcutRef = useRef({ audioMode, reason, toggle: toggleAudio, choose: chooseAudioMode });
+  shortcutRef.current = { audioMode, reason, toggle: toggleAudio, choose: chooseAudioMode };
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      const { audioMode: currentMode, reason: blocked, toggle, choose } = shortcutRef.current;
+      if (!currentMode || blocked) return;
+      if (event.defaultPrevented || event.isComposing) return;
+      if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const inComposer = Boolean(target && composerRoot.current?.contains(target));
+      const editable = target?.closest?.("input, textarea, select, [contenteditable='true']");
+      if (editable && !inComposer) return;
+      const code = event.code || "";
+      if (code === TOGGLE_SHORTCUT.code) {
+        event.preventDefault();
+        toggle();
+        return;
+      }
+      const candidate = (Object.keys(MODE_SHORTCUTS) as AudioMode[]).find(
+        (mode) => MODE_SHORTCUTS[mode].code === code,
+      );
+      if (!candidate) return;
+      event.preventDefault();
+      if (callRef.current.active) return;
+      choose(candidate);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const modeReason = (candidate: AudioMode) => {
     if (candidate === "call") {
       if (!canCall) return "voice call is available in the Mac app";
@@ -843,8 +892,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               : "record a voice message"
         }
         aria-pressed={callActive || recording}
+        aria-keyshortcuts="Alt+Space"
         title={
-          audioMode === "call"
+          (audioMode === "call"
             ? callActive
               ? "End voice call"
               : "Start a hands-free voice call"
@@ -854,7 +904,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 : "Stop and send recording"
               : audioMode === "transcript"
                 ? "Start dictation"
-                : "Start a voice message"
+                : "Start a voice message") + ` (${TOGGLE_SHORTCUT.label})`
         }
         onClick={toggleAudio}
         onContextMenu={(event) => event.preventDefault()}
@@ -871,7 +921,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           aria-label={`voice mode: ${AUDIO_LABEL[audioMode]}`}
           aria-haspopup="dialog"
           aria-expanded={modeMenuOpen}
-          title={callActive ? "End the call to change mode" : "Choose the audio mode"}
+          title={
+            callActive
+              ? "End the call to change mode"
+              : `Choose the audio mode (${MODE_SHORTCUTS.voice.label}–${MODE_SHORTCUTS.call.label})`
+          }
           disabled={callActive}
           onClick={() => setModeMenuOpen((open) => !open)}
           data-testid="voice-mode-trigger"
@@ -893,6 +947,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     type="button"
                     className={`chip chip-interactive voice-mode${audioMode === candidate ? " chip-on" : ""}`}
                     aria-pressed={audioMode === candidate}
+                    aria-keyshortcuts={`Alt+${MODE_SHORTCUTS[candidate].digit}`}
                     disabled={!available}
                     title={available ? undefined : modeReason(candidate)}
                     onClick={() => chooseAudioMode(candidate)}
@@ -900,6 +955,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   >
                     <Icon name={AUDIO_ICON[candidate]} size={12} />
                     <span>{AUDIO_LABEL[candidate]}</span>
+                    <kbd className="kbd" aria-hidden="true">
+                      {MODE_SHORTCUTS[candidate].label}
+                    </kbd>
                   </button>
                 );
               })}
@@ -907,6 +965,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             {!canTranscribe && support.dictationReason && (
               <span className="voice-mode-hint">{support.dictationReason}</span>
             )}
+            <span className="voice-mode-toggle-hint">
+              <span>{audioMode === "call" ? "toggle call" : "toggle recording"}</span>
+              <kbd className="kbd" aria-hidden="true">
+                {TOGGLE_SHORTCUT.label}
+              </kbd>
+            </span>
           </span>
         )}
       </span>
@@ -962,6 +1026,39 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   };
   useImperativeHandle(ref, () => ({ addFiles }), [files, filesInput]);
 
+  /** The paperclip stays in the row while a recording or call is live, disabled, so the mic never shifts. */
+  const attachDisabled = recording || callActive;
+  const attachControl = filesInput ? (
+    <>
+      <input
+        ref={fileInput}
+        type="file"
+        multiple
+        hidden
+        disabled={attachDisabled}
+        onChange={(event) => {
+          addFiles(event.target.files);
+          event.target.value = "";
+        }}
+      />
+      <Button
+        variant="quiet"
+        ariaLabel="attach files"
+        disabled={attachDisabled}
+        title={
+          recording
+            ? "Finish the recording to attach files"
+            : callActive
+              ? "End the call to attach files"
+              : "Attach files"
+        }
+        onClick={() => fileInput.current?.click()}
+      >
+        <Icon name="paperclip" size={16} />
+      </Button>
+    </>
+  ) : null;
+
   if (callActive) {
     const status =
       callState === "connecting"
@@ -980,20 +1077,23 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 ? "speaking — start talking to interrupt"
                 : "voice call needs attention";
     return (
-      <div className="composer">
+      <div className="composer" ref={setComposerRoot}>
         <div className={`composer-field voice-call is-${callState}`} data-testid="voice-call">
-          {audioControl}
-          <div className="voice-call-body">
-            <span className="voice-call-status" role="status" data-testid="voice-call-status">
-              {status}
-            </span>
-            {callError ? (
-              <span className="voice-call-error" role="alert">
-                {callError}
+          {attachControl}
+          <div className="voice-call-live">
+            {audioControl}
+            <div className="voice-call-body">
+              <span className="voice-call-status" role="status" data-testid="voice-call-status">
+                {status}
               </span>
-            ) : callText ? (
-              <span className="voice-call-text">{callText}</span>
-            ) : null}
+              {callError ? (
+                <span className="voice-call-error" role="alert">
+                  {callError}
+                </span>
+              ) : callText ? (
+                <span className="voice-call-text">{callText}</span>
+              ) : null}
+            </div>
           </div>
         </div>
       </div>
@@ -1054,9 +1154,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   };
 
   return (
-    <form className="composer" aria-label="compose" onSubmit={(event) => { event.preventDefault(); submit(); }}>
-      <div className={`composer-field${recording ? " is-recording" : ""}${!recording && files.length ? " has-files" : ""}`}>
-        {!recording && files.length > 0 && (
+    <form ref={setComposerRoot} className="composer" aria-label="compose" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+      <div className={`composer-field${recording ? " is-recording" : ""}${files.length ? " has-files" : ""}`}>
+        {files.length > 0 && (
           <div className="composer-files" aria-label="attached files">
             {files.map((file, index) => (
               <span className="composer-file" key={`${file.name}-${index}`}>
@@ -1074,6 +1174,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             ))}
           </div>
         )}
+        {attachControl}
         {recording ? (
           <div className="voice-recorder" role="group" aria-label="voice message">
             {audioControl}
@@ -1098,21 +1199,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           </div>
         ) : (
           <>
-            <input
-              ref={fileInput}
-              type="file"
-              multiple
-              hidden
-              onChange={(event) => {
-                addFiles(event.target.files);
-                event.target.value = "";
-              }}
-            />
-            {filesInput && (
-              <Button variant="quiet" ariaLabel="attach files" onClick={() => fileInput.current?.click()}>
-                <Icon name="paperclip" size={16} />
-              </Button>
-            )}
             {audioControl}
             <textarea
               ref={field}
