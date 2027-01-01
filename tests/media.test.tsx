@@ -172,4 +172,46 @@ describe("attachments in a message", () => {
     expect(screen.getByRole("link", { name: "download chart.svg" })).toBeInTheDocument();
     expect(screen.queryByAltText("chart.svg")).toBeNull();
   });
+
+  it("retries a failed picture when its URL is corrected by the transcript read", () => {
+    const base = mediaSession.items.find((item) => item.id === "md-2")!;
+    const live: SessionItem = {
+      ...base,
+      attachments: base.attachments!.map((attachment) => ({
+        ...attachment,
+        url: `/attachments/sess-media/${attachment.id}`,
+      })),
+    };
+    const { rerender } = render(<Items items={[live]} agent={agent} />);
+    fireEvent.error(screen.getByAltText("df output"));
+    expect(screen.getByRole("link", { name: "download image/png" })).toBeInTheDocument();
+    const corrected: SessionItem = {
+      ...base,
+      attachments: base.attachments!.map((attachment) => ({
+        ...attachment,
+        url: `/api/attachments/fennel/sess-media/${attachment.id}`,
+      })),
+    };
+    rerender(<Items items={[corrected]} agent={agent} />);
+    expect(screen.queryByRole("link", { name: "download image/png" })).toBeNull();
+    expect(screen.getByAltText("df output")).toHaveAttribute(
+      "src",
+      "/api/attachments/fennel/sess-media/md-2-0",
+    );
+  });
+
+  it("renders a failed picture from the desktop's local copy once it is cached", async () => {
+    const cache = vi.fn().mockResolvedValue("aviary-blob://media/1234");
+    window.aviaryDesktop = { media: { cached: () => null, cache } };
+    try {
+      show([mediaSession.items.find((item) => item.id === "md-2")!]);
+      fireEvent.error(screen.getByAltText("df output"));
+      expect(screen.getByRole("link", { name: "download image/png" })).toBeInTheDocument();
+      await vi.waitFor(() =>
+        expect(screen.getByAltText("df output")).toHaveAttribute("src", "aviary-blob://media/1234"),
+      );
+    } finally {
+      delete window.aviaryDesktop;
+    }
+  });
 });

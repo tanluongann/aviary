@@ -9,3 +9,5 @@ export function attachmentCacheIds(
   attachmentId: string,
 ): { cacheKey: string; objectId: string; legacyId: string };
 export function reusableLegacyAttachment<T extends { mime?: string } | undefined>(file: T): T | undefined;
+export function bridgeAttachmentUrl(agentId: string, sessionId: string, attachmentId: string): string;
+export function bridgeEventAttachments<T>(agentId: string, event: string, data: T): T;

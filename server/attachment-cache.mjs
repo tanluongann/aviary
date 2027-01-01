@@ -66,3 +66,51 @@ export function reusableLegacyAttachment(file) {
   }
   return file;
 }
+
+/** The browser's door to a plugin-relative attachment pointer: the bridge route also names the agent. */
+export function bridgeAttachmentUrl(agentId, sessionId, attachmentId) {
+  return `/api/attachments/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${encodeURIComponent(attachmentId)}`;
+}
+
+function rewriteAttachment(agentId, sessionId, attachment) {
+  if (!attachment || typeof attachment !== "object") return attachment;
+  if (typeof attachment.url !== "string" || !attachment.url.startsWith("/attachments/")) return attachment;
+  const id = typeof attachment.id === "string" && attachment.id
+    ? attachment.id
+    : attachment.url.slice("/attachments/".length).split("/").filter(Boolean).pop();
+  if (!id) return attachment;
+  return { ...attachment, url: bridgeAttachmentUrl(agentId, sessionId, id) };
+}
+
+function rewriteItem(agentId, sessionId, item) {
+  if (!item || typeof item !== "object" || !Array.isArray(item.attachments) || item.attachments.length === 0) return item;
+  let changed = false;
+  const attachments = item.attachments.map((attachment) => {
+    const next = rewriteAttachment(agentId, sessionId, attachment);
+    if (next !== attachment) changed = true;
+    return next;
+  });
+  return changed ? { ...item, attachments } : item;
+}
+
+/**
+ * A plugin's projected items carry attachment URLs relative to its own contract; the browser's door
+ * is the bridge route that also names the agent. A transcript read rewrites them in the client
+ * (`throughBridge`); live event payloads are rewritten here before they enter the durable log, so a
+ * streaming delta and the transcript that follows it name the same bytes.
+ */
+export function bridgeEventAttachments(agentId, event, data) {
+  if (event !== "aviary/item" && event !== "aviary/say") return data;
+  if (!data || typeof data !== "object" || Array.isArray(data)) return data;
+  const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
+  if (!agentId || !sessionId) return data;
+  if (Array.isArray(data.items)) {
+    const items = data.items.map((item) => rewriteItem(agentId, sessionId, item));
+    return items.some((item, index) => item !== data.items[index]) ? { ...data, items } : data;
+  }
+  if (data.item) {
+    const item = rewriteItem(agentId, sessionId, data.item);
+    return item !== data.item ? { ...data, item } : data;
+  }
+  return data;
+}

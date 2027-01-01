@@ -238,12 +238,17 @@ function mediaKind(attachment: Attachment): Attachment["kind"] {
 }
 
 function Media({ attachment, onOpen }: { attachment: Attachment; onOpen?: (attachment: Attachment) => void }) {
-  const [failed, setFailed] = useState(false);
   const kind = mediaKind(attachment);
   const svg = attachment.mime?.toLowerCase() === "image/svg+xml";
   const src = useDesktopMedia(attachment.url, attachment.mime);
-  const source = attachmentSource(attachment, src ?? attachment.url);
+  const shown = src ?? attachment.url;
+  const source = attachmentSource(attachment, shown);
   const title = attachment.title || attachment.alt || attachment.mime || "attachment";
+  // A failure belongs to the URL that failed: a corrected or cached URL gets its own chance, so a
+  // transient miss never leaves a picture stuck as a file link. A live delta corrected by the
+  // transcript read (or the desktop blob arriving) re-renders the image instead of keeping the fallback.
+  const [failedSrc, setFailedSrc] = useState<string>();
+  const failed = failedSrc !== undefined && failedSrc === shown;
 
   if (kind === "ui") return <InlineUi attachment={attachment} onOpen={onOpen} />;
   if (kind === "image" && !svg && !failed) {
@@ -251,21 +256,21 @@ function Media({ attachment, onOpen }: { attachment: Attachment; onOpen?: (attac
       <span className="attachment-image-wrap">
         <a
           className="attachment-image"
-          href={src ?? attachment.url}
+          href={shown}
           target="_blank"
           rel="noreferrer"
           aria-label={attachment.alt || attachment.title || "open image"}
           {...fileDragProps(source)}
         >
           <img
-            src={src ?? attachment.url}
+            src={shown}
             alt={attachment.alt || attachment.title || ""}
             loading="lazy"
-            data-copy-image={src ?? attachment.url}
+            data-copy-image={shown}
             data-copy-fallback={attachment.url}
             data-copy-link={attachment.url}
             data-copy-title={attachment.alt || attachment.title || "image"}
-            onError={() => setFailed(true)}
+            onError={() => setFailedSrc(shown)}
           />
         </a>
         <span className="attachment-actions">

@@ -37,7 +37,7 @@ import { createPush } from "./push.mjs";
 import { noticeFor } from "./push-notice.mjs";
 import { createEventLog } from "./event-log.mjs";
 import { createObjectStore } from "./object-store.mjs";
-import { attachmentCacheIds, attachmentMimeOfName, isInlineAttachmentMime, reusableLegacyAttachment } from "./attachment-cache.mjs";
+import { attachmentCacheIds, attachmentMimeOfName, bridgeEventAttachments, isInlineAttachmentMime, reusableLegacyAttachment } from "./attachment-cache.mjs";
 import { createA2A } from "./a2a.mjs";
 import { createDeviceAuth } from "./device-auth.mjs";
 import { createA2APolicy } from "./a2a-policy.mjs";
@@ -4211,12 +4211,16 @@ runtimeChannel.subscribeAll((agentId, event, data) => {
   agentsPayloadCache.at = 0;
   const sessionId =
     data && typeof data === "object" && typeof data.sessionId === "string" ? data.sessionId : undefined;
+  // Live projected items name attachments on the plugin's own route; rewrite them to the bridge's
+  // agent-scoped route before they are logged or streamed, exactly as a transcript read does.
+  const payload =
+    data && typeof data === "object" && !Array.isArray(data) ? bridgeEventAttachments(agentId, event, data) : { data };
   try {
     EVENT_LOG.append({
       type: event,
       agent: agentId,
       ...(sessionId ? { sessionId } : {}),
-      data: data && typeof data === "object" && !Array.isArray(data) ? data : { data },
+      data: payload,
     });
   } catch (error) {
     console.warn(`aviary: event log append failed — ${error?.message ?? error}`);
