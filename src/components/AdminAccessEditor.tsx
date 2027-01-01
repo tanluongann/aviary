@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNod
 import type { A2AConsole, A2APolicy, A2APolicyPatch, A2ASharingCell } from "../types";
 import { patchA2APolicy } from "../lib/admin";
 import { Avatar } from "../ui/Avatar";
+import { Icon } from "../ui/Icon";
 import { InlineNotice } from "../ui/Feedback";
 import { IconButton } from "../ui/primitives";
 import { Switch } from "../ui/Switch";
@@ -110,13 +111,17 @@ export function AccessIdentity({
           seed={participant.id}
           hue={participant.kind === "agent" ? participant.hue : undefined}
           image={participant.avatar}
+          glyph={participant.kind === "agent" ? "robot" : "person"}
           testId={`avatar-${participant.kind}-${participant.id}`}
         />
       </span>
       <span className="a2a-identity-text">
         <span className="a2a-identity-head">
           <span className="a2a-identity-name">{name}</span>
-          <AdminBadge tone={participant.kind}>{participant.kind}</AdminBadge>
+          <AdminBadge tone={participant.kind}>
+            <Icon name={participant.kind === "agent" ? "robot" : "person"} size={10} />
+            {participant.kind}
+          </AdminBadge>
           {!compact && participant.id !== name && <span className="a2a-identity-id">{participant.id}</span>}
         </span>
         {children}

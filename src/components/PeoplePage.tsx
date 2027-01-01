@@ -363,7 +363,7 @@ export function PeoplePage({
               visiblePeople.map((person) => (
                 <AdminListRow
                   key={person.id}
-                  avatar={{ name: person.name, seed: person.id, image: person.avatar, admin: person.role === "admin" }}
+                  avatar={{ name: person.name, seed: person.id, image: person.avatar, kind: "human", admin: person.role === "admin" }}
                   title={person.name}
                   subtitle={person.email ?? "no email"}
                   badges={
@@ -387,7 +387,7 @@ export function PeoplePage({
           {selected && draft ? (
             <div className="admin-detail" data-testid="person-editor">
               <AdminDetailHeader
-                avatar={{ name: selected.name, seed: selected.id, image: selected.avatar, admin: selected.role === "admin" }}
+                avatar={{ name: selected.name, seed: selected.id, image: selected.avatar, kind: "human", admin: selected.role === "admin" }}
                 title={selected.name}
                 meta={
                   <>
@@ -552,7 +552,7 @@ export function PeoplePage({
                     const caps = selected.grants.find((grant) => grant.agentId === agent.id)?.caps ?? [];
                     return (
                       <div className="grant-row" key={agent.id}>
-                        <Avatar name={agent.name} seed={agent.id} hue={agent.hue} image={agent.avatar} />
+                        <Avatar name={agent.name} seed={agent.id} hue={agent.hue} image={agent.avatar} glyph="robot" />
                         <span className="grant-agent">{agent.name}</span>
                         <div className="grant-caps">
                           {CAPS.map((cap) => (

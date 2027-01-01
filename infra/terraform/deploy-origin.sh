@@ -66,6 +66,9 @@ if [ -f /etc/aviary/aviary.env ]; then
   if ! grep -q '^AVIARY_ROSTER=' /etc/aviary/aviary.env; then
     echo "AVIARY_ROSTER=$data_dir/roster.json" >> /etc/aviary/aviary.env
   fi
+  if ! grep -q '^AVIARY_OPERATORS=' /etc/aviary/aviary.env; then
+    echo "AVIARY_OPERATORS=$data_dir/operators.json" >> /etc/aviary/aviary.env
+  fi
   # Deployment service accounts, by token hash. The value deployed here replaces the previous one, so
   # an empty list revokes every account the deployment had named.
   sed -i '/^AVIARY_SERVICE_ACCOUNTS=/d' /etc/aviary/aviary.env

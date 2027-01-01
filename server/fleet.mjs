@@ -114,6 +114,37 @@ const withOverlay = (base) => {
   return dsh.length === base.dsh.length ? base : { ...base, dsh };
 };
 
+let nameProvider = () => ({});
+
+/** Console renames of deployment roster agents; the roster file remains the deployment's config. */
+export function setAgentNameOverrides(provider) {
+  nameProvider = typeof provider === "function" ? provider : () => ({});
+}
+
+const withNames = (roster) => {
+  let names;
+  try {
+    names = nameProvider();
+  } catch {
+    return roster;
+  }
+  if (!names || typeof names !== "object" || Object.keys(names).length === 0) return roster;
+  const apply = (agent) =>
+    agent && typeof names[agent.id] === "string" && names[agent.id].trim()
+      ? { ...agent, name: names[agent.id] }
+      : agent;
+  const dsh = roster.dsh.map(apply);
+  const other = roster.other.map(apply);
+  let changed = false;
+  for (let index = 0; index < dsh.length; index += 1) {
+    if (dsh[index] !== roster.dsh[index]) changed = true;
+  }
+  for (let index = 0; index < other.length; index += 1) {
+    if (other[index] !== roster.other[index]) changed = true;
+  }
+  return changed ? { ...roster, dsh, other } : roster;
+};
+
 let hiddenProvider = () => [];
 
 /**
@@ -170,10 +201,10 @@ function fullFleet(path = DEFAULT_FLEET) {
 
 /** The live roster: the file plus enrolled runtimes, minus agents disabled in the console. */
 export function fleet(path = DEFAULT_FLEET) {
-  return withoutHidden(fullFleet(path));
+  return withoutHidden(withNames(fullFleet(path)));
 }
 
 /** The complete roster including disabled agents, for administration and lifecycle decisions. */
 export function fleetAll(path = DEFAULT_FLEET) {
-  return fullFleet(path);
+  return withNames(fullFleet(path));
 }

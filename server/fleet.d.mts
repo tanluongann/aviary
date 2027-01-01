@@ -40,3 +40,5 @@ export function fleetAll(path?: string): Fleet;
 export function setHiddenAgents(provider: () => Iterable<string> | undefined | void): void;
 /** merge control-plane enrolled runtimes over the file roster; `[]` restores the file-only view */
 export function setFleetOverlay(provider: () => DshAgent[] | undefined | void): void;
+/** console renames of deployment roster agents; `() => ({})` restores the roster file names */
+export function setAgentNameOverrides(provider: () => Record<string, string> | undefined | void): void;

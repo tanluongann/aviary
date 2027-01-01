@@ -5,6 +5,7 @@
 
 import { useState, type CSSProperties } from "react";
 import { avatarHue, initialsOf } from "../lib/derive";
+import { Icon, type IconName } from "./Icon";
 
 export function Avatar({
   name,
@@ -12,6 +13,7 @@ export function Avatar({
   hue,
   initials,
   image,
+  glyph,
   aura = false,
   testId,
 }: {
@@ -23,6 +25,8 @@ export function Avatar({
   initials?: string;
   /** a same-origin picture the connector serves; when absent the monogram is the avatar */
   image?: string;
+  /** an identity-type glyph used instead of the monogram when there is no picture */
+  glyph?: IconName;
   /** a quiet animated particle ring: private mode, and an agent that has sensitive sessions */
   aura?: boolean;
   /** a second avatar for the same identity (the notes group beside the account block) needs its own id */
@@ -45,7 +49,11 @@ export function Avatar({
     >
       {/* the monogram stays under the portrait until it has actually loaded, so a slow or failed
           image is never an empty disc */}
-      {!(showImage && loaded) && <span className="avatar-fallback">{initials ?? initialsOf(name)}</span>}
+      {!(showImage && loaded) && (
+        <span className={`avatar-fallback${glyph ? " avatar-glyph" : ""}`}>
+          {glyph ? <Icon name={glyph} size={16} /> : (initials ?? initialsOf(name))}
+        </span>
+      )}
       {showImage && (
         <img
           className={`avatar-image${loaded ? " is-loaded" : ""}`}

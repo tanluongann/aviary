@@ -477,6 +477,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                       seed: row.id,
                       hue: row.hue,
                       image: row.avatar,
+                      kind: "agent",
                       presence: presenceOf(row),
                       admin: row.admin,
                     }}
@@ -509,6 +510,7 @@ export function AdminAgents({ onOpenAccess }: { onOpenAccess?: () => void } = {}
                   seed: selected.id,
                   hue: selected.hue,
                   image: selected.avatar,
+                  kind: "agent",
                   presence: presenceOf(selected),
                   admin: selected.admin,
                 }}

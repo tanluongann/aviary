@@ -638,6 +638,38 @@ export interface AdminAgents {
   agents: AdminAgentRow[];
 }
 
+/** An external operator: a scoped service account owned by this deployment, not a member or agent. */
+export type OperatorScope = "bridge.read" | "agents.manage" | "fleet.manage" | "access.manage";
+export type OperatorStatus = "invited" | "active" | "expired" | "revoked";
+
+export interface AdminOperator {
+  id: string;
+  displayName: string;
+  homeBridge?: string;
+  homeAgent?: string;
+  scopes: OperatorScope[];
+  status: OperatorStatus;
+  createdAt: string;
+  createdBy: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  lastUsedAt: string | null;
+  claimedAt?: string;
+  claimExpiresAt?: string;
+}
+
+export interface AdminOperators {
+  operators: AdminOperator[];
+  scopes: OperatorScope[];
+  defaults?: { expiryDays: number; maxExpiryDays: number };
+}
+
+export interface OperatorInvite {
+  operator: AdminOperator;
+  claimUrl: string;
+  claimExpiresAt: string;
+}
+
 /** A one-time agent onboarding link, shown once to the admin. */
 export interface EnrollmentLink {
   link: string;

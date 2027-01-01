@@ -8,7 +8,7 @@
 // `attachment:`, `url:`) and may contain spaces, `?`, `&` or `#`; URLSearchParams encodes them.
 
 export type RouteView = "settings" | "you";
-export type AdminSection = "overview" | "agents" | "users" | "access";
+export type AdminSection = "overview" | "agents" | "users" | "operators" | "access";
 export type RouteScreen = "tree";
 
 export interface AppRoute {
@@ -35,7 +35,7 @@ export interface AppRoute {
 }
 
 const VIEWS: readonly RouteView[] = ["settings", "you"];
-export const ADMIN_SECTIONS: readonly AdminSection[] = ["overview", "agents", "users", "access"];
+export const ADMIN_SECTIONS: readonly AdminSection[] = ["overview", "agents", "users", "operators", "access"];
 const LEGACY_ADMIN: Record<string, AdminSection> = {
   roster: "agents",
   people: "users",

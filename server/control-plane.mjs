@@ -97,7 +97,19 @@ export function createControlPlane({
     try {
       const ts = iso(now());
       const prev = lastAuditHash();
-      const event = { ts, actor, action, target, meta, prev };
+      const rawActor = String(actor ?? "");
+      // External operator actors are `operator:<id>@<homeBridge>#<homeAgent>`; the structured fields
+      // make every audit line attributable without changing the stored actor string or call sites.
+      const operator = /^operator:([^@#]+)(?:@([^#]+))?(?:#(.+))?$/.exec(rawActor);
+      const actorFields = operator
+        ? {
+            actorType: "operator",
+            actorId: operator[1],
+            ...(operator[2] ? { homeBridge: operator[2] } : {}),
+            ...(operator[3] ? { homeAgent: operator[3] } : {}),
+          }
+        : {};
+      const event = { ts, actor: rawActor, ...actorFields, action, target, meta, prev };
       const hash = digest(JSON.stringify(event));
       mkdirSync(dirname(auditPath), { recursive: true });
       appendFileSync(auditPath, `${JSON.stringify({ ...event, hash })}\n`, { mode: 0o600 });
@@ -374,6 +386,7 @@ export function createControlPlane({
     capabilities: Array.isArray(runtime.capabilities) ? runtime.capabilities : [],
     createdAt: runtime.createdAt,
     ...(runtime.acceptedAt ? { acceptedAt: runtime.acceptedAt } : {}),
+    ...(runtime.requiresApproval ? { requiresApproval: true } : {}),
   });
 
   /** The admin creates an agent before any runtime exists; it is a principal and a tree identity too. */
@@ -479,6 +492,51 @@ export function createControlPlane({
     return { agent: summary, changed };
   };
 
+  /**
+   * Rename an agent. Registry agents carry their own name; deployment roster agents keep a console
+   * override in `agentStates` (the roster file stays deployment configuration, never edited here).
+   */
+  const setAgentName = ({ agentId, name, actor = "admin", allowExternal = false }) => {
+    const state = read();
+    const clean = String(name ?? "").trim();
+    if (!clean) throw Object.assign(new Error("a name is required"), { status: 400 });
+    if (clean.length > 200) throw Object.assign(new Error("the name is too long"), { status: 400 });
+    if (state.agentStates?.[agentId]?.removed) throw Object.assign(new Error("no such agent"), { status: 404 });
+    const agent = state.agents.find((entry) => entry.id === agentId);
+    if (agent) {
+      if (agent.name === clean) return { agent: { ...agent, name: clean, admin: isAgentAdmin(state, agentId) }, changed: false };
+      const previous = agent.name;
+      agent.name = clean;
+      const principal = state.principals.find((entry) => entry.id === agentId && entry.kind === "agent");
+      if (principal) principal.displayName = clean;
+      write(state);
+      audit("agent.rename", String(actor), agentId, { from: previous, to: clean });
+      return { agent: { ...agent, admin: isAgentAdmin(state, agentId) }, changed: true };
+    }
+    if (!allowExternal) throw Object.assign(new Error("no such agent"), { status: 404 });
+    const states = { ...(state.agentStates ?? {}) };
+    const existing = states[agentId] ?? {};
+    if (existing.nameOverride === clean) {
+      return { agent: { id: agentId, name: clean }, changed: false };
+    }
+    states[agentId] = { ...existing, nameOverride: clean, nameUpdatedAt: iso(now()), nameUpdatedBy: String(actor) };
+    state.agentStates = states;
+    write(state);
+    audit("agent.rename", String(actor), agentId, { from: existing.nameOverride ?? null, to: clean });
+    return { agent: { id: agentId, name: clean, ...(existing.status ? { status: existing.status } : {}) }, changed: true };
+  };
+
+  /** Display-name overrides for deployment roster agents, keyed by agent id. */
+  const agentNameOverrides = () => {
+    const state = read();
+    const names = {};
+    for (const [id, entry] of Object.entries(state.agentStates ?? {})) {
+      if (entry?.removed) continue;
+      if (typeof entry?.nameOverride === "string" && entry.nameOverride.trim()) names[id] = entry.nameOverride;
+    }
+    return names;
+  };
+
   /** Lifecycle status: registry rows carry it on the agent; deployment/roster ids keep an override here. */
   const agentStatusIn = (state, agentId) => {
     const agent = state.agents.find((entry) => entry.id === agentId);
@@ -529,8 +587,21 @@ export function createControlPlane({
     const changed = previous !== next;
     if (changed) {
       const states = { ...(state.agentStates ?? {}) };
-      if (next === "disabled") states[agentId] = { status: "disabled", updatedAt: iso(now()), updatedBy: String(actor) };
-      else delete states[agentId];
+      if (next === "disabled") {
+        states[agentId] = {
+          ...(states[agentId] ?? {}),
+          status: "disabled",
+          updatedAt: iso(now()),
+          updatedBy: String(actor),
+        };
+      } else if (states[agentId]) {
+        const entry = { ...states[agentId] };
+        delete entry.status;
+        delete entry.updatedAt;
+        delete entry.updatedBy;
+        if (Object.keys(entry).length > 0) states[agentId] = entry;
+        else delete states[agentId];
+      }
       state.agentStates = states;
       write(state);
       audit(next === "disabled" ? "agent.disable" : "agent.enable", String(actor), agentId, {});
@@ -655,8 +726,12 @@ export function createControlPlane({
     };
   };
 
-  /** A one-time, short-lived enrollment token; old unused links for the same agent are revoked. */
-  const createEnrollment = ({ agentId, createdBy = "admin", ttlMs = 60 * 60 * 1000 }) => {
+  /**
+   * A one-time, short-lived enrollment token; old unused links for the same agent are revoked.
+   * `requiresApproval` marks links created by an external operator: the claimed runtime lands
+   * pending and only a human owner can accept it, so the operator never self-admits a runtime.
+   */
+  const createEnrollment = ({ agentId, createdBy = "admin", ttlMs = 60 * 60 * 1000, requiresApproval = false }) => {
     const state = read();
     const agent = state.agents.find((entry) => entry.id === agentId && entry.status === "active");
     if (!agent) throw Object.assign(new Error("no such active agent"), { status: 404 });
@@ -675,10 +750,14 @@ export function createControlPlane({
       createdAt: at,
       expiresAt: now() + ttl,
       createdBy: String(createdBy),
+      ...(requiresApproval ? { requiresApproval: true } : {}),
     };
     state.enrollments.push(enrollment);
     write(state);
-    audit("agent.enrollment", String(createdBy), agentId, { expiresAt: iso(enrollment.expiresAt) });
+    audit("agent.enrollment", String(createdBy), agentId, {
+      expiresAt: iso(enrollment.expiresAt),
+      ...(requiresApproval ? { requiresApproval: true } : {}),
+    });
     return { token, enrollment: { id: enrollment.id, agentId, expiresAt: enrollment.expiresAt } };
   };
 
@@ -753,33 +832,44 @@ export function createControlPlane({
     // a disabled runtime is replaced; two live runtimes of one agent would duplicate the tree row
     state.runtimes = state.runtimes.filter((entry) => entry.agentId !== agent.id);
     const secret = randomBytes(32).toString("base64url");
+    const requiresApproval = enrollment.requiresApproval === true;
+    const activated = activate === true && !requiresApproval;
     const row = {
       id,
       agentId: agent.id,
       kind: "dsh",
-      host: String(runtime.host ?? (activate ? "channel" : "127.0.0.1")).slice(0, 200),
-      instance: String(runtime.instance ?? (activate ? agent.id : "")).slice(0, 200),
+      host: String(runtime.host ?? (activated ? "channel" : "127.0.0.1")).slice(0, 200),
+      instance: String(runtime.instance ?? (activated ? agent.id : "")).slice(0, 200),
       port,
       rpc,
       profile: agent.id,
       capabilities: Array.isArray(runtime.capabilities)
         ? runtime.capabilities.filter((cap) => typeof cap === "string").slice(0, 50).map((cap) => cap.slice(0, 64))
         : [],
-      status: activate ? "active" : "pending",
+      status: activated ? "active" : "pending",
       secretHash: digest(secret),
       createdAt: iso(now()),
-      ...(activate ? { acceptedAt: iso(now()) } : {}),
+      ...(activated ? { acceptedAt: iso(now()) } : {}),
+      ...(requiresApproval ? { requiresApproval: true } : {}),
       enrolledBy: String(actor).slice(0, 200),
     };
     state.runtimes.push(row);
     enrollment.usedAt = iso(now());
     write(state);
-    audit("runtime.enroll", agent.id, agent.id, { runtimeId: id, host: row.host, port, rpc, activated: activate });
+    audit("runtime.enroll", agent.id, agent.id, {
+      runtimeId: id,
+      host: row.host,
+      port,
+      rpc,
+      activated,
+      ...(requiresApproval ? { requiresApproval: true } : {}),
+    });
     const announce = announceTarget(state, enrollment);
     return {
       agent: { id: agent.id, name: agent.name },
       runtime: publicRuntime(row),
       secret,
+      ...(requiresApproval ? { requiresApproval: true } : {}),
       ...(announce ? { announce: { kind: "human", id: announce } } : {}),
     };
   };
@@ -936,6 +1026,8 @@ export function createControlPlane({
     setGrant,
     removeGrant,
     createAgent,
+    setAgentName,
+    agentNameOverrides,
     setAgentAdmin,
     agentAdmin,
     agentStatus,

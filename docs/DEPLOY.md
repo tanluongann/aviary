@@ -139,6 +139,7 @@ AVIARY_NOTES=/var/lib/aviary/notes.json
 AVIARY_NOTE_BLOBS=/var/lib/aviary/notes-blobs
 AVIARY_SESSION_TITLES=/var/lib/aviary/session-titles.json
 AVIARY_RUNTIME_TOKENS=/var/lib/aviary/runtime-tokens.json
+AVIARY_OPERATORS=/var/lib/aviary/operators.json
 AVIARY_DEVICES=/var/lib/aviary/devices.json
 AVIARY_AVATARS=/var/lib/aviary/avatars
 AVIARY_EVENTS_DB=/var/lib/aviary/events.db
@@ -219,6 +220,7 @@ Production uses Aviary's local identity provider (**Better Auth** over SQLite): 
 - **Email delivery (optional):** set `AVIARY_EMAIL_BACKEND=ses`, `AVIARY_EMAIL_FROM` (a verified SES sender, e.g. `Aviary <no-reply@example.com>`), and `AVIARY_EMAIL_REGION` (defaults to `AWS_REGION`, then `ap-southeast-1`). The process needs AWS credentials with `ses:SendEmail` (an instance role or standard AWS environment). `AVIARY_EMAIL_ENDPOINT` overrides the SES endpoint for emulators. Without mail, `/api/auth-config` reports `"email": false`, emailed codes are unavailable, and admins copy sign-in links manually.
 - **Link/code lifetimes:** `AVIARY_SIGNIN_TTL_MINUTES` (default 30), `AVIARY_SIGNIN_CODE_TTL_MINUTES` (default 10), `AVIARY_AGENT_ONBOARDING_TTL_MINUTES` (default 60).
 - **Native device sign-in (iOS app; any device-token client):** the client calls `POST /api/devices/code`, opens `/?device=<userCode>` in a browser, and polls `POST /api/devices/token`. (The Android WebView shell signs in through the web page's normal session instead.) A signed-in person approves or denies on that page (`POST /api/devices/approve|deny`); the token exchange returns a revocable `avd_…` bearer, stored by the bridge only as a SHA-256 hash in `AVIARY_DEVICES` (0600). Pending requests live in memory for 10 minutes; each person may hold up to 10 active devices. `GET /api/me/devices` lists them, `DELETE /api/me/devices/:id` revokes one, and `POST /api/me/devices/current/revoke` is the app's sign-out. Device bearers authenticate every human `/api/*` route (including `/api/events` SSE) but are refused on `/api/admin/*`: the administration console stays browser-only. Disabling a person invalidates their devices immediately; a revoked device closes its open SSE streams at once. Back up `AVIARY_DEVICES` with the rest of the data directory (revoking a device remains server-side; a missing file simply has no devices).
+- **External operators (cross-bridge administration):** a human administrator opens the admin console at `/admin?section=operators` and invites an external operator (display name, home bridge, home agent, scopes, expiry). The console shows a one-time claim URL (`…/api/operators/claim#avoi_…`); whoever holds it POSTs the fragment token to `/api/operators/claim` and receives an `avo_…` bearer once. The bridge stores only SHA-256 hashes in `AVIARY_OPERATORS` (0600; missing/corrupt means no operators). Operators are scoped service accounts, not members or agents: accepted only on `/api/admin/*`; scopes are `bridge.read`, `agents.manage`, `fleet.manage`, `access.manage`; no admin role, no sessions/threads, no people writes or sign-in links, no agent admin flag/removal, and no operator management. Operator-created enrollment links claim as pending runtimes requiring human-owner acceptance. Every operator request and denial is audited with `operator:<id>@<homeBridge>#<homeAgent>` plus structured actor fields; revocation and rotation take effect on the next request.
 
 ### Data variables
 
@@ -233,6 +235,7 @@ Every path below can be pointed at one persistent directory as in the sample env
 | `AVIARY_NOTES` / `AVIARY_NOTE_BLOBS` | `<repo>/data/notes.json` + `notes-blobs/` | notes-to-self records and private blobs |
 | `AVIARY_SESSION_TITLES` | `<repo>/data/session-titles.json` | the human's renaming of sessions over the harness's own titles |
 | `AVIARY_RUNTIME_TOKENS` | `./data/runtime-tokens.json` | SHA-256 hashes of agent runtime tokens (never plaintext) |
+| `AVIARY_OPERATORS` | `./data/operators.json` | External operator records, one-time invite hashes and SHA-256 operator token hashes (never plaintext; 0600) |
 | `AVIARY_DEVICES` | `./data/devices.json` | Native app device records: owner, label/platform, last-seen, revocation and SHA-256 token hashes (never plaintext) |
 | `AVIARY_AVATARS` | `<repo>/data/avatars/` | copies of portraits agents declared |
 | `AVIARY_EVENTS_DB` | `./data/events.db` | durable event log / resumable stream cursor |

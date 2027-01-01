@@ -4,6 +4,8 @@
 
 import type {
   AdminAgents,
+  AdminOperator,
+  AdminOperators,
   AdminPeople,
   AdminPerson,
   AgentProfile,
@@ -12,6 +14,8 @@ import type {
   A2APolicyPatch,
   Capability,
   EnrollmentLink,
+  OperatorInvite,
+  OperatorScope,
   SignInLink,
 } from "../types";
 
@@ -153,3 +157,44 @@ export const updateAgentProfile = (
     method: "PATCH",
     body: JSON.stringify(profile),
   });
+
+/** External operators: target-issued scoped service accounts; creation is human-admin only. */
+export const listOperators = () => request<AdminOperators>("/api/admin/operators");
+
+export const inviteOperator = (input: {
+  displayName: string;
+  homeBridge?: string;
+  homeAgent?: string;
+  scopes: OperatorScope[];
+  expiresInDays?: number;
+}) =>
+  request<OperatorInvite>("/api/admin/operators/invite", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+
+export const updateOperator = (
+  id: string,
+  patch: Partial<{
+    displayName: string;
+    homeBridge: string;
+    homeAgent: string;
+    scopes: OperatorScope[];
+    expiresInDays: number;
+  }>,
+) =>
+  request<{ operator: AdminOperator }>(`/api/admin/operators/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+
+export const revokeOperator = (id: string) =>
+  request<{ revoked: boolean; operator: AdminOperator }>(`/api/admin/operators/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+
+export const rotateOperatorToken = (id: string) =>
+  request<{ operator: AdminOperator; token: string }>(
+    `/api/admin/operators/${encodeURIComponent(id)}/rotate`,
+    { method: "POST" },
+  );

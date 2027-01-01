@@ -105,7 +105,7 @@ describe("AdminConsole", () => {
     expect(shell).toHaveClass("admin-shell");
     expect(within(shell).getByRole("heading", { name: "overview" })).toBeInTheDocument();
     const nav = within(shell).getByRole("navigation", { name: "administration sections" });
-    for (const label of ["overview", "agents", "users", "access & interests"]) {
+    for (const label of ["overview", "agents", "users", "operators", "access & interests"]) {
       expect(within(nav).getByRole("button", { name: label })).toBeInTheDocument();
     }
     expect(within(nav).queryByRole("button", { name: "roster" })).toBeNull();
@@ -116,6 +116,8 @@ describe("AdminConsole", () => {
     expect(onSection).toHaveBeenCalledWith("access");
     fireEvent.click(within(nav).getByTestId("admin-nav-users"));
     expect(onSection).toHaveBeenCalledWith("users");
+    fireEvent.click(within(nav).getByTestId("admin-nav-operators"));
+    expect(onSection).toHaveBeenCalledWith("operators");
     fireEvent.click(within(nav).getByTestId("admin-nav-agents"));
     expect(onSection).toHaveBeenCalledWith("agents");
 

@@ -38,6 +38,8 @@ export type IconName =
   | "more"
   | "home"
   | "people"
+  | "person"
+  | "robot"
   | "key"
   | "tag"
   | "pin"
@@ -260,6 +262,24 @@ const paths: Record<IconName, JSX.Element> = {
       <path d="M9.9 9.9c.5-.3 1.1-.5 1.7-.5 1.8 0 3.2 1.4 3.2 3.2" />
     </>
   ),
+  /* a single person: a user identity in the admin console */
+  person: (
+    <>
+      <circle cx="8" cy="5" r="2.5" />
+      <path d="M2.8 13.6c0-2.9 2.3-5.2 5.2-5.2s5.2 2.3 5.2 5.2" />
+    </>
+  ),
+  /* a robot: an agent identity in the admin console */
+  robot: (
+    <>
+      <rect x="2.5" y="4.5" width="11" height="8" rx="1.8" />
+      <path d="M8 2v2.5" />
+      <circle cx="8" cy="1.6" r="0.8" />
+      <circle cx="5.8" cy="8" r="0.9" />
+      <circle cx="10.2" cy="8" r="0.9" />
+      <path d="M6.2 10.5h3.6" />
+    </>
+  ),
   /* a passkey: the bow and its two teeth, at the same weight as the other glyphs */
   key: (
     <>
@@ -352,6 +372,7 @@ export function Icon({ name, size = 16, className }: { name: IconName; size?: nu
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}
+      data-icon={name}
     >
       {paths[name]}
     </svg>

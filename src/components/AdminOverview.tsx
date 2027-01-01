@@ -72,7 +72,7 @@ export function AdminOverview({ onSection }: { onSection: (section: AdminSection
       <div className="admin-overview-grid">
         <AdminSectionCard
           title="agents"
-          icon="people"
+          icon="robot"
           description="roster, runtimes and onboarding"
           actions={
             <Button onClick={() => onSection("agents")} testId="overview-open-agents">
@@ -90,7 +90,7 @@ export function AdminOverview({ onSection }: { onSection: (section: AdminSection
 
         <AdminSectionCard
           title="users"
-          icon="lock"
+          icon="person"
           description="sign-in and agent access"
           actions={
             <Button onClick={() => onSection("users")} testId="overview-open-users">

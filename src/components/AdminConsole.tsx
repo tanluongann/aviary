@@ -12,6 +12,7 @@ import { IconButton } from "../ui/primitives";
 import { Logo } from "../ui/Logo";
 import { AdminAgents } from "./AdminAgents";
 import { AdminMatrix } from "./AdminMatrix";
+import { AdminOperators } from "./AdminOperators";
 import { AdminOverview } from "./AdminOverview";
 import { PeoplePage } from "./PeoplePage";
 
@@ -22,8 +23,9 @@ interface SectionMeta {
 
 const SECTIONS: Record<AdminSection, SectionMeta> = {
   overview: { label: "overview", icon: "chart" },
-  agents: { label: "agents", icon: "people" },
-  users: { label: "users", icon: "lock" },
+  agents: { label: "agents", icon: "robot" },
+  users: { label: "users", icon: "person" },
+  operators: { label: "operators", icon: "external" },
   access: { label: "access & interests", icon: "key" },
 };
 
@@ -128,7 +130,7 @@ export function AdminConsole({
 
       <main className="admin-main">
         <div
-          className={`admin-content${section === "agents" || section === "users" ? " is-fill" : ""}`}
+          className={`admin-content${section === "agents" || section === "users" || section === "operators" ? " is-fill" : ""}`}
           data-testid={`admin-section-${section}`}
         >
           {section === "overview" ? (
@@ -137,6 +139,8 @@ export function AdminConsole({
             <AdminAgents onOpenAccess={() => onSection("access")} />
           ) : section === "users" ? (
             <PeoplePage embedded onClose={onBack} onOpenAccess={() => onSection("access")} />
+          ) : section === "operators" ? (
+            <AdminOperators />
           ) : (
             <AdminMatrix />
           )}

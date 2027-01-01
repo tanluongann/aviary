@@ -54,6 +54,7 @@ export interface RuntimeRecord {
   acceptedAt?: string;
   disabledAt?: string;
   enrolledBy?: string;
+  requiresApproval?: boolean;
 }
 
 /** A runtime as the admin surface sees it: never the secret hash. */
@@ -69,6 +70,7 @@ export interface PublicRuntime {
   capabilities: string[];
   createdAt: string;
   acceptedAt?: string;
+  requiresApproval?: boolean;
 }
 
 export interface EnrollmentRecord {
@@ -80,6 +82,7 @@ export interface EnrollmentRecord {
   createdBy: string;
   usedAt?: string;
   revokedAt?: string;
+  requiresApproval?: boolean;
 }
 
 export interface AdminEnrollmentState {
@@ -113,7 +116,19 @@ export interface ControlPlaneState {
   grants: Grant[];
   sessions: Record<string, SessionRecord>;
   agents: AgentRecord[];
-  agentStates?: Record<string, { status: "disabled"; removed?: boolean; updatedAt: string; updatedBy: string; name?: string }>;
+  agentStates?: Record<
+    string,
+    {
+      status?: "disabled";
+      removed?: boolean;
+      updatedAt?: string;
+      updatedBy?: string;
+      name?: string;
+      nameOverride?: string;
+      nameUpdatedAt?: string;
+      nameUpdatedBy?: string;
+    }
+  >;
   enrollments: EnrollmentRecord[];
   runtimes: RuntimeRecord[];
   bootstrap?: { at: string; adminId: string };
@@ -167,6 +182,13 @@ export interface ControlPlane {
   }): Grant | undefined;
   removeGrant(input: { agentId: string; principalId: string; grantedBy?: string }): boolean;
   createAgent(input: { id: string; name: string; hue?: number; createdBy?: string }): AgentRecord;
+  setAgentName(input: {
+    agentId: string;
+    name: string;
+    actor?: string;
+    allowExternal?: boolean;
+  }): { agent: Partial<AgentRecord> & { id: string; name: string }; changed: boolean };
+  agentNameOverrides(): Record<string, string>;
   setAgentAdmin(input: {
     agentId: string;
     admin: boolean;
@@ -192,6 +214,7 @@ export interface ControlPlane {
     agentId: string;
     createdBy?: string;
     ttlMs?: number;
+    requiresApproval?: boolean;
   }): { token: string; enrollment: { id: string; agentId: string; expiresAt: number } };
   inspectEnrollment(input: { token: string }): {
     valid: boolean;
@@ -216,6 +239,7 @@ export interface ControlPlane {
     agent: { id: string; name: string };
     runtime: PublicRuntime;
     secret: string;
+    requiresApproval?: boolean;
     announce?: { kind: "human"; id: string };
   };
   acceptRuntime(runtimeId: string, actor?: string): PublicRuntime;

@@ -16,7 +16,7 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isSafeId, liveRows, mergeLiveRows, pluginFor, pluginPortOf as runtimePortOf } from "./dsh.mjs";
 import { pageByMessages } from "./page.mjs";
-import { fleet, fleetAll, setFleetOverlay, setHiddenAgents } from "./fleet.mjs";
+import { fleet, fleetAll, setAgentNameOverrides, setFleetOverlay, setHiddenAgents } from "./fleet.mjs";
 import { storedAvatar, storeAvatar } from "./avatar-store.mjs";
 import { healthSummary } from "./health.mjs";
 import { buildInfo } from "./build-info.mjs";
@@ -52,6 +52,18 @@ import {
   verifyToken as verifyRuntimeToken,
 } from "./runtime-tokens.mjs";
 import { onboardingGuide, onboardingPageHtml, onboardingPlan, readPluginBundle } from "./onboarding.mjs";
+import {
+  DEFAULT_EXPIRY_DAYS as OPERATOR_DEFAULT_EXPIRY_DAYS,
+  MAX_EXPIRY_DAYS as OPERATOR_MAX_EXPIRY_DAYS,
+  OPERATOR_SCOPES,
+  authenticateOperatorToken,
+  claimOperatorInvite,
+  issueOperatorInvite,
+  listOperators,
+  revokeOperator,
+  rotateOperatorToken,
+  updateOperator,
+} from "./operators.mjs";
 import { createMailer, formatExpiry, minutesSetting } from "./mail.mjs";
 import { adminGuide } from "./admin-guide.mjs";
 import { createOidc, parseCookies, safeReturnTo, serializeCookie } from "./oidc.mjs";
@@ -109,6 +121,7 @@ const controlPlane = createControlPlane();
 // the window falls back to the system voices. Audio is proxied, never stored.
 const SPEECH = createSpeech();
 setHiddenAgents(() => controlPlane.disabledAgentIds());
+setAgentNameOverrides(() => controlPlane.agentNameOverrides());
 // Sign-in links are delivered by SES when configured; without it they are returned to the admin to copy.
 // The agent onboarding link lifetime is deployment configuration too (one hour by default).
 const MAILER = createMailer();
@@ -168,6 +181,12 @@ function runtimeRecordFor(token) {
   }
   if (controlPlane.agentRemoved(record.agent)) return undefined;
   if (controlPlane.agentStatus(record.agent) === "disabled") return undefined;
+  // An enrolled runtime that is still pending, disabled or awaiting owner approval is not live:
+  // its token must not open runtime endpoints before the runtime is accepted.
+  const enrolled = controlPlane.snapshot().runtimes.find(
+    (runtime) => runtime.id === record.runtime && runtime.agentId === record.agent,
+  );
+  if (enrolled && enrolled.status !== "active") return undefined;
   return record;
 }
 
@@ -196,6 +215,48 @@ function adminForToken(token) {
     return undefined;
   }
   return { ...found, admin: true, trustSource: "granted" };
+}
+
+/** The audit/UI identity of an external operator: operator:<id>@<homeBridge>#<homeAgent>. */
+function operatorActorName(operator) {
+  return `operator:${operator.id}${operator.homeBridge ? `@${operator.homeBridge}` : ""}${operator.homeAgent ? `#${operator.homeAgent}` : ""}`;
+}
+
+/** An operator is a machine principal only: never a workspace member, never the admin role. */
+function principalForOperator(operator) {
+  return {
+    id: operator.id,
+    kind: "operator",
+    displayName: operator.displayName,
+    role: "operator",
+    status: "active",
+    scopes: [...operator.scopes],
+    ...(operator.homeBridge ? { homeBridge: operator.homeBridge } : {}),
+    ...(operator.homeAgent ? { homeAgent: operator.homeAgent } : {}),
+    ...(operator.expiresAt ? { expiresAt: operator.expiresAt } : {}),
+  };
+}
+
+// A small in-memory brake on unauthenticated operator claim attempts; a restart resets it and the
+// one-time hashed invite remains the authority.
+const CLAIM_WINDOW_MS = 5 * 60 * 1000;
+const CLAIM_MAX_ATTEMPTS = 30;
+const claimAttempts = new Map();
+function claimRateLimited(req) {
+  const ip = String(req.socket?.remoteAddress ?? "unknown");
+  const at = Date.now();
+  const entry = claimAttempts.get(ip);
+  if (!entry || at - entry.start > CLAIM_WINDOW_MS) {
+    claimAttempts.set(ip, { start: at, count: 1 });
+    if (claimAttempts.size > 2000) {
+      for (const [key, value] of claimAttempts) {
+        if (at - value.start > CLAIM_WINDOW_MS) claimAttempts.delete(key);
+      }
+    }
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > CLAIM_MAX_ATTEMPTS;
 }
 // Web Push is optional at the edge (a read-only data dir should not stop the bridge); without it the
 // push routes answer 501 and turns simply do not notify background devices.
@@ -1948,11 +2009,15 @@ const server = createServer(async (req, res) => {
             console.warn(`aviary: onboarding announcement access was not added — ${error?.message ?? error}`);
           }
         }
-        controlPlane.audit("agent.onboard", "onboarding", result.agent.id, { runtimeId: result.runtime.id });
+        controlPlane.audit("agent.onboard", "onboarding", result.agent.id, {
+          runtimeId: result.runtime.id,
+          ...(result.requiresApproval ? { requiresApproval: true } : {}),
+        });
         return json(res, 200, {
           contract: 1,
           agent: result.agent,
           bridge: PUBLIC_URL,
+          ...(result.requiresApproval ? { requiresApproval: true } : {}),
           runtime: {
             id: result.runtime.id,
             token: runtimeToken,
@@ -2252,20 +2317,92 @@ const server = createServer(async (req, res) => {
       }
     }
 
+    // External operator claim: a one-time link minted by the target owner. GET describes the
+    // protocol; POST consumes the hashed claim token and returns the operator bearer exactly once.
+    // This is the only unauthenticated operator endpoint, and its rate limit is per source address.
+    if (url.pathname === "/api/operators/claim") {
+      if (req.method === "GET") {
+        return json(res, 200, {
+          contract: 1,
+          kind: "aviary-operator-claim",
+          method: "POST",
+          path: `${PUBLIC_URL}/api/operators/claim`,
+          body: { claimToken: "<the fragment of this claim link>" },
+          note: "the claim link is one-time; the returned operator token is shown once and never again",
+        });
+      }
+      if (req.method !== "POST") return json(res, 405, { error: "use GET or POST" });
+      if (claimRateLimited(req)) return json(res, 429, { error: "too many claim attempts" });
+      const body = (await readJson(req, 16 * 1024)) ?? {};
+      try {
+        const result = claimOperatorInvite({ claimToken: String(body.claimToken ?? "") });
+        controlPlane.audit("operator.claim", operatorActorName(result.operator), result.operator.id, {
+          scopes: result.operator.scopes,
+          ...(result.operator.homeBridge ? { homeBridge: result.operator.homeBridge } : {}),
+          ...(result.operator.homeAgent ? { homeAgent: result.operator.homeAgent } : {}),
+          ip: req.socket?.remoteAddress ?? null,
+        });
+        res.setHeader("cache-control", "no-store");
+        return json(res, 200, {
+          contract: 1,
+          kind: "aviary-operator-credential",
+          operator: result.operator,
+          bridge: PUBLIC_URL,
+          token: result.token,
+        });
+      } catch (error) {
+        controlPlane.audit("operator.claim_denied", "operator:unknown", url.pathname, {
+          method: req.method,
+          reason: String(error?.message ?? error).slice(0, 200),
+          ip: req.socket?.remoteAddress ?? null,
+        });
+        return json(res, Number(error?.status) || 400, { error: String(error?.message ?? error) });
+      }
+    }
+
     // Every remaining /api route and readiness need a principal. `off` is the dev/test door only.
     let principal;
     let authChannel = "session";
+    // The external operator behind an `avo_` bearer, when there is one. Operators are scoped
+    // service accounts: accepted only on the administration surface, never workspace members.
+    let operatorActor;
     // The device a bearer authenticated for this request, when there is one. Used to mark the current
     // device in settings and to close that device's SSE stream as soon as it is revoked.
     let deviceAuth;
+    const authHeader = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization ?? ""));
+    const bearerToken = authHeader?.[1];
+    const adminSurface = url.pathname === "/api/admin" || url.pathname.startsWith("/api/admin/");
+    // An operator bearer is authoritative wherever it appears: invalid/expired/revoked fails closed
+    // and never falls through to a signed-in person's cookie; valid only opens /api/admin/*.
+    if (bearerToken && /^avo(?:i)?_/.test(bearerToken)) {
+      const auth = authenticateOperatorToken(bearerToken);
+      if (auth.reason !== "ok" || !auth.operator) {
+        controlPlane.audit(
+          "operator.auth_denied",
+          auth.operator ? operatorActorName(auth.operator) : "operator:unknown",
+          url.pathname,
+          { method: req.method, reason: auth.reason },
+        );
+        return json(res, 401, { error: "this operator credential is not valid" });
+      }
+      if (!adminSurface) {
+        controlPlane.audit("operator.denied", operatorActorName(auth.operator), url.pathname, {
+          method: req.method,
+          reason: "outside_admin_surface",
+        });
+        return json(res, 403, { error: "operator credentials are only valid on the administration API" });
+      }
+      operatorActor = auth.operator;
+      principal = principalForOperator(auth.operator);
+      authChannel = "operator";
+    }
     // The administration API also opens to an agent admin: a bearer that names one. A bearer that
     // names none is refused here rather than quietly falling through to a session cookie, so a stale
     // or mistaken token never borrows a signed-in person's authority. Native device tokens are
     // deliberately not accepted here: the administration console stays browser-only.
-    if (url.pathname === "/api/admin" || url.pathname.startsWith("/api/admin/")) {
-      const bearer = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization ?? ""));
-      if (bearer) {
-        principal = adminForToken(bearer[1]);
+    if (!operatorActor && adminSurface) {
+      if (bearerToken) {
+        principal = adminForToken(bearerToken);
         authChannel = "admin-token";
         if (!principal) return json(res, 403, { error: "this token does not name an agent admin" });
       }
@@ -2364,14 +2501,63 @@ const server = createServer(async (req, res) => {
       return agentId;
     };
 
-    /** The deployment administrator; grants are not something a member may edit. */
-    const requireAdmin = () => {
-      if (principal.role !== "admin") throw Object.assign(new Error("admin only"), { status: 403 });
+    /** The external operator principal behind an `avo_` bearer, when there is one. */
+    const isOperator = Boolean(operatorActor);
+    /** Who the audit names: a person by id, an agent admin as `agent:<id>`, an operator with its home. */
+    const adminActor = isOperator
+      ? operatorActorName(operatorActor)
+      : principal?.kind === "agent"
+        ? `agent:${principal.id}`
+        : principal?.id;
+
+    const operatorAuditDetail = () =>
+      operatorActor
+        ? {
+            actorType: "operator",
+            actorId: operatorActor.id,
+            ...(operatorActor.homeBridge ? { homeBridge: operatorActor.homeBridge } : {}),
+            ...(operatorActor.homeAgent ? { homeAgent: operatorActor.homeAgent } : {}),
+          }
+        : {};
+
+    const auditOperatorDenied = (reason, scope) => {
+      if (!operatorActor) return;
+      controlPlane.audit("operator.denied", adminActor, `${req.method} ${url.pathname}`, {
+        ...operatorAuditDetail(),
+        ...(scope ? { requiredScope: scope } : {}),
+        reason,
+        ip: req.socket?.remoteAddress ?? null,
+      });
     };
 
-    /** Administrators — human or agent — manage people, agents, access and configuration alike. */
-    /** Who the audit names: a person by id, an agent admin as `agent:<id>` so the two never blur. */
-    const adminActor = principal?.kind === "agent" ? `agent:${principal.id}` : principal?.id;
+    /**
+     * The deployment administrator: a human admin or a local agent admin passes unchanged. An
+     * external operator passes only with the route's explicitly mapped scope; passing no scope
+     * means the route is owner/local-admin only (operators are denied by default).
+     */
+    const requireAdmin = (scope) => {
+      if (isOperator) {
+        if (!scope || !operatorActor.scopes.includes(scope)) {
+          auditOperatorDenied(scope ? "missing_scope" : "admin_only", scope);
+          throw Object.assign(new Error(scope ? `this operator does not grant ${scope}` : "admin only"), {
+            status: 403,
+          });
+        }
+        return;
+      }
+      if (principal?.role !== "admin") throw Object.assign(new Error("admin only"), { status: 403 });
+    };
+
+    /** Operator lifecycle is human-owner only: never an external operator or a local agent admin. */
+    const requireHumanAdmin = () => {
+      if (isOperator) {
+        auditOperatorDenied("human_admin_only");
+        throw Object.assign(new Error("human administrator only"), { status: 403 });
+      }
+      if (principal?.role !== "admin" || principal?.kind !== "user") {
+        throw Object.assign(new Error("human administrator only"), { status: 403 });
+      }
+    };
 
     /** An agent a grant can point at: a deployment roster agent, a deployment token or one created here. */
     const agentExists = (agentId) => {
@@ -2545,18 +2731,122 @@ const server = createServer(async (req, res) => {
       }
     }
 
-    // The administration API, described for whoever is allowed to use it — a person's window or an
-    // agent admin's first call: who this principal is, what it may set, and the routes.
+    // The administration API, described for whoever is allowed to use it — a person's window, an
+    // agent admin's first call, or an external operator's scoped guide: who this principal is, what
+    // it may set, and the routes its credential can reach.
     if (url.pathname === "/api/admin") {
-      requireAdmin();
+      if (!isOperator) requireAdmin();
       if (req.method !== "GET") return json(res, 405, { error: "use GET" });
       return json(res, 200, adminGuide({ principal, publicUrl: PUBLIC_URL }));
+    }
+
+    // Health/fleet status for an external operator's bridge.read scope (or a local admin). The
+    // member `/api/health` route below stays closed to operator credentials.
+    if (url.pathname === "/api/admin/health") {
+      requireAdmin("bridge.read");
+      if (req.method !== "GET") return json(res, 405, { error: "use GET" });
+      const agents = await healthAgents();
+      const { status, body } = healthSummary(agents, { uptimeMs: Math.round(process.uptime() * 1000) });
+      return json(res, status, { ...body, ...BUILD });
+    }
+
+    // External operators: scoped service-account identities owned by this deployment. Only a
+    // signed-in human admin may list, invite, edit, rotate or revoke them; operators themselves
+    // and local agent admins never reach these routes.
+    if (url.pathname === "/api/admin/operators") {
+      requireHumanAdmin();
+      if (req.method !== "GET") return json(res, 405, { error: "use GET" });
+      return json(res, 200, {
+        operators: listOperators(),
+        scopes: [...OPERATOR_SCOPES],
+        defaults: {
+          expiryDays: OPERATOR_DEFAULT_EXPIRY_DAYS,
+          maxExpiryDays: OPERATOR_MAX_EXPIRY_DAYS,
+        },
+      });
+    }
+    if (url.pathname === "/api/admin/operators/invite") {
+      requireHumanAdmin();
+      if (req.method !== "POST") return json(res, 405, { error: "use POST" });
+      const body = (await readJson(req, 32 * 1024)) ?? {};
+      try {
+        const result = issueOperatorInvite({
+          displayName: body.displayName,
+          homeBridge: body.homeBridge,
+          homeAgent: body.homeAgent,
+          scopes: body.scopes,
+          expiresInDays: body.expiresInDays,
+          createdBy: principal.id,
+        });
+        const claimUrl = `${PUBLIC_URL}/api/operators/claim#${result.claimToken}`;
+        controlPlane.audit("operator.invite", adminActor, result.operator.id, {
+          scopes: result.operator.scopes,
+          ...(result.operator.homeBridge ? { homeBridge: result.operator.homeBridge } : {}),
+          ...(result.operator.homeAgent ? { homeAgent: result.operator.homeAgent } : {}),
+          expiresAt: result.expiresAt,
+          claimExpiresAt: result.claimExpiresAt,
+        });
+        res.setHeader("cache-control", "no-store");
+        return json(res, 201, {
+          operator: result.operator,
+          claimUrl,
+          claimExpiresAt: result.claimExpiresAt,
+        });
+      } catch (error) {
+        return json(res, Number(error?.status) || 400, { error: String(error?.message ?? error) });
+      }
+    }
+    const operatorRotateRoute = url.pathname.match(/^\/api\/admin\/operators\/([^/]+)\/rotate$/);
+    if (operatorRotateRoute) {
+      requireHumanAdmin();
+      if (req.method !== "POST") return json(res, 405, { error: "use POST" });
+      try {
+        const result = rotateOperatorToken(decodeURIComponent(operatorRotateRoute[1]));
+        controlPlane.audit("operator.rotate", adminActor, result.operator.id, {});
+        res.setHeader("cache-control", "no-store");
+        return json(res, 200, { operator: result.operator, token: result.token });
+      } catch (error) {
+        return json(res, Number(error?.status) || 400, { error: String(error?.message ?? error) });
+      }
+    }
+    const operatorRoute = url.pathname.match(/^\/api\/admin\/operators\/([^/]+)$/);
+    if (operatorRoute) {
+      requireHumanAdmin();
+      const operatorId = decodeURIComponent(operatorRoute[1]);
+      if (req.method === "DELETE") {
+        try {
+          const operator = revokeOperator(operatorId);
+          controlPlane.audit("operator.revoke", adminActor, operator.id, { scopes: operator.scopes });
+          return json(res, 200, { revoked: true, operator });
+        } catch (error) {
+          return json(res, Number(error?.status) || 400, { error: String(error?.message ?? error) });
+        }
+      }
+      if (req.method !== "PATCH") return json(res, 405, { error: "use PATCH or DELETE" });
+      const body = (await readJson(req, 32 * 1024)) ?? {};
+      const patch = {};
+      if (body.displayName !== undefined) patch.displayName = body.displayName;
+      if (body.homeBridge !== undefined) patch.homeBridge = body.homeBridge;
+      if (body.homeAgent !== undefined) patch.homeAgent = body.homeAgent;
+      if (body.scopes !== undefined) patch.scopes = body.scopes;
+      if (body.expiresInDays !== undefined) patch.expiresInDays = body.expiresInDays;
+      try {
+        const operator = updateOperator(operatorId, patch);
+        controlPlane.audit("operator.update", adminActor, operator.id, {
+          fields: Object.keys(patch),
+          scopes: operator.scopes,
+          expiresAt: operator.expiresAt,
+        });
+        return json(res, 200, { operator });
+      } catch (error) {
+        return json(res, Number(error?.status) || 400, { error: String(error?.message ?? error) });
+      }
     }
 
     // The A2A administration console: roster profiles, access matrix, interests and policy in one
     // admin-only read; profile edits are per-agent PATCHes. The channel policy writer remains below.
     if (url.pathname === "/api/admin/a2a/console") {
-      requireAdmin();
+      requireAdmin("access.manage");
       if (req.method !== "GET") return json(res, 405, { error: "use GET" });
       return json(res, 200, await a2aAdminConsole());
     }
@@ -2590,13 +2880,13 @@ const server = createServer(async (req, res) => {
       }
     }
     if (url.pathname === "/api/admin/a2a/roster") {
-      requireAdmin();
+      requireAdmin("access.manage");
       if (req.method !== "GET") return json(res, 405, { error: "use GET" });
       return json(res, 200, { agents: (await a2aAdminConsole()).agents });
     }
     const rosterRoute = url.pathname.match(/^\/api\/admin\/a2a\/roster\/([^/]+)$/);
     if (rosterRoute) {
-      requireAdmin();
+      requireAdmin("access.manage");
       if (req.method !== "PATCH" && req.method !== "PUT") return json(res, 405, { error: "use PATCH" });
       const agentId = decodeURIComponent(rosterRoute[1]);
       try {
@@ -2623,7 +2913,7 @@ const server = createServer(async (req, res) => {
     // by their participants — so the window, an agent admin and a test never rewrite the matrix
     // from a copy that may already be stale.
     if (url.pathname === "/api/admin/a2a/policy") {
-      requireAdmin();
+      requireAdmin("access.manage");
       if (req.method === "GET") return json(res, 200, { policy: A2A_POLICY.snapshot() });
       if (req.method === "PATCH") {
         try {
@@ -3119,10 +3409,10 @@ const server = createServer(async (req, res) => {
     };
 
     if (url.pathname === "/api/admin/people") {
-      requireAdmin();
+      if (req.method === "GET") requireAdmin("access.manage");
+      else requireAdmin(); // people writes, including sign-in links, are owner/local-admin only
       if (req.method === "GET") return json(res, 200, await adminPeople());
       if (req.method === "POST") {
-        requireAdmin();
         const body = (await readJson(req)) ?? {};
         const id = String(body.id ?? "").trim().toLowerCase();
         const name = String(body.name ?? "").trim();
@@ -3248,7 +3538,7 @@ const server = createServer(async (req, res) => {
 
     const grantRoute = url.pathname.match(/^\/api\/admin\/agents\/([^/]+)\/grants\/([^/]+)$/);
     if (grantRoute) {
-      requireAdmin();
+      requireAdmin("access.manage");
       const agentId = decodeURIComponent(grantRoute[1]);
       const targetId = decodeURIComponent(grantRoute[2]);
       if (!agentExists(agentId)) {
@@ -3276,7 +3566,9 @@ const server = createServer(async (req, res) => {
 
     // Agent enrollment: the admin creates the identity, mints a one-time link, and accepts the runtime.
     if (url.pathname === "/api/admin/agents") {
-      requireAdmin();
+      if (req.method === "GET") requireAdmin("bridge.read");
+      else if (req.method === "POST") requireAdmin("agents.manage");
+      else requireAdmin();
       if (req.method === "GET") {
         return json(res, 200, { agents: await adminAgentRows() });
       }
@@ -3291,6 +3583,9 @@ const server = createServer(async (req, res) => {
         if (!name) return json(res, 400, { error: "a name is required" });
         if ([...fleetAll().dsh, ...fleetAll().other].some((agent) => agent.id === id && !agent.enrolled)) {
           return json(res, 409, { error: "that agent is managed by the deployment roster" });
+        }
+        if (deploymentAdminAccounts().some((account) => account.id === id)) {
+          return json(res, 409, { error: "that id is a deployment admin token account" });
         }
         try {
           const agent = controlPlane.createAgent({
@@ -3312,7 +3607,7 @@ const server = createServer(async (req, res) => {
     // agent's token stops working everywhere at once.
     const agentTrustRoute = url.pathname.match(/^\/api\/admin\/agents\/([^/]+)$/);
     if (agentTrustRoute) {
-      requireAdmin();
+      if (req.method !== "PATCH") requireAdmin(); // DELETE is owner/local-admin only
       const agentId = decodeURIComponent(agentTrustRoute[1]);
       if (!agentExists(agentId)) return json(res, 404, { error: "no such agent" });
       let agentName = agentId;
@@ -3360,12 +3655,14 @@ const server = createServer(async (req, res) => {
         }
       }
       if (req.method !== "PATCH") return json(res, 405, { error: "use PATCH or DELETE" });
+      if (!isOperator) requireAdmin();
       const body = (await readJson(req, 16 * 1024)) ?? {};
       const wantsAdmin = body.admin !== undefined || body.serviceAccount !== undefined;
       const adminValue = body.admin !== undefined ? body.admin : body.serviceAccount;
       const wantsStatus = body.status !== undefined;
-      if (!wantsAdmin && !wantsStatus) {
-        return json(res, 400, { error: "send admin (true|false) or status (active|disabled)" });
+      const wantsName = body.name !== undefined;
+      if (!wantsAdmin && !wantsStatus && !wantsName) {
+        return json(res, 400, { error: "send admin (true|false), status (active|disabled) or name" });
       }
       if (wantsAdmin && typeof adminValue !== "boolean") {
         return json(res, 400, { error: "admin must be true or false" });
@@ -3373,9 +3670,43 @@ const server = createServer(async (req, res) => {
       if (wantsStatus && body.status !== "active" && body.status !== "disabled") {
         return json(res, 400, { error: "status must be active or disabled" });
       }
+      if (wantsName && (typeof body.name !== "string" || !body.name.trim())) {
+        return json(res, 400, { error: "name must be a non-empty string" });
+      }
+      if (isOperator) {
+        if (wantsAdmin) {
+          auditOperatorDenied("protected_field:admin");
+          return json(res, 403, { error: "operators cannot change the agent admin flag" });
+        }
+        requireAdmin("agents.manage");
+        const protectedAgent =
+          deploymentAdminAccounts().some((account) => account.id === agentId) ||
+          controlPlane.agentAdmin(agentId) === true ||
+          controlPlane
+            .snapshot()
+            .principals.some(
+              (entry) => entry.id === agentId && entry.kind === "agent" && entry.role === "admin",
+            );
+        if ((wantsStatus || wantsName) && protectedAgent) {
+          auditOperatorDenied("protected_agent");
+          return json(res, 403, { error: "this agent is protected from operator changes" });
+        }
+      }
       try {
         const summary = { id: agentId, ...(rosterEntry?.name ? { name: rosterEntry.name } : {}) };
         let changed = false;
+        if (wantsName) {
+          const result = controlPlane.setAgentName({
+            agentId,
+            name: body.name,
+            actor: adminActor,
+            allowExternal: true,
+          });
+          Object.assign(summary, result.agent);
+          changed = changed || result.changed;
+          agentName = String(body.name).trim();
+          invalidateAgentCaches();
+        }
         if (wantsAdmin) {
           const result = controlPlane.setAgentAdmin({
             agentId,
@@ -3410,16 +3741,21 @@ const server = createServer(async (req, res) => {
 
     const enrollmentRoute = url.pathname.match(/^\/api\/admin\/agents\/([^/]+)\/enrollments$/);
     if (enrollmentRoute) {
-      requireAdmin();
+      requireAdmin("fleet.manage");
       if (req.method !== "POST") return json(res, 405, { error: "use POST" });
       try {
         const { token, enrollment } = controlPlane.createEnrollment({
           agentId: decodeURIComponent(enrollmentRoute[1]),
           createdBy: adminActor,
           ttlMs: AGENT_ONBOARDING_TTL_MS,
+          requiresApproval: isOperator,
         });
         const link = `${PUBLIC_URL}/api/onboarding#${token}`;
-        return json(res, 201, { link, expiresAt: enrollment.expiresAt });
+        return json(res, 201, {
+          link,
+          expiresAt: enrollment.expiresAt,
+          ...(isOperator ? { requiresApproval: true } : {}),
+        });
       } catch (error) {
         return json(res, Number(error?.status) || 400, { error: String(error?.message ?? error) });
       }
@@ -3427,11 +3763,18 @@ const server = createServer(async (req, res) => {
 
     const runtimeRoute = url.pathname.match(/^\/api\/admin\/runtimes\/([^/]+)\/(accept|dismiss|disable)$/);
     if (runtimeRoute) {
-      requireAdmin();
+      requireAdmin("fleet.manage");
       if (req.method !== "POST") return json(res, 405, { error: "use POST" });
       const runtimeId = decodeURIComponent(runtimeRoute[1]);
       try {
         if (runtimeRoute[2] === "accept") {
+          // An operator-created enrollment always needs a human owner's acceptance; an operator
+          // cannot self-admit the runtime it invited.
+          const pending = controlPlane.snapshot().runtimes.find((runtime) => runtime.id === runtimeId);
+          if (isOperator && pending?.requiresApproval) {
+            auditOperatorDenied("runtime_requires_owner_approval");
+            return json(res, 403, { error: "this runtime requires human owner approval" });
+          }
           return json(res, 200, { runtime: controlPlane.acceptRuntime(runtimeId, adminActor) });
         }
         if (runtimeRoute[2] === "dismiss") {

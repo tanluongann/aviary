@@ -17,6 +17,8 @@ export interface AdminAvatarSpec {
   hue?: number;
   initials?: string;
   image?: string;
+  /** the identity type: agents carry the robot glyph, users the person glyph */
+  kind?: "agent" | "human" | "operator";
   /** the client's presence dot: green when reachable, red when disconnected */
   presence?: "on" | "off";
   /** the identity holds the tenant admin role: marked on the avatar everywhere in the console */
@@ -24,6 +26,7 @@ export interface AdminAvatarSpec {
 }
 
 function AdminAvatar({ avatar }: { avatar: AdminAvatarSpec }) {
+  const glyph = avatar.kind === "agent" ? "robot" : avatar.kind === "human" ? "person" : avatar.kind === "operator" ? "external" : undefined;
   return (
     <span className="avatar-wrap">
       <Avatar
@@ -32,6 +35,7 @@ function AdminAvatar({ avatar }: { avatar: AdminAvatarSpec }) {
         hue={avatar.hue}
         initials={avatar.initials}
         image={avatar.image}
+        glyph={glyph}
       />
       {avatar.admin && (
         <span className="admin-mark" role="img" aria-label="tenant admin" title="tenant admin">
