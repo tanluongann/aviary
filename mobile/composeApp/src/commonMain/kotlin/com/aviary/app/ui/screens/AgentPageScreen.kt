@@ -52,6 +52,7 @@ import com.aviary.app.ui.components.AviaryIcon
 import com.aviary.app.ui.components.AviaryIconButton
 import com.aviary.app.ui.components.AviaryIconKind
 import com.aviary.app.ui.components.EmptyState
+import com.aviary.app.ui.components.ScheduleLineView
 import com.aviary.app.ui.components.SearchField
 import com.aviary.app.ui.components.StatusText
 import com.aviary.app.ui.components.Tag
@@ -109,6 +110,10 @@ fun AgentPageScreen(state: AppState, onBack: () -> Unit) {
         val openCount = allSessions.count { !isClosedSession(it.second) }
         val closedCount = allSessions.size - openCount
         val attention = attentionCount(allSessions.map { it.second }.filterNot(::isClosedSession), now)
+        val schedules = agent.runtimes.flatMap { runtime ->
+            runtime.schedules.orEmpty().map { schedule -> runtime to schedule }
+        }
+        val hasSchedules = agent.runtimes.any { it.schedules != null }
         val q = query.trim().lowercase()
         val shown = allSessions.filter { (runtime, session) ->
             if (!showClosed && isClosedSession(session)) return@filter false
@@ -200,6 +205,37 @@ fun AgentPageScreen(state: AppState, onBack: () -> Unit) {
                                 )
                                 if (runtime.capabilities.send == false) {
                                     Text("read-only", style = typography.meta, color = colors.warn)
+                                }
+                            }
+                        }
+                    }
+                    if (hasSchedules) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.surface0)
+                                .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                AviaryIcon(AviaryIconKind.CLOCK, size = 12.dp, tint = colors.textFaint)
+                                Text("schedules", style = typography.meta, color = colors.textFaint)
+                            }
+                            if (schedules.isEmpty()) {
+                                Text("none scheduled", style = typography.secondary, color = colors.textFaint)
+                            } else {
+                                for ((runtime, schedule) in schedules) {
+                                    val sessionId = schedule.sessionId
+                                    ScheduleLineView(
+                                        schedule = schedule,
+                                        now = now,
+                                        modifier = Modifier,
+                                        onClick = if (!sessionId.isNullOrBlank()) {
+                                            { state.selectSession(agent.id, runtime.id, sessionId) }
+                                        } else null,
+                                    )
                                 }
                             }
                         }

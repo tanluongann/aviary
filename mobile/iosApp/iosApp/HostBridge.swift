@@ -3,6 +3,7 @@ import UIKit
 import WebKit
 import AVKit
 import AVFoundation
+import Speech
 import PDFKit
 import UniformTypeIdentifiers
 import ComposeApp
@@ -66,6 +67,10 @@ private final class ArtifactScriptHandler: NSObject, WKScriptMessageHandler {
 /// Compose code owns the UI and state; this keeps platform interop in Swift where the OS APIs are native.
 final class HostBridge: NSObject, IosHostBridge {
     private var pickDelegate: DocumentPickerDelegate?
+
+    func timeZoneName() -> String {
+        TimeZone.current.identifier
+    }
 
     private static func topViewController() -> UIViewController? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }

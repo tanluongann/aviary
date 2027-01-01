@@ -22,6 +22,7 @@ enum class AviaryIconKind {
     BACK, FORWARD, CLOSE, PLUS, SEND, STOP, SETTINGS, LOCK, KEY, DOWNLOAD, EXTERNAL,
     CHECK, ALERT, REFRESH, FILE, NOTE, MORE, WINDOW, TRASH, PALETTE, SUN, MOON, SEARCH,
     MIC, PAPERCLIP, PIN, PEOPLE, SIGN_OUT, DOT, CODE, LIST, EDIT, SIDEBAR, PLAY, PAUSE, SHARE,
+    CLOCK,
 }
 
 @Composable
@@ -233,6 +234,11 @@ fun AviaryIcon(
                 drawCircle(tint, radius = 1.7f * u, center = p(11.6f, 12.5f), style = Stroke(width = width))
                 line(5.8f, 7.2f, 10.2f, 4.3f, soft)
                 line(5.8f, 8.8f, 10.2f, 11.7f, soft)
+            }
+            AviaryIconKind.CLOCK -> {
+                drawCircle(tint, radius = 5.2f * u, center = p(8f, 8f), style = Stroke(width = width))
+                line(8f, 4.8f, 8f, 8f, soft)
+                line(8f, 8f, 10.4f, 9.6f, soft)
             }
         }
     }

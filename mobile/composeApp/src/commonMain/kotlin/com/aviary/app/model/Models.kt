@@ -50,6 +50,19 @@ data class Capabilities(
 )
 
 @Serializable
+data class Schedule(
+    val id: String,
+    val title: String = "",
+    val kind: String? = null,
+    val cadence: String? = null,
+    val nextAt: String? = null,
+    val lastAt: String? = null,
+    val enabled: Boolean? = null,
+    val sessionId: String? = null,
+    val target: String? = null,
+)
+
+@Serializable
 data class Runtime(
     val id: String,
     val kind: String = "",
@@ -62,6 +75,8 @@ data class Runtime(
     val readVia: String? = null,
     val primarySessionId: String? = null,
     val capabilities: Capabilities = Capabilities(),
+    /** absent when the harness cannot report schedules at all; an empty list means none */
+    val schedules: List<Schedule>? = null,
 )
 
 @Serializable
@@ -395,6 +410,12 @@ data class AudioPayload(
 
 @Serializable
 data class NoteUpdate(val title: String? = null, val tags: List<String>? = null)
+
+@Serializable
+data class SessionTitleBody(val title: String)
+
+@Serializable
+data class SessionTitleResponse(val title: String = "")
 
 @Serializable
 data class TagsRequest(val tags: List<String> = emptyList())

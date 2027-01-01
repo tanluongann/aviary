@@ -5,6 +5,7 @@ import platform.UIKit.UIView
 interface IosHostBridge {
     fun pickFiles(callback: (List<PickedFile>) -> Unit)
     fun shareFile(name: String, mime: String, bytes: ByteArray)
+    fun timeZoneName(): String
     fun createView(kind: String, bytes: ByteArray, mime: String?, html: String, onInput: (String) -> Unit): UIView?
 
     fun startDictation(

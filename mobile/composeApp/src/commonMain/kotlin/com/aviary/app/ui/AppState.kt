@@ -57,6 +57,7 @@ import com.aviary.app.domain.mergeMarks
 import com.aviary.app.domain.mergeTranscript
 import com.aviary.app.domain.newestStamp
 import com.aviary.app.domain.nowMillis
+import com.aviary.app.domain.noteScope
 import com.aviary.app.domain.pickSelection
 import com.aviary.app.domain.pruneMarks
 import com.aviary.app.domain.readKey
@@ -189,13 +190,12 @@ class AppState(val services: PlatformServices) {
         get() = selectedNoteId?.let { noteDetails[it] } ?: activeScopeKey?.let { details[it] }
 
     val activeScopeKey: String?
-        get() = if (selectedNoteId != null) {
-            "note:${selectedNoteId}"
-        } else {
+        get() {
+            selectedNoteId?.let { return noteScope(it) }
             val agent = selectedAgentId
             val runtime = selectedRuntimeId
             val session = selectedSessionId
-            if (agent != null && runtime != null && session != null) readKey(agent, runtime, session) else null
+            return if (agent != null && runtime != null && session != null) readKey(agent, runtime, session) else null
         }
 
     val activeAgent: Agent?
@@ -204,7 +204,7 @@ class AppState(val services: PlatformServices) {
     val activeIsNote: Boolean get() = selectedNoteId != null
 
     val activeKeyForServer: String
-        get() = selectedNoteId?.let { "note:$it" } ?: readKey(selectedAgentId ?: "", selectedRuntimeId ?: "", selectedSessionId ?: "")
+        get() = selectedNoteId?.let { noteScope(it) } ?: readKey(selectedAgentId ?: "", selectedRuntimeId ?: "", selectedSessionId ?: "")
 
     val hiddenAgents: Set<String> get() = preferences.hiddenAgents.orEmpty().toSet()
 
@@ -1644,6 +1644,7 @@ class AppState(val services: PlatformServices) {
             noteDetails = noteDetails + (noteId to current.copy(
                 title = updated.title,
                 tags = updated.tags,
+                closed = updated.closed,
                 updatedAt = updated.updatedAt ?: current.updatedAt,
             ))
         }
@@ -1651,8 +1652,70 @@ class AppState(val services: PlatformServices) {
             if (row.id == noteId) row.copy(
                 title = updated.title,
                 tags = updated.tags,
+                closed = updated.closed,
                 updatedAt = updated.updatedAt ?: row.updatedAt,
             ) else row
+        }
+    }
+
+    fun renameSession(
+        agentId: String,
+        runtimeId: String,
+        sessionId: String,
+        title: String,
+        onResult: (String?) -> Unit = {},
+    ) {
+        val cleaned = title.trim()
+        if (cleaned.length > 120) {
+            onResult("a session title can be at most 120 characters")
+            return
+        }
+        scope.launch {
+            try {
+                val saved = api.renameSession(agentId, sessionId, cleaned)
+                val runtimeKey = "$agentId/$runtimeId"
+                sessionsByRuntime = sessionsByRuntime + (runtimeKey to sessionsByRuntime[runtimeKey].orEmpty().map {
+                    if (it.id == sessionId) it.copy(title = saved) else it
+                })
+                val scopeKey = readKey(agentId, runtimeId, sessionId)
+                val current = details[scopeKey]
+                if (current != null) details = details + (scopeKey to current.copy(title = saved))
+                onResult(null)
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Throwable) {
+                val message = logError(cause)
+                errorBanner = "could not rename this chat — $message"
+                onResult(message)
+            }
+        }
+    }
+
+    fun renameCurrentSession(title: String, onResult: (String?) -> Unit = {}) {
+        if (activeIsNote) {
+            selectedNoteId?.let { renameNote(it, title, onResult) }
+            return
+        }
+        val agent = selectedAgentId ?: return
+        val runtime = selectedRuntimeId ?: return
+        val sessionId = selectedSessionId ?: return
+        renameSession(agent, runtime, sessionId, title, onResult)
+    }
+
+    fun setNoteClosed(noteId: String, closed: Boolean) {
+        scope.launch {
+            try {
+                val updated = api.setSelfSessionClosed(noteId, closed)
+                applyNoteMeta(noteId, updated)
+                if (closed && selectedNoteId == noteId) {
+                    selectedNoteId = null
+                    phoneTree = true
+                }
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Throwable) {
+                errorBanner = if (closed) "could not close the note — ${logError(cause)}" else "could not reopen the note — ${logError(cause)}"
+            }
         }
     }
 
@@ -1719,18 +1782,28 @@ class AppState(val services: PlatformServices) {
 
     fun isPinned(scopeKey: String): Boolean = preferences.pinnedSessions.orEmpty().contains(scopeKey)
 
-    fun togglePinCurrent() {
-        if (activeIsNote) return
-        val agent = selectedAgentId ?: return
-        val runtime = selectedRuntimeId ?: return
-        val sessionId = selectedSessionId ?: return
-        val scopeKey = com.aviary.app.domain.readKey(agent, runtime, sessionId)
+    fun togglePinnedScope(scopeKey: String) {
+        if (scopeKey.isBlank()) return
         savePrefs { prefs ->
             val next = prefs.pinnedSessions.orEmpty().toMutableList()
-            if (!next.remove(scopeKey)) next += scopeKey
-            prefs.copy(pinnedSessions = next)
+            if (!next.remove(scopeKey)) next.add(0, scopeKey)
+            prefs.copy(pinnedSessions = next.take(50))
         }
     }
+
+    fun togglePinCurrent() {
+        val scopeKey = if (activeIsNote) {
+            selectedNoteId?.let(::noteScope) ?: return
+        } else {
+            val agent = selectedAgentId ?: return
+            val runtime = selectedRuntimeId ?: return
+            val sessionId = selectedSessionId ?: return
+            readKey(agent, runtime, sessionId)
+        }
+        togglePinnedScope(scopeKey)
+    }
+
+    fun toggleNotePin(noteId: String) = togglePinnedScope(noteScope(noteId))
 
     fun setChatHue(scopeKey: String, hue: Int?) {
         if (scopeKey.isBlank()) return
@@ -1892,7 +1965,10 @@ class AppState(val services: PlatformServices) {
     }
 
     fun closeCurrentSession(closed: Boolean) {
-        if (activeIsNote) return
+        if (activeIsNote) {
+            selectedNoteId?.let { setNoteClosed(it, closed) }
+            return
+        }
         val agent = selectedAgentId ?: return
         val sessionId = selectedSessionId ?: return
         scope.launch {

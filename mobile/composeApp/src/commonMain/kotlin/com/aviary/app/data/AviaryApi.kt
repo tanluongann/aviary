@@ -28,6 +28,8 @@ import com.aviary.app.model.NoteUpdate
 import com.aviary.app.model.ReadMarks
 import com.aviary.app.model.ReadsBody
 import com.aviary.app.model.Session
+import com.aviary.app.model.SessionTitleBody
+import com.aviary.app.model.SessionTitleResponse
 import com.aviary.app.model.TagsRequest
 import com.aviary.app.model.TagsResponse
 import com.aviary.app.model.UploadTicket
@@ -331,6 +333,16 @@ class AviaryApi(
         return postUnit("/api/sessions/${percentEncode(sessionId)}/$action?agent=${percentEncode(agentId)}").status.isSuccess()
     }
 
+    /** Aviary's own title override for a session; an empty title restores the harness's own name. */
+    suspend fun renameSession(agentId: String, sessionId: String, title: String): String = jsonOf<SessionTitleResponse>(
+        request(
+            HttpMethod.Patch,
+            "/api/sessions/${percentEncode(sessionId)}/title?agent=${percentEncode(agentId)}",
+            AviaryJson.encodeToString(SessionTitleBody.serializer(), SessionTitleBody(title)),
+            timeoutMs = 15_000,
+        ),
+    ).title
+
     suspend fun decideApproval(approvalId: String, choice: String): Boolean {
         val body = AviaryJson.encodeToString(buildJsonObject { put("verdict", choice) })
         return postUnit("/api/approvals/${percentEncode(approvalId)}", body).status.isSuccess()
@@ -358,6 +370,11 @@ class AviaryApi(
 
     suspend fun getSelfArtifacts(id: String): List<Artifact> =
         get<ArtifactsResponse>("/api/self/sessions/${percentEncode(id)}/artifacts", 90_000).artifacts
+
+    suspend fun setSelfSessionClosed(id: String, closed: Boolean): Session {
+        val action = if (closed) "close" else "unclose"
+        return post("/api/self/sessions/${percentEncode(id)}/$action", null, 30_000)
+    }
 
     suspend fun updateNote(id: String, patch: NoteUpdate): Session = jsonOf(
         request(

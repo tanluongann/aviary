@@ -20,6 +20,7 @@ import com.aviary.app.domain.cleanTag
 import com.aviary.app.domain.cleanMarks
 import com.aviary.app.domain.composerState
 import com.aviary.app.domain.errorSignature
+import com.aviary.app.domain.formatNext
 import com.aviary.app.domain.formatTokens
 import com.aviary.app.domain.hasActiveProgress
 import com.aviary.app.domain.initialsOf
@@ -30,6 +31,7 @@ import com.aviary.app.domain.mergeMarks
 import com.aviary.app.domain.mergeTranscript
 import com.aviary.app.domain.newestStamp
 import com.aviary.app.domain.normaliseTags
+import com.aviary.app.domain.noteScope
 import com.aviary.app.domain.orderTranscript
 import com.aviary.app.domain.parseMarkdown
 import com.aviary.app.domain.pairToolCalls
@@ -79,6 +81,17 @@ private fun session(
 ).over()
 
 class DomainTest {
+    @Test
+    fun noteScopeAndScheduleNextMatchTheWebKeys() {
+        assertEquals("note:notes|n1", noteScope("n1"))
+        val now = IsoTime.parseMillis("2026-12-22T10:00:00.000Z")!!
+        assertEquals("due", formatNext("2026-12-22T09:59:00.000Z", now))
+        assertEquals("in 5m", formatNext("2026-12-22T10:05:00.000Z", now))
+        assertEquals("in 2h", formatNext("2026-12-22T12:00:00.000Z", now))
+        assertEquals("in 3d", formatNext("2026-12-25T10:00:00.000Z", now))
+        assertEquals("", formatNext(null, now))
+    }
+
     @Test
     fun isoTimeParsesAndNormalizesOffsets() {
         assertEquals("2026-12-22T10:00:00.000Z", IsoTime.stamp("2026-12-22T10:00:00Z"))

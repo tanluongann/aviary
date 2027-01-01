@@ -256,6 +256,48 @@ class AviaryApiTest {
     }
 
     @Test
+    fun renameSessionPatchesTheBridgeTitleOverride() = runTest {
+        var method: HttpMethod? = null
+        var path = ""
+        var queryAgent: String? = null
+        var body = ""
+        val engine = MockEngine { request ->
+            method = request.method
+            path = request.url.encodedPath
+            queryAgent = request.url.parameters["agent"]
+            body = request.body.toByteArray().decodeToString()
+            respond("""{"ok":true,"title":"Renamed chat"}""", HttpStatusCode.OK, jsonHeaders())
+        }
+        val api = AviaryApi("https://aviary.example.com", "avd_test", engine)
+        val saved = api.renameSession("fennel", "s1", "Renamed chat")
+        assertEquals(HttpMethod.Patch, method)
+        assertEquals("/api/sessions/s1/title", path)
+        assertEquals("fennel", queryAgent)
+        assertTrue(body.contains("\"title\":\"Renamed chat\""))
+        assertEquals("Renamed chat", saved)
+    }
+
+    @Test
+    fun selfSessionClosePostsAndDecodesTheNote() = runTest {
+        var method: HttpMethod? = null
+        var path = ""
+        val engine = MockEngine { request ->
+            method = request.method
+            path = request.url.encodedPath
+            respond(
+                """{"id":"n1","title":"note","closed":true,"items":[],"artifacts":[],"approvals":[],"createdAt":"2026-12-22T10:00:00.000Z","updatedAt":"2026-12-22T10:00:00.000Z","asOf":"2026-12-22T10:00:00.000Z"}""",
+                HttpStatusCode.OK,
+                jsonHeaders(),
+            )
+        }
+        val api = AviaryApi("https://aviary.example.com", "avd_test", engine)
+        val closed = api.setSelfSessionClosed("n1", true)
+        assertEquals(HttpMethod.Post, method)
+        assertEquals("/api/self/sessions/n1/close", path)
+        assertEquals(true, closed.closed)
+    }
+
+    @Test
     fun normalizeBridgeUrlAcceptsHttpsAndLocalHttpOnly() {
         assertEquals("https://aviary.example.com", com.aviary.app.data.normalizeBridgeUrl("aviary.example.com/"))
         assertEquals("https://aviary.example.com", com.aviary.app.data.normalizeBridgeUrl("https://aviary.example.com/path"))

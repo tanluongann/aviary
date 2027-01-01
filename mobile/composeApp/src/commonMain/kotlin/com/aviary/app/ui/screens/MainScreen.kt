@@ -48,6 +48,7 @@ import com.aviary.app.domain.formatAge
 import com.aviary.app.domain.isClosedSession
 import com.aviary.app.domain.needsAttention
 import com.aviary.app.domain.nowMillis
+import com.aviary.app.domain.noteScope
 import com.aviary.app.domain.railSessions
 import com.aviary.app.domain.sessionStatusOf
 import com.aviary.app.domain.sortSessions
@@ -160,6 +161,7 @@ private fun RailPane(state: AppState, modifier: Modifier = Modifier) {
     val visibleAgents = state.agents.filter { it.id !in state.hiddenAgents }
     var query by remember { mutableStateOf("") }
     var tagFilter by remember { mutableStateOf<String?>(null) }
+    var showClosedNotes by remember { mutableStateOf(false) }
     val q = query.trim().lowercase()
     val allTags = remember(state.agents, state.sessionsByRuntime, state.notes) {
         val seen = LinkedHashMap<String, String>()
@@ -205,6 +207,25 @@ private fun RailPane(state: AppState, modifier: Modifier = Modifier) {
             note.preview.orEmpty(),
             note.tags.orEmpty().joinToString(" "),
         ).joinToString(" ").lowercase().contains(q)
+    }
+    val pinnedEntries = buildList {
+        for (scope in state.preferences.pinnedSessions.orEmpty()) {
+            if (scope.startsWith("note:notes|")) {
+                val noteId = scope.substringAfter('|')
+                val note = state.notes.firstOrNull { it.id == noteId } ?: continue
+                if (isClosedSession(note) || state.isHiddenSession("note:notes", note)) continue
+                add(PinnedEntry(scope, null, null, note))
+            } else {
+                val runtimeKey = scope.substringBefore('|')
+                val sessionId = scope.substringAfter('|', "")
+                val agentId = runtimeKey.substringBefore('/')
+                val runtimeId = runtimeKey.substringAfter('/', "")
+                val agent = visibleAgents.firstOrNull { it.id == agentId } ?: continue
+                val session = state.sessionsByRuntime[runtimeKey].orEmpty().firstOrNull { it.id == sessionId } ?: continue
+                if (isClosedSession(session) || state.isHiddenSession(runtimeKey, session)) continue
+                add(PinnedEntry(scope, agent, runtimeId, session))
+            }
+        }
     }
     Column(modifier.background(colors.surface1)) {
         Row(
@@ -263,6 +284,11 @@ private fun RailPane(state: AppState, modifier: Modifier = Modifier) {
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 12.dp),
         ) {
+            if (pinnedEntries.isNotEmpty()) {
+                item(key = "pinned-shelf") {
+                    PinnedShelf(state, pinnedEntries, now)
+                }
+            }
             if (state.notesAvailable) {
                 item(key = "notes-header") {
                     Row(
@@ -281,6 +307,17 @@ private fun RailPane(state: AppState, modifier: Modifier = Modifier) {
                 val visibleNotes = state.notes
                     .filterNot { state.isHiddenSession("note:notes", it) }
                     .filter(::noteMatch)
+                val openNotes = visibleNotes
+                    .filterNot { isClosedSession(it) }
+                    .sortedWith { a, b ->
+                        val ap = state.isPinned(noteScope(a.id))
+                        val bp = state.isPinned(noteScope(b.id))
+                        if (ap != bp) return@sortedWith if (ap) -1 else 1
+                        (b.updatedAt ?: b.createdAt).compareTo(a.updatedAt ?: a.createdAt)
+                    }
+                val closedNotes = visibleNotes
+                    .filter { isClosedSession(it) }
+                    .sortedByDescending { it.updatedAt ?: it.createdAt }
                 if (visibleNotes.isEmpty() && q.isEmpty() && tagFilter == null) {
                     item(key = "notes-empty") {
                         Text(
@@ -290,8 +327,42 @@ private fun RailPane(state: AppState, modifier: Modifier = Modifier) {
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
                         )
                     }
-                } else if (visibleNotes.isNotEmpty()) {
-                    items(visibleNotes, key = { "note-${it.id}" }) { note ->
+                } else if (openNotes.isEmpty()) {
+                    item(key = "notes-empty") {
+                        Text(
+                            "no open notes",
+                            style = typography.meta,
+                            color = colors.textFaint,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                        )
+                    }
+                } else {
+                    items(openNotes, key = { "note-${it.id}" }) { note ->
+                        NoteRow(state, note)
+                    }
+                }
+                if (closedNotes.isNotEmpty()) {
+                    item(key = "notes-closed-toggle") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showClosedNotes = !showClosedNotes }
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                "closed (${closedNotes.size})",
+                                style = typography.meta,
+                                color = if (showClosedNotes) colors.text else colors.textMuted,
+                                modifier = Modifier.weight(1f),
+                            )
+                            AviaryIcon(if (showClosedNotes) AviaryIconKind.BACK else AviaryIconKind.FORWARD, size = 11.dp, tint = colors.textFaint)
+                        }
+                    }
+                }
+                if (showClosedNotes && closedNotes.isNotEmpty()) {
+                    items(closedNotes, key = { "note-${it.id}" }) { note ->
                         NoteRow(state, note)
                     }
                 }
@@ -379,6 +450,11 @@ private fun NoteRow(state: AppState, note: com.aviary.app.model.Session) {
     val colors = LocalAviaryColors.current
     val typography = LocalAviaryTypography.current
     val selected = state.selectedNoteId == note.id && !state.phoneTree
+    val scope = noteScope(note.id)
+    val closed = isClosedSession(note)
+    val sensitive = if (state.preferences.privacyMode != "public") {
+        sensitiveLabel(scope, note.tags, state.preferences.sessionSensitivity)
+    } else null
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -397,25 +473,112 @@ private fun NoteRow(state: AppState, note: com.aviary.app.model.Session) {
             AviaryIcon(AviaryIconKind.NOTE, size = 15.dp, tint = colors.textMuted)
         }
         Column(Modifier.weight(1f)) {
-            Text(
-                state.noteSummaryTitle(note),
-                style = typography.body,
-                color = colors.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val preview = note.preview?.takeIf { it.isNotBlank() }
-            Text(
-                preview ?: "note to self",
-                style = typography.meta,
-                color = colors.textFaint,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(
+                    state.noteSummaryTitle(note),
+                    style = typography.body,
+                    color = if (closed) colors.textMuted else colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (state.isPinned(scope)) AviaryIcon(AviaryIconKind.PIN, size = 11.dp, tint = colors.textFaint)
+                if (closed) Text("closed", style = typography.meta, color = colors.textFaint)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                val preview = note.preview?.takeIf { it.isNotBlank() }
+                Text(
+                    preview ?: "note to self",
+                    style = typography.meta,
+                    color = colors.textFaint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (sensitive != null) {
+                    AviaryIcon(AviaryIconKind.LOCK, size = 10.dp, tint = colors.privateTint)
+                    Text(sensitive, style = typography.meta, color = colors.privateTint, maxLines = 1)
+                }
+            }
         }
         shortTime(note.updatedAt ?: note.createdAt).takeIf { it.isNotEmpty() }?.let {
             Text(it, style = typography.meta, color = colors.textFaint)
         }
+    }
+}
+
+private data class PinnedEntry(
+    val scope: String,
+    val agent: com.aviary.app.model.Agent?,
+    val runtimeId: String?,
+    val session: com.aviary.app.model.Session,
+)
+
+@Composable
+private fun PinnedShelf(state: AppState, entries: List<PinnedEntry>, now: Long) {
+    val colors = LocalAviaryColors.current
+    val typography = LocalAviaryTypography.current
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            AviaryIcon(AviaryIconKind.PIN, size = 11.dp, tint = colors.textFaint)
+            Text("pinned", style = typography.meta.copy(fontWeight = FontWeight.Medium), color = colors.textFaint)
+        }
+        for (entry in entries) {
+            val note = entry.agent == null
+            val selected = if (note) {
+                state.selectedNoteId == entry.session.id && !state.phoneTree
+            } else {
+                state.selectedNoteId == null && state.selectedAgentId == entry.agent?.id &&
+                    state.selectedSessionId == entry.session.id && !state.phoneTree
+            }
+            val title = if (note) state.noteSummaryTitle(entry.session) else displayTitle(entry.session.title)
+            val subtitle = if (note) "note to self" else (entry.agent?.name?.ifBlank { entry.agent.id } ?: "agent")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (selected) colors.fillSelected else Color.Transparent)
+                    .clickable {
+                        if (note) {
+                            state.selectNote(entry.session.id)
+                        } else {
+                            entry.agent?.let { agent -> state.selectSession(agent.id, entry.runtimeId.orEmpty(), entry.session.id) }
+                        }
+                    }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (entry.agent != null) {
+                    AgentAvatar(entry.agent, size = 26.dp)
+                } else {
+                    Box(
+                        modifier = Modifier.size(26.dp).clip(CircleShape).background(colors.surface2),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AviaryIcon(AviaryIconKind.NOTE, size = 13.dp, tint = colors.textMuted)
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = typography.body, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(subtitle, style = typography.meta, color = colors.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                AviaryIconButton(
+                    AviaryIconKind.PIN,
+                    "unpin $title",
+                    { state.togglePinnedScope(entry.scope) },
+                    size = 28.dp,
+                    iconSize = 12.dp,
+                    tint = colors.textMuted,
+                )
+            }
+        }
+        Box(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp).height(1.dp).background(colors.border))
     }
 }
 

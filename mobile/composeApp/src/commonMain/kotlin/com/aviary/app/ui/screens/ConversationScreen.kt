@@ -80,6 +80,7 @@ import com.aviary.app.ui.components.EmptyState
 import com.aviary.app.ui.components.HtmlArtifactView
 import com.aviary.app.ui.components.MarkdownText
 import com.aviary.app.ui.components.RenameDialog
+import com.aviary.app.ui.components.SessionSchedules
 import com.aviary.app.ui.components.StatusText
 import com.aviary.app.ui.components.TagEditorDialog
 import com.aviary.app.ui.components.Tag
@@ -131,6 +132,9 @@ fun ConversationScreen(state: AppState, wide: Boolean, onBack: (() -> Unit)?) {
     val now = remember(session.items, session.status, session.updatedAt) { nowMillis() }
     val status = sessionStatusOf(session, now)
     val entries = remember(session.items) { buildEntries(session.items) }
+    val schedules = if (isNote) emptyList() else (agent?.runtimes ?: emptyList()).flatMap { runtime ->
+        runtime.schedules.orEmpty().filter { it.sessionId == session.id }
+    }
     val listState = rememberLazyListState()
     var menuOpen by remember { mutableStateOf(false) }
     var renameOpen by remember { mutableStateOf(false) }
@@ -227,14 +231,14 @@ fun ConversationScreen(state: AppState, wide: Boolean, onBack: (() -> Unit)?) {
                             state.refreshSelected()
                         },
                     )
+                    DropdownMenuItem(
+                        text = { Text(if (isNote) "rename note" else "rename chat", style = typography.body, color = colors.text) },
+                        onClick = {
+                            menuOpen = false
+                            renameOpen = true
+                        },
+                    )
                     if (isNote) {
-                        DropdownMenuItem(
-                            text = { Text("rename note", style = typography.body, color = colors.text) },
-                            onClick = {
-                                menuOpen = false
-                                renameOpen = true
-                            },
-                        )
                         DropdownMenuItem(
                             text = { Text("edit tags", style = typography.body, color = colors.text) },
                             onClick = {
@@ -250,22 +254,40 @@ fun ConversationScreen(state: AppState, wide: Boolean, onBack: (() -> Unit)?) {
                             colorOpen = true
                         },
                     )
-                    if (!isNote) {
-                        DropdownMenuItem(
-                            text = { Text(if (state.isPinned(activeKey)) "unpin chat" else "pin chat", style = typography.body, color = colors.text) },
-                            onClick = {
-                                menuOpen = false
-                                state.togglePinCurrent()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (session.closed == true) "reopen chat" else "close chat", style = typography.body, color = colors.text) },
-                            onClick = {
-                                menuOpen = false
-                                state.closeCurrentSession(session.closed != true)
-                            },
-                        )
-                    }
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (state.isPinned(activeKey)) {
+                                    if (isNote) "unpin note" else "unpin chat"
+                                } else {
+                                    if (isNote) "pin note" else "pin chat"
+                                },
+                                style = typography.body,
+                                color = colors.text,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            state.togglePinCurrent()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (session.closed == true) {
+                                    if (isNote) "reopen note" else "reopen chat"
+                                } else {
+                                    if (isNote) "close note" else "close chat"
+                                },
+                                style = typography.body,
+                                color = colors.text,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            state.closeCurrentSession(session.closed != true)
+                        },
+                    )
                     if (session.artifacts.isNotEmpty() || state.contentTabs.isNotEmpty()) {
                         DropdownMenuItem(
                             text = { Text("files and artifacts", style = typography.body, color = colors.text) },
@@ -302,6 +324,11 @@ fun ConversationScreen(state: AppState, wide: Boolean, onBack: (() -> Unit)?) {
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
+            if (schedules.isNotEmpty()) {
+                item(key = "session-schedules") {
+                    SessionSchedules(schedules, now)
+                }
+            }
             if (session.hasMore == true && !isNote) {
                 item(key = "earlier") {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -508,15 +535,19 @@ fun ConversationScreen(state: AppState, wide: Boolean, onBack: (() -> Unit)?) {
 
     if (state.activeArtifacts != null) ArtifactDialog(state)
 
-    if (isNote && renameOpen) {
+    if (renameOpen) {
         RenameDialog(
-            title = "rename note",
+            title = if (isNote) "rename note" else "rename chat",
             initial = session.title,
-            placeholder = "Note title",
-            hint = "Leave it empty to use the first line as the title.",
+            placeholder = if (isNote) "Note title" else "Chat title",
+            hint = if (isNote) "Leave it empty to use the first line as the title." else "Leave it empty to use the harness's own title.",
             onDismiss = { renameOpen = false },
             onSave = { title ->
-                state.renameNote(session.id, title) { error -> if (error == null) renameOpen = false }
+                if (isNote) {
+                    state.renameNote(session.id, title) { error -> if (error == null) renameOpen = false }
+                } else {
+                    state.renameCurrentSession(title) { error -> if (error == null) renameOpen = false }
+                }
             },
         )
     }

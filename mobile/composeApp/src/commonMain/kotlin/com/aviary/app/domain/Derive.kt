@@ -12,6 +12,12 @@ import com.aviary.app.model.SessionItem
 import com.aviary.app.model.TaskProgress
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToLong
+
+const val NOTE_RUNTIME_KEY = "note:notes"
+
+/** The scope key a note shares with the web/Mac client for pins, colour, tabs and sensitivity. */
+fun noteScope(noteId: String): String = "$NOTE_RUNTIME_KEY|$noteId"
 
 const val TURN_TAIL_GRACE_MS = 15_000L
 const val LOCAL_LINE_LIFETIME_MS = 10 * 60_000L
@@ -145,6 +151,21 @@ fun formatAge(asOf: String, nowMs: Long = nowMillis()): String {
         sec < 2_592_000 -> "${(sec / 604_800.0).toLong()}w ago"
         sec < 31_536_000 -> "${(sec / 2_592_000.0).toLong()}mo ago"
         else -> "${(sec / 31_536_000.0).toLong()}y ago"
+    }
+}
+
+/** A schedule's next occurrence as a short wait: "in 5m", "in 3h", or "due" once past. */
+fun formatNext(at: String?, nowMs: Long = nowMillis()): String {
+    val whenMs = IsoTime.parseMillis(at) ?: return ""
+    val ms = whenMs - nowMs
+    if (ms <= 0) return "due"
+    val sec = max(1.0, (ms / 1000.0).roundToLong().toDouble())
+    return when {
+        sec < 60 -> "in ${sec.toLong()}s"
+        sec < 3600 -> "in ${(sec / 60.0).roundToLong()}m"
+        sec < 86_400 -> "in ${(sec / 3600.0).roundToLong()}h"
+        sec < 604_800 -> "in ${(sec / 86_400.0).roundToLong()}d"
+        else -> "in ${(sec / 604_800.0).roundToLong()}w"
     }
 }
 
