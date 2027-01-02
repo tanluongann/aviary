@@ -31,10 +31,19 @@ The mobile clients live in `mobile/`:
 - **External links and admin console.** Links outside the bridge origin, and `/admin` / `/downloads.html`
   new-window links, open in the system browser; same-origin app links stay in the WebView. OIDC sign-in
   redirects from `/api/auth/login` are allowed inside the WebView until the bridge origin returns.
-- **Voice.** `getUserMedia` audio requests trigger the `RECORD_AUDIO` runtime permission and are granted
-  only to the bridge origin; voice notes use MediaRecorder through the web client. Chrome's
-  Web Speech dictation service is not available in Android System WebView, so transcript dictation falls
-  back to the web client's voice-note path unless the browser provides recognition.
+- **Voice and audio modes.** A native audio bridge (`AudioBridge` + `AviaryAudioService`) backs
+  `window.aviaryDesktop.speech` for the web client, so all audio modes work without WebView's missing
+  Web Speech / unreliable MediaRecorder path:
+  - **voice** records a 16 kHz mono WAV with `AudioRecord`;
+  - **transcript** uses the platform `SpeechRecognizer` with live partials;
+  - **both** records the WAV and transcribes it with the recognizer's file audio source on Android 13+
+    (older devices keep the voice note);
+  - **voice call** runs continuous recognition, streams bridge ElevenLabs PCM into `AudioTrack`, and
+    monitors an echo-cancelled `AudioRecord` for barge-in while replying. The call bar, pulsing toggle,
+    captions and stop/interrupt behaviour are the deployed web UI.
+  A foreground service (`foregroundServiceType="microphone|mediaPlayback"`, notification with End)
+  keeps calls and recordings alive when the app is backgrounded; `RECORD_AUDIO` is requested natively.
+  Pushes into the web client use the same `capture_*` / `call_*` events as the macOS speech contract.
 - **Bridge address.** The default origin comes from `-PaviaryHost` / `AVIARY_DOMAIN`. If a load fails,
   a native screen lets the person correct the address and retry; the value is remembered. Debug builds
   allow plain HTTP for localhost/127.0.0.1/10.0.2.2; release builds are HTTPS-only.
