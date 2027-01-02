@@ -1,29 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="240" height="64" viewBox="0 0 240 64" fill="none">
-  <defs>
-    <mask id="bird">
-      <rect width="32" height="32" fill="black" />
-      <g fill="white">
-        <rect x="6.2" y="5.6" width="19.6" height="20.8" rx="4.6" />
-        <path d="M17.2 6.4C17.6 4.8 18.4 3.8 19.6 3.2" stroke="white" stroke-width="2.8" stroke-linecap="round" />
-        <path d="M8.6 17.8 4.6 19.6" stroke="white" stroke-width="3.4" stroke-linecap="round" />
-        <path d="M23.4 17.8 27.4 19.6" stroke="white" stroke-width="3.4" stroke-linecap="round" />
-        <path d="M12.9 25 12.5 28" stroke="white" stroke-width="3" stroke-linecap="round" />
-        <path d="M12.5 28 10.9 28.9" stroke="white" stroke-width="2.4" stroke-linecap="round" />
-        <path d="M12.5 28 14.1 28.9" stroke="white" stroke-width="2.4" stroke-linecap="round" />
-        <path d="M19.1 25 19.5 28" stroke="white" stroke-width="3" stroke-linecap="round" />
-        <path d="M19.5 28 17.9 28.9" stroke="white" stroke-width="2.4" stroke-linecap="round" />
-        <path d="M19.5 28 21.1 28.9" stroke="white" stroke-width="2.4" stroke-linecap="round" />
-      </g>
-      <g fill="black">
-        <rect x="17.3" y="9.8" width="6.6" height="5.4" rx="1.9" transform="rotate(8 20.6 12.5)" />
-        <path d="M17.5 10.9 6.4 7.8" stroke="black" stroke-width="1.9" stroke-linecap="round" />
-        <path d="M23.8 12.65 26.5 13.4" stroke="black" stroke-width="1.9" stroke-linecap="round" />
-      </g>
-      <rect x="6" y="20.8" width="20" height="2.2" fill="black" />
-    </mask>
-  </defs>
-  <g transform="translate(4 8) scale(1.5)">
-    <rect width="32" height="32" fill="#8fe3b8" mask="url(#bird)" />
-  </g>
-  <text x="60" y="40" fill="#e8e8e8" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="26" font-weight="600" letter-spacing="-0.02em">aviary</text>
+  <svg x="4" y="11" width="58" height="41" viewBox="50 88 464 328">
+    <defs>
+      <linearGradient id="logo-v-left" gradientUnits="userSpaceOnUse" x1="70" y1="105" x2="300" y2="395">
+        <stop offset="0" stop-color="#eb8254"/>
+        <stop offset="1" stop-color="#e17749"/>
+      </linearGradient>
+      <linearGradient id="logo-v-right" gradientUnits="userSpaceOnUse" x1="495" y1="108" x2="380" y2="255">
+        <stop offset="0" stop-color="#d29452"/>
+        <stop offset="1" stop-color="#cb8a4a"/>
+      </linearGradient>
+      <linearGradient id="logo-v-fold" gradientUnits="userSpaceOnUse" x1="375" y1="262" x2="280" y2="402">
+        <stop offset="0" stop-color="#f0a169"/>
+        <stop offset="1" stop-color="#f2b781"/>
+      </linearGradient>
+    </defs>
+    <path d="M58 97 C140.7 103.7 223.9 133.3 291 184 L393 260 L295 405 Z" fill="url(#logo-v-left)"/>
+    <path d="M294.5 183.5 C351 138.8 424 97.7 503 97 L393 260 Z" fill="url(#logo-v-right)"/>
+    <path d="M393 260 C346.4 287.7 285 305 260 356 C271.1 372.8 283.7 388.4 295 405 Z" fill="url(#logo-v-fold)"/>
+  </svg>
+  <text x="72" y="40" fill="#e8e8e8" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="26" font-weight="600" letter-spacing="-0.02em">aviary</text>
 </svg>
