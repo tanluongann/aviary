@@ -64,11 +64,12 @@ contrasty with the backgrounds"*), then reduced to one rule: **every edge is the
 (`color-mix(in oklab, var(--accent) var(--border-luminosity), transparent)`), so no border can read
 louder than another. The tree's active thread is a *state*, not an edge, and keeps its own token.
 
-**Colour carries three intent meanings and no more.** mint = live / writable / the thing you send;
-amber = it wants a human; rose = late or broken. One **structural blue** marks the `main`/`nightly` lane
-labels (rail, header, agent page) — a lane fact, deliberately distinct from the mint that says a session
-is writable. Neutrals do all the rest. No gradients, no glass, no one-sided accent bars, no kickers
-above headings, no unicode glyphs standing in for icons.
+**Colour carries three intent meanings and no more.** sunset coral = live / writable / the thing you
+send and unread; mint stays the running/thinking and agent-category status colour; amber = it wants a
+human; rose = late or broken. One **structural blue** marks the `main`/`nightly` lane labels (rail,
+header, agent page) — a lane fact, deliberately distinct from the sunset accent that says a session is
+writable. Neutrals do all the rest. No gradients, no glass, no one-sided accent bars, no kickers above
+headings, no unicode glyphs standing in for icons.
 
 ## Tokens are the theme (`src/tokens.css`)
 
@@ -81,9 +82,11 @@ The only file allowed to contain a colour literal. Components ask for semantic n
   underneath, so one token is a hover on the rail, in a menu and on a button
 - lines `--border` (the only edge), `--border-strong` (focus), `--border-luminosity` (the one knob)
 - text `--text`, `--text-muted`, `--text-faint`, `--text-accent`
-- intent `--accent`, `--warn`, `--danger` plus their `*-ink` for text on fills — there is no fourth hue
-- tints derived with `color-mix()`: `--tint-accent`, `--tint-warn`, `--tint-danger` — a theme change
-  propagates without editing a component
+- intent `--accent` (default: the V mark's `--sunset-hue` 44), `--warn`, `--danger` plus their `*-ink`
+  for text on fills; `--text-unread`, `--unread-dot` and `--tint-unread` pin unread to that sunset hue
+  even when the accent is recoloured, while the fixed status hues stay put
+- tints derived with `color-mix()`: `--tint-accent`, `--tint-warn`, `--tint-danger`, `--tint-unread` — a
+  theme change propagates without editing a component
 - space on a 4 px rhythm (`--space-1..6`), radii (`--radius-sm|md|lg|xl|pill`), a type scale with no
   in-between sizes (`--text-xs..xl`), `--head-h`, `--composer-min`, `--focus-ring`, `--shadow-pop`, `--tap`
 
@@ -130,19 +133,20 @@ harness archive — the transcript is untouched and unclosing returns the row. O
 meaning each:
 
 - a chat that moved carries a **heavier title** (600) and a mark at the end of its meta line: the
-  number of new messages in a small mint pill (`99+` at most), or a **point** when the chat changed
-  without a new message — a failed turn, work in progress. A number is a claim about messages; the
-  point says only that something happened;
+  number of new messages in a small sunset-coral pill (`99+` at most), or a **point** when the chat
+  changed without a new message — a failed turn, work in progress. A number is a claim about messages;
+  the point says only that something happened;
 - an agent's row shows the **total** for its open chats, in the badge slot. A decision that waits keeps
   its own amber pill beside it: two numbers with two meanings, never folded into one figure that would
   need explaining;
 - the surfaces outside the window — the tab title (`(3) Aviary`), the installed app's icon, the Mac
   dock — show the total for the rail.
 
-Mint is the colour of what is new, the one the `new session` word already uses; it takes nothing from
-amber or rose. The pill is 16 px, the meta line's own height, so an unread row is exactly as tall as
-any other. A screen reader hears the count itself, not the capped pill. The open chat, in a window in
-front, is never marked: it is being read.
+Sunset coral is the colour of what is new, matching the app icon and the default accent; it takes
+nothing from the fixed status colours (mint thinking, amber waiting, rose danger). The pill is 16 px,
+the meta line's own height, so an unread row is exactly as tall as any other. A screen reader hears
+the count itself, not the capped pill. The open chat, in a window in front, is never marked: it is
+being read.
 
 **Selection belongs to the session, never to the group that contains it.** An agent row is a
 disclosure: it opens, it does not select. The operator, 2026-12-04: *"nested selection highlight is not

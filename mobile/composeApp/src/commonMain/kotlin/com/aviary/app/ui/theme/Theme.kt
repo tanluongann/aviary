@@ -1,6 +1,7 @@
-// Aviary's design tokens in Compose (DESIGN.md / src/tokens.css): graphite surfaces, three semantic
-// hues (mint live, amber waiting, rose danger) and a magenta private tint. Neutral surfaces are the
-// measured web palette; accent/status colours are generated from OKLCH so a chosen hue stays legible.
+// Aviary's design tokens in Compose (DESIGN.md / src/tokens.css): graphite surfaces, sunset coral for
+// the default accent and unread marks, fixed status hues (mint thinking/presence, cyan working, amber
+// waiting, rose danger) and a magenta private tint. Neutral surfaces are the measured web palette;
+// accent/status colours are generated from OKLCH so a chosen hue stays legible.
 
 package com.aviary.app.ui.theme
 
@@ -41,6 +42,8 @@ data class AviaryColors(
     val textThinking: Color,
     val textNew: Color,
     val newDot: Color,
+    val unreadText: Color,
+    val unreadDot: Color,
     val textWorking: Color,
     val textLane: Color,
     val privateTint: Color,
@@ -55,6 +58,7 @@ data class AviaryColors(
     val tintWarn: Color,
     val tintWorking: Color,
     val tintNew: Color,
+    val tintUnread: Color,
 )
 
 fun oklchToColor(lightness: Double, chroma: Double, hueDegrees: Double): Color {
@@ -78,8 +82,10 @@ fun oklchToColor(lightness: Double, chroma: Double, hueDegrees: Double): Color {
     return Color(gamma(r), gamma(g), gamma(bl), 1f)
 }
 
+private const val SUNSET_HUE = 44.0
+
 fun aviaryColors(dark: Boolean, accentHue: Int? = null): AviaryColors {
-    val hue = (accentHue ?: 165).mod(360).toDouble()
+    val hue = (accentHue ?: SUNSET_HUE.toInt()).mod(360).toDouble()
     return if (dark) {
         val surface0 = Color(0xFF161616)
         val surface1 = Color(0xFF202020)
@@ -89,6 +95,8 @@ fun aviaryColors(dark: Boolean, accentHue: Int? = null): AviaryColors {
         val accent = oklchToColor(0.86, 0.12, hue)
         val thinking = oklchToColor(0.86, 0.10, 165.0)
         val newDot = oklchToColor(0.86, 0.12, 165.0)
+        val unreadDot = oklchToColor(0.86, 0.12, SUNSET_HUE)
+        val unreadText = oklchToColor(0.86, 0.10, SUNSET_HUE)
         val working = Color(0xFF89CFE4)
         val privateTint = oklchToColor(0.78, 0.17, 315.0)
         val warn = Color(0xFFFF9A52)
@@ -108,6 +116,8 @@ fun aviaryColors(dark: Boolean, accentHue: Int? = null): AviaryColors {
             textThinking = thinking,
             textNew = thinking,
             newDot = newDot,
+            unreadText = unreadText,
+            unreadDot = unreadDot,
             textWorking = working,
             textLane = Color(0xFF8AB4F8),
             privateTint = privateTint,
@@ -122,6 +132,7 @@ fun aviaryColors(dark: Boolean, accentHue: Int? = null): AviaryColors {
             tintWarn = mix(surface1, warn, 0.12f),
             tintWorking = mix(surface1, working, 0.12f),
             tintNew = mix(surface1, newDot, 0.10f),
+            tintUnread = mix(surface1, unreadDot, 0.10f),
         )
     } else {
         val surface0 = Color(0xFFF8F8F8)
@@ -132,6 +143,8 @@ fun aviaryColors(dark: Boolean, accentHue: Int? = null): AviaryColors {
         val accent = oklchToColor(0.52, 0.12, hue)
         val thinking = oklchToColor(0.42, 0.11, 165.0)
         val newDot = oklchToColor(0.52, 0.12, 165.0)
+        val unreadDot = oklchToColor(0.52, 0.12, SUNSET_HUE)
+        val unreadText = oklchToColor(0.42, 0.11, SUNSET_HUE)
         val working = Color(0xFF14657B)
         val privateTint = oklchToColor(0.50, 0.19, 315.0)
         val warn = Color(0xFF7A4E00)
@@ -151,6 +164,8 @@ fun aviaryColors(dark: Boolean, accentHue: Int? = null): AviaryColors {
             textThinking = thinking,
             textNew = thinking,
             newDot = newDot,
+            unreadText = unreadText,
+            unreadDot = unreadDot,
             textWorking = working,
             textLane = Color(0xFF1A56B0),
             privateTint = privateTint,
@@ -165,6 +180,7 @@ fun aviaryColors(dark: Boolean, accentHue: Int? = null): AviaryColors {
             tintWarn = mix(surface1, warn, 0.12f),
             tintWorking = mix(surface1, working, 0.12f),
             tintNew = mix(surface1, newDot, 0.10f),
+            tintUnread = mix(surface1, unreadDot, 0.10f),
         )
     }
 }

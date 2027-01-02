@@ -769,7 +769,7 @@ export function AgentTree({
                   </span>
                 </span>
                 <span className="row-end">
-                  {/* two numbers with one meaning each: what is new (mint), and what waits on the human (amber) */}
+                  {/* two numbers with one meaning each: what is new (sunset), and what waits on the human (amber) */}
                   <UnreadMark unread={fresh} testId={`unread-${agent.id}`} />
                   {count > 0 && (
                     <span className="badge" data-testid={`attention-${agent.id}`} title={`${count} needing attention`}>

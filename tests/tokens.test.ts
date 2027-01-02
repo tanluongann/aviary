@@ -28,8 +28,9 @@ describe("theme tokens", () => {
       "--text", "--text-muted", "--text-faint",
       "--accent", "--warn", "--danger", "--text-working", "--private",
       "--text-thinking", "--text-new", "--new-dot", "--text-focusing",
+      "--text-unread", "--unread-dot",
       "--tint-accent", "--tint-warn", "--tint-danger", "--tint-working",
-      "--tint-thinking", "--tint-new", "--tint-focusing",
+      "--tint-thinking", "--tint-new", "--tint-unread", "--tint-focusing",
       "--tint-agent", "--tint-human",
       "--space-1", "--space-6", "--radius-md", "--text-md", "--text-xl",
       "--focus-ring", "--shadow-pop", "--tap",
@@ -135,18 +136,32 @@ describe("theme tokens", () => {
     expect(css).toMatch(/\.overdue\s*\{\s*color:\s*var\(--danger\);\s*\}/);
   });
 
-  it("marks a chat with something new: a heavier title, a mint count or point, and the decision count as its own pill", () => {
+  it("marks a chat with something new: a heavier title, a sunset count or point, and the decision count as its own pill", () => {
     // the same reason as above: jsdom applies no cascade, so these are read from the stylesheet
     const css = readFileSync(join(ROOT, "styles.css"), "utf8");
     expect(css).toMatch(/\.row-title\.is-unread,\s*\.agent-session-title\.is-unread\s*\{\s*font-weight:\s*600;\s*\}/);
     // the mark takes the meta line's second column, and only on a row that has one
     expect(css).toMatch(/\.row-body\.has-unread \.row-sub\s*\{\s*grid-column:\s*1 \/ 2;\s*\}/);
-    expect(css).toMatch(/\.unread\s*\{[^}]*border-radius:\s*var\(--radius-pill\);[^}]*background:\s*var\(--tint-new\);[^}]*color:\s*var\(--text-new\);/);
+    expect(css).toMatch(/\.unread\s*\{[^}]*border-radius:\s*var\(--radius-pill\);[^}]*background:\s*var\(--tint-unread\);[^}]*color:\s*var\(--text-unread\);/);
     // the pill is the meta line's own height, so an unread row is as tall as any other
     expect(css).toMatch(/\.unread-count\s*\{[^}]*height:\s*16px;/);
-    expect(css).toMatch(/\.unread-dot\s*\{[^}]*background:\s*var\(--new-dot\);/);
-    // two numbers on an agent row read as one pair: new (mint) beside waiting (amber)
+    expect(css).toMatch(/\.unread-dot\s*\{[^}]*background:\s*var\(--unread-dot\);/);
+    // two numbers on an agent row read as one pair: new (sunset) beside waiting (amber)
     expect(css).toMatch(/\.badge\s*\{[^}]*border-radius:\s*var\(--radius-pill\);[^}]*background:\s*var\(--tint-warn\);/);
+  });
+
+  it("uses the V mark's sunset hue for the default accent without touching fixed status colours", () => {
+    const tokens = readFileSync(join(ROOT, "tokens.css"), "utf8");
+    expect(tokens).toMatch(/--sunset-hue:\s*44;/);
+    expect(tokens).toMatch(/--accent:\s*oklch\(0\.86 0\.12 var\(--accent-hue, var\(--sunset-hue\)\)\);/);
+    expect(tokens).toMatch(/--text-unread:\s*oklch\(0\.86 0\.1 var\(--sunset-hue\)\);/);
+    expect(tokens).toMatch(/--unread-dot:\s*oklch\(0\.86 0\.12 var\(--sunset-hue\)\);/);
+    // fixed status meanings stay mint/cyan/amber/rose
+    expect(tokens).toMatch(/--text-thinking:\s*oklch\(0\.86 0\.1 165\);/);
+    expect(tokens).toMatch(/--text-new:\s*oklch\(0\.86 0\.1 165\);/);
+    expect(tokens).toMatch(/--text-working:\s*#89cfe4;/);
+    expect(tokens).toMatch(/--warn:\s*#ff9a52;/);
+    expect(tokens).toMatch(/--danger:\s*#ff9494;/);
   });
 
   it("keeps status and new-message colours fixed, independent of the user accent hue", () => {
@@ -155,13 +170,16 @@ describe("theme tokens", () => {
     for (const name of [
       "--text-focusing", "--text-thinking", "--tint-thinking", "--tint-focusing",
       "--text-working", "--tint-working", "--text-new", "--tint-new", "--new-dot",
+      "--text-unread", "--tint-unread", "--unread-dot",
     ]) {
       const value = tokens.match(new RegExp(`${name}:\\s*([^;]+);`))?.[1] ?? "";
       expect(value, `${name} must not follow the user accent`).not.toMatch(/--accent/);
     }
-    // the light scheme fixes its own dark-on-paper mint values for the same meanings
+    // the light scheme fixes its own dark-on-paper mint/sunset values for the same meanings
     expect(tokens).toMatch(/:root\[data-theme="light"\][\s\S]*--text-thinking:/);
     expect(tokens).toMatch(/:root\[data-theme="light"\][\s\S]*--new-dot:/);
+    expect(tokens).toMatch(/:root\[data-theme="light"\][\s\S]*--text-unread:/);
+    expect(tokens).toMatch(/:root\[data-theme="light"\][\s\S]*--unread-dot:/);
 
     const css = readFileSync(join(ROOT, "styles.css"), "utf8");
     expect(css).toMatch(/\.status-badge\.is-focusing\s*\{\s*color:\s*var\(--text-focusing\);\s*background:\s*var\(--tint-focusing\);\s*\}/);

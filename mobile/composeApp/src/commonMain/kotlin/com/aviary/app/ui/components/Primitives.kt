@@ -219,13 +219,13 @@ fun UnreadPill(count: Int, fresh: Boolean) {
     val label = if (count > 99) "99+" else if (count > 0) count.toString() else ""
     Box(
         modifier = Modifier
-            .then(if (label.isEmpty()) Modifier.size(7.dp) else Modifier.clip(RoundedCornerShape(99.dp)).background(colors.newDot.copy(alpha = 0.18f)).padding(horizontal = 5.dp, vertical = 1.dp)),
+            .then(if (label.isEmpty()) Modifier.size(7.dp) else Modifier.clip(RoundedCornerShape(99.dp)).background(colors.tintUnread).padding(horizontal = 5.dp, vertical = 1.dp)),
         contentAlignment = Alignment.Center,
     ) {
         if (label.isEmpty()) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(colors.newDot))
+            Box(Modifier.size(7.dp).clip(CircleShape).background(colors.unreadDot))
         } else {
-            Text(label, style = typography.meta.copy(fontWeight = FontWeight.SemiBold), color = colors.newDot)
+            Text(label, style = typography.meta.copy(fontWeight = FontWeight.SemiBold), color = colors.unreadText)
         }
     }
 }

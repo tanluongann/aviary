@@ -838,7 +838,7 @@ Flat inside its agent's group, **not a tree**:
   under its agent was a hierarchy of one;
 - rows share one anatomy with the agent rows (DESIGN.md): the clock sits in a column down the right
   edge, and the line below the title carries the status and, when present, `waitingOn` ("CI · 18:40")
-  as words — colour marks only what wants a human (amber), what is late (rose) or what is new (mint);
+  as words — colour marks only what wants a human (amber), what is late (rose) or what is new (sunset);
 - **a new session is a + in the agent row**, left of the `…` action, and only where the runtime
   advertises `createSession` (DSH today; aerie has no way to make one). One click asks the harness for
   an empty session, opens it with the cursor in the field, and the tree gains a row the harness already

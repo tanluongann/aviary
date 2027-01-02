@@ -287,9 +287,9 @@ button.rail-user { background: none; border: 0; font: inherit; text-align: left;
 .row-title.is-unread, .agent-session-title.is-unread { font-weight: 600; }
 /* the mark takes the meta line's last column; the facts keep the first and fade before it */
 .row-body.has-unread .row-sub { grid-column: 1 / 2; }
-.unread { grid-column: 2; grid-row: 2; justify-self: end; align-self: center; display: inline-grid; place-items: center; flex: 0 0 auto; border-radius: var(--radius-pill); background: var(--tint-new); color: var(--text-new); font-size: var(--text-xs); font-weight: 600; line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.unread { grid-column: 2; grid-row: 2; justify-self: end; align-self: center; display: inline-grid; place-items: center; flex: 0 0 auto; border-radius: var(--radius-pill); background: var(--tint-unread); color: var(--text-unread); font-size: var(--text-xs); font-weight: 600; line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .unread-count { min-width: 18px; height: 16px; padding: 0 5px; }
-.unread-dot { width: 8px; height: 8px; background: var(--new-dot); }
+.unread-dot { width: 8px; height: 8px; background: var(--unread-dot); }
 /* in the agent row and in a card's line the mark is a flex item, not a grid cell */
 .row-end .unread, .agent-session-line .unread { grid-column: auto; grid-row: auto; }
 .agent-session-line .unread { align-self: center; margin-left: var(--space-2); }

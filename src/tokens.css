@@ -3,8 +3,9 @@
    Semantic names, not appearance names: a component asks for `--surface-2`, never for "a slightly
    lighter grey", so re-theming is one file.
 
-   Palette rule (2026-12-04, the operator: "colors are not harmonious"): THREE hues carry meaning — mint for
-   the live/selected/primary, amber for "wants a human", rose for danger and overdue — and everything
+   Palette rule (2026-12-04, the operator: "colors are not harmonious"): sunset coral — the V mark's
+   hue — carries the live/selected/primary accent and unread marks; mint stays the running/thinking
+   and agent-category status colour; amber means "wants a human"; rose is danger and overdue. Everything
    else is neutral. The previous theme had blue as a fourth meaning plus full-strength chips, which is
    why nothing read as quiet.
 
@@ -17,6 +18,9 @@
 
 :root {
   color-scheme: dark;
+
+  /* The sunset hue from the V mark's coral blade (≈ #eb8254): the default accent and the fixed unread tint. */
+  --sunset-hue: 44;
 
   /* ---- surfaces: three tones — page, card, hover — and no fourth step.
      The rail, the chat and content headers, the session cards and the composer are all the card tone;
@@ -53,22 +57,24 @@
   --text: #f5f5f5;         /* 16.6 : 1 on the pane */
   --text-muted: #c9c9c9;   /* 6.6 : 1 on the selected row */
   --text-faint: #b1b1b1;   /* 4.8 : 1 on the selected row, the clock included */
-  --text-accent: oklch(0.86 0.1 var(--accent-hue, 165));
+  --text-accent: oklch(0.86 0.1 var(--accent-hue, var(--sunset-hue)));
   /* Fixed meaning colours: the human may recolour --accent-hue, but the states never move with it.
-     Focusing is the quiet neutral hand-over before a turn, thinking and new activity are theme mint,
-     and background work is the cooler cyan — so the ramp reads focusing → thinking → working
-     regardless of the accent preference. */
+     Focusing is the quiet neutral hand-over before a turn, thinking is theme mint and background work
+     is the cooler cyan — so the ramp reads focusing → thinking → working regardless of accent
+     preference. Unread is its own fixed sunset hue, taken from the V mark even if the accent moves. */
   --text-focusing: var(--text-muted);
   --text-thinking: oklch(0.86 0.1 165);
   --text-new: oklch(0.86 0.1 165);
   --new-dot: oklch(0.86 0.12 165);
+  --text-unread: oklch(0.86 0.1 var(--sunset-hue));
+  --unread-dot: oklch(0.86 0.12 var(--sunset-hue));
   /* a structural lane label (main/nightly), not a fourth intent: blue distinguishes the pinned lane
-     from the mint that means writable/live */
+     from the sunset accent that means writable/live */
   --text-lane: #8ab4f8;
   /* background work is the live meaning one step cooler: a turn is mint, a task still running is cyan,
      so the two status words read apart without introducing a second kind of "in flight" */
   --text-working: #89cfe4;
-  /* private mode and sensitive chats: a magenta-violet tint of its own, apart from the mint live
+  /* private mode and sensitive chats: a magenta-violet tint of its own, apart from the sunset live
      accent and the lane blue — the aura and the session padlock share it */
   --private: oklch(0.78 0.17 315);
 
@@ -76,8 +82,8 @@
      The accent is a hue the human may change (Settings › accent); its lightness and chroma are ours,
      so every choice stays legible on this palette and in both schemes. Amber and rose are light enough
      to be *read* on the selected row, not only seen. ---- */
-  --accent: oklch(0.86 0.12 var(--accent-hue, 165));
-  --accent-ink: oklch(0.22 0.05 var(--accent-hue, 165));   /* text on accent fills */
+  --accent: oklch(0.86 0.12 var(--accent-hue, var(--sunset-hue)));
+  --accent-ink: oklch(0.22 0.05 var(--accent-hue, var(--sunset-hue)));   /* text on accent fills */
   --warn: #ff9a52;
   --warn-ink: #211704;
   --danger: #ff9494;
@@ -88,6 +94,7 @@
   --tint-focusing: color-mix(in oklab, var(--text-thinking) 8%, var(--surface-1));
   --tint-thinking: color-mix(in oklab, var(--text-thinking) 10%, var(--surface-1));
   --tint-new: color-mix(in oklab, var(--new-dot) 10%, var(--surface-1));
+  --tint-unread: color-mix(in oklab, var(--unread-dot) 10%, var(--surface-1));
   --tint-warn: color-mix(in oklab, var(--warn) 12%, var(--surface-1));
   --tint-danger: color-mix(in oklab, var(--danger) 12%, var(--surface-1));
   --tint-working: color-mix(in oklab, var(--text-working) 12%, var(--surface-1));
@@ -199,16 +206,18 @@
   --text-muted: #3a3a3a;
   --text-faint: #595959;   /* 4.8 : 1 on the selected row (#dadada) */
 
-  --text-accent: oklch(0.42 0.11 var(--accent-hue, 165));
+  --text-accent: oklch(0.42 0.11 var(--accent-hue, var(--sunset-hue)));
   --text-thinking: oklch(0.42 0.11 165);
   --text-new: oklch(0.42 0.11 165);
   --new-dot: oklch(0.52 0.12 165);
+  --text-unread: oklch(0.42 0.11 var(--sunset-hue));
+  --unread-dot: oklch(0.52 0.12 var(--sunset-hue));
   --text-lane: #1a56b0;
   --text-working: #14657b;
   --private: oklch(0.5 0.19 315);
 
-  --accent: oklch(0.52 0.12 var(--accent-hue, 165));
-  --accent-ink: oklch(0.98 0.01 var(--accent-hue, 165));
+  --accent: oklch(0.52 0.12 var(--accent-hue, var(--sunset-hue)));
+  --accent-ink: oklch(0.98 0.01 var(--accent-hue, var(--sunset-hue)));
   /* amber and rose have to go dark to be read on paper: #ff8a30 is 3 : 1 on #f8f8f8 */
   --warn: #7a4e00;
   --warn-ink: #fff8e8;

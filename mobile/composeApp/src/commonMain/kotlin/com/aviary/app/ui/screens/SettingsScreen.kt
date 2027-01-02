@@ -53,7 +53,7 @@ import com.aviary.app.ui.theme.LocalAviaryTypography
 import com.aviary.app.ui.theme.aviaryColors
 
 private val ACCENTS = listOf<Pair<Int?, String>>(
-    null to "mint",
+    null to "sunset",
     250 to "blue",
     300 to "violet",
     20 to "rose",
