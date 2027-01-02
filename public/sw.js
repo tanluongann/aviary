@@ -1,15 +1,15 @@
 // Aviary's PWA shell: the door and its assets are cached so an installed app opens instantly; the
 // API, auth flow and event stream are never touched. Bump VERSION when the shell policy changes.
-const VERSION = "aviary-2026-12-31";
+const VERSION = "aviary-2027-01-02";
 const SHELL = `${VERSION}-shell`;
 const RUNTIME = `${VERSION}-runtime`;
 const SHELL_URLS = [
   "/",
   "/manifest.webmanifest",
-  "/icons/icon-192.png?v=4",
-  "/icons/icon-512.png?v=4",
-  "/icons/maskable-512.png?v=4",
-  "/icons/apple-touch-icon.png?v=4",
+  "/icons/icon-192.png?v=5",
+  "/icons/icon-512.png?v=5",
+  "/icons/maskable-512.png?v=5",
+  "/icons/apple-touch-icon.png?v=5",
 ];
 
 self.addEventListener("install", (event) => {
@@ -49,8 +49,8 @@ self.addEventListener("push", (event) => {
       if (watching) return;
       await self.registration.showNotification(data.title || "Aviary", {
         body: data.body || "Open Aviary.",
-        icon: "/icons/icon-192.png?v=4",
-        badge: "/icons/icon-192.png?v=4",
+        icon: "/icons/icon-192.png?v=5",
+        badge: "/icons/icon-192.png?v=5",
         ...(data.tag ? { tag: data.tag } : {}),
         data: { url: data.url || "/" },
       });
