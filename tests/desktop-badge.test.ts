@@ -23,23 +23,24 @@ describe("the shell badge", () => {
     expect(sameBadge(cleanBadge({ unread: 1 }), cleanBadge({ unread: 1, unreadFresh: true }))).toBe(false);
   });
 
-  it("puts the unread count or bullet first on the dock badge", () => {
+  it("shows only unread messages on the dock badge — never the working or attention count", () => {
     expect(dockBadge(cleanBadge({ unread: 3, unreadFresh: true, attention: 2, working: 1 }))).toBe("3");
     expect(dockBadge(cleanBadge({ unread: 0, unreadFresh: true, attention: 2, working: 1 }))).toBe("•");
-    expect(dockBadge(cleanBadge({ unread: 0, unreadFresh: false, attention: 2, working: 1 }))).toBe("2");
-    expect(dockBadge(cleanBadge({ unread: 0, unreadFresh: false, attention: 0, working: 1 }))).toBe("1");
+    expect(dockBadge(cleanBadge({ unread: 0, unreadFresh: false, attention: 2, working: 1 }))).toBe("");
+    expect(dockBadge(cleanBadge({ unread: 0, unreadFresh: false, attention: 0, working: 1 }))).toBe("");
     expect(dockBadge(ZERO_BADGE)).toBe("");
   });
 
-  it("shows the unread bullet and the working count in the tray title, and the full words in its tooltip", () => {
-    expect(trayTitle(cleanBadge({ unread: 3, unreadFresh: true, working: 2 }))).toBe("• 2");
+  it("shows the unread count or bullet in the tray title, with working and attention words only in its tooltip", () => {
+    expect(trayTitle(cleanBadge({ unread: 3, unreadFresh: true, working: 2 }))).toBe("3");
     expect(trayTitle(cleanBadge({ unread: 0, unreadFresh: true }))).toBe("•");
-    expect(trayTitle(cleanBadge({ working: 2 }))).toBe("2");
+    expect(trayTitle(cleanBadge({ working: 2, attention: 1 }))).toBe("");
     expect(trayTitle(ZERO_BADGE)).toBe("");
     expect(trayTooltip(cleanBadge({ unread: 3, attention: 1, working: 2 }))).toBe(
       "Aviary — 3 unread · 2 working · 1 need you",
     );
     expect(trayTooltip(cleanBadge({ unread: 0, unreadFresh: true }))).toBe("Aviary — new activity");
+    expect(trayTooltip(cleanBadge({ working: 2, attention: 1 }))).toBe("Aviary — 2 working · 1 need you");
     expect(trayTooltip(ZERO_BADGE)).toBe("Aviary");
   });
 });

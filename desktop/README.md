@@ -67,7 +67,7 @@ The session persists in Electron, so this is a one-time bootstrap per install.
   the same origin and shares the Electron session (cookies, login, local SQLite/blob cache). Each window
   runs the web app independently against the bridge; the tray, dock badge, menu and notifications are
   shared main-process services, and turn-end notices are de-duplicated across windows.
-- tray icon with the unread bullet and the working count; dock badge with the unread count (or a bullet for unread activity with no new message, then the decisions waiting, then work in flight)
+- tray title and dock badge show unread messages only: the unread count, or a bullet for unread activity with no new message (decisions waiting and work in flight appear in the tray tooltip, not as badge numbers)
 - finish/fail notifications while the window is in the background
 - global `⌘K` opens the command palette (the page's own shortcut)
 - one instance; closing the window keeps Aviary in the tray, `⌘Q` quits
@@ -157,7 +157,10 @@ own copy. `scripts/after-pack.cjs` re-signs the helper bundle and then the app a
 app keeps Electron's linker signature (identifier `Electron`, Info.plist unbound), and macOS refuses
 its notifications — `addRequest not allowed: net.aviary.desktop`. A Developer ID, once configured, is
 applied after the hook and replaces the ad-hoc signature; the helper bundle needs the same identity for
-a notarized build.
+a notarized build. An ad-hoc repack changes the code signature, so macOS keeps the old notification
+authorization: toggle **System Settings → Notifications → Aviary → Allow notifications** off and on once
+after a repack to re-bind it, or the Dock badge is silently dropped even though `dock.setBadge` reads
+back the value.
 
 Signing and notarization need an Apple Developer ID and App ID:
 

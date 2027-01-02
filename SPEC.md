@@ -872,9 +872,9 @@ number.
   once in the background (at most three reads at once, one per chat per 10 s). Nothing is asked of a
   harness beyond `updatedAt` and line times, so every harness works unchanged;
 - a window nobody is looking at still reads the fleet, every 15 s instead of 5 s: its tab title
-  (`(3) Aviary`), the installed app's icon and the Mac dock show the count; when something is unread
-  without a message count, the Mac dock shows a bullet and its tray carries the unread bullet beside
-  the working count.
+  (`(3) Aviary`), the installed app's icon, the Mac dock and the Mac tray show the unread mark only —
+  the message count, or a bullet when something is unread without a message count; decisions waiting
+  and work in flight are words in the tray tooltip, never badge numbers.
 
 **One status, one derivation, on every surface — and never a function of what is selected**
 (2026-12-14; selection-independent 2026-12-15). The agent row, every session row and the chat header
@@ -913,7 +913,7 @@ event ring and the log mtime, so a turn start moves the row and the incremental 
   `Session.lastError` (message, code, turn, time); the window renders a failed-turn card at the
   transcript tail, where the reply would have been. A newer turn or a successful turn clears it, and a
   paged read never carries it. The card also offers **acknowledge**, which clears the card, the row's
-  `turn failed`, the agent's attention/status and the dock badge for that person (remembered across
+  `turn failed`, and the agent's attention/status for that person (remembered across
   windows); a later failure has a new signature and alerts again. The UI has no harness branch — DSH
   and aerie fill the same canonical field, and codex/claude/hermes/openclaw plugins will too
   (HARNESS-API);

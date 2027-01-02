@@ -329,7 +329,7 @@ as a fresh turn, not a re-upload of files or voice. The same fact reaches the li
 turn adds **turn failed** to the session row (rose), makes the agent's computed status/attention count
 include it, and is carried by the plugin's live session list as well as the detail, so the rail does not
 look idle while the reply is missing. The card also offers **acknowledge**: it clears this failure's
-card, the row's **turn failed**, the agent's needs-attention count/status and the dock badge for that
+card, the row's **turn failed**, the agent's needs-attention count/status for that
 person, remembered across windows (`/api/me/acks`) without clearing the harness's record; a later
 failure has a new signature and alerts again. The card is the same for every harness because only the
 plugin knows the harness's turn outcome (2026-12-09; list plumbing 2026-12-12; resend 2026-12-13;
@@ -873,8 +873,9 @@ says `no delivery yet`. It is a read-only fact like the dossier row, not a messa
 Text selection, caret colour, scrollbars, focus rings and underline offsets are themed from the palette
 (`::selection`, `caret-color`, `scrollbar-color`, `:focus-visible` with `--focus-ring`). The tab's
 title says how many messages wait — `(3) Aviary` — and the installed app's icon carries the same number
-through the Badging API; the Mac shell's dock reads the same count from the page (a bullet when unread
-activity has no message count), and its tray carries the unread bullet and the working count. Settings' account block
+through the Badging API; the Mac shell's dock and tray show the same unread mark only — the unread
+message count, or a bullet when unread activity has no message count — while decisions waiting and work
+in flight are words in the tray tooltip, never badge numbers. Settings' account block
 links to `/downloads.html`, a standalone origin page that reads `/downloads/latest.json` and lists the
 current macOS DMG/zip and Android APK with checksums; the macOS updater lives in the shell's menu and
 tray, not in the web chrome.

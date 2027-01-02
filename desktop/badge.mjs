@@ -30,23 +30,24 @@ export function sameBadge(a, b) {
 }
 
 /**
- * The dock badge: unread messages' count first, then a bullet when something is unread without a
- * message count (the rail's unread dot), then decisions waiting, then work in flight; else empty.
+ * The dock badge and the tray title are unread only: the number of waiting messages, or a bullet when
+ * something is unread without a message count (the rail's unread dot). Decisions waiting and work in
+ * flight stay in the tray tooltip — they are not message counts and must not masquerade as one.
  */
-export function dockBadge(badge) {
+const unreadMark = (badge) => {
   if (badge.unread > 0) return String(badge.unread);
   if (badge.unreadFresh) return "•";
-  if (badge.attention > 0) return String(badge.attention);
-  if (badge.working > 0) return String(badge.working);
   return "";
+};
+
+/** The dock badge: the unread count, or the bullet, else empty. */
+export function dockBadge(badge) {
+  return unreadMark(badge);
 }
 
-/** The tray title: the unread bullet, and the working count beside it. */
+/** The tray title: the same unread count or bullet, never the working count. */
 export function trayTitle(badge) {
-  const parts = [];
-  if (badge.unread > 0 || badge.unreadFresh) parts.push("•");
-  if (badge.working > 0) parts.push(String(badge.working));
-  return parts.join(" ");
+  return unreadMark(badge);
 }
 
 /** The tray tooltip: the full words behind the badge and title. */
