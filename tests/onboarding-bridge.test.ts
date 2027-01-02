@@ -448,4 +448,66 @@ describe("human onboarding through the bridge", () => {
       await new Promise<void>((resolve) => ses.close(() => resolve()));
     }
   }, 25_000);
+
+  it("reports a person online while their event stream is open, and offline once it closes", async () => {
+    const root = mkdtempSync(join(tmpdir(), "aviary-presence-bridge-"));
+    const port = await freePort();
+    const bridge = await startBridge(root, port);
+    const controllers: AbortController[] = [];
+    try {
+      const adminCookie = await signInAdmin(bridge.env);
+      const created = await apiCall(bridge.base, "POST", "/api/admin/people", adminCookie, {
+        id: "luna",
+        name: "Luna",
+        email: "luna@example.com",
+        role: "member",
+        sendSignInLink: true,
+      });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const lunaSignIn = await fetch(created.body.signInLink.link, { redirect: "manual" });
+      const lunaCookie = cookiesOf(lunaSignIn);
+      expect(lunaCookie).not.toBe("");
+
+      const onlineOf = async (id: string) => {
+        const list = await apiCall(bridge.base, "GET", "/api/admin/people", adminCookie);
+        expect(list.status, bridge.logs()).toBe(200);
+        return list.body.people.find((person: any) => person.id === id)?.online;
+      };
+      const waitOnline = async (id: string, expected: boolean) => {
+        for (let attempt = 0; attempt < 60; attempt += 1) {
+          if ((await onlineOf(id)) === expected) return true;
+          await wait(50);
+        }
+        return false;
+      };
+      const openStream = async () => {
+        const controller = new AbortController();
+        controllers.push(controller);
+        const response = await fetch(`${bridge.base}/api/events`, {
+          headers: { cookie: lunaCookie },
+          signal: controller.signal,
+        });
+        expect(response.status, bridge.logs()).toBe(200);
+        const first = await response.body!.getReader().read();
+        expect(first.done).toBe(false);
+        return controller;
+      };
+
+      expect(await onlineOf("luna")).toBe(false);
+      const first = await openStream();
+      const second = await openStream();
+      expect(await waitOnline("luna", true)).toBe(true);
+      // The admin viewing the Users page counts as connected too, without an event stream.
+      expect(await onlineOf("avery")).toBe(true);
+
+      first.abort();
+      await wait(150);
+      expect(await onlineOf("luna")).toBe(true); // the second stream keeps her online
+      second.abort();
+      expect(await waitOnline("luna", false)).toBe(true);
+    } finally {
+      for (const controller of controllers) controller.abort();
+      await stopBridge(bridge.child);
+    }
+  }, 25_000);
 });

@@ -13,6 +13,7 @@ const base: AdminPeople = {
       role: "admin",
       status: "active",
       bound: true,
+      online: true,
       grants: [{ agentId: "fennel", caps: ["read", "send", "decide", "admin"] }],
     },
     {
@@ -23,6 +24,7 @@ const base: AdminPeople = {
       role: "member",
       status: "active",
       bound: false,
+      online: false,
       grants: [],
     },
   ],
@@ -67,6 +69,11 @@ describe("PeoplePage", () => {
     // the tenant admin's avatar carries the key mark; an ordinary member's does not
     expect(avery.querySelector(".admin-mark")).not.toBeNull();
     expect(screen.getByTestId("person-blair").querySelector(".admin-mark")).toBeNull();
+    // connection status mirrors the Agents page: a presence dot and an online/offline pill
+    expect(avery.querySelector(".presence.dot-on")).not.toBeNull();
+    expect(avery).toHaveTextContent("online");
+    expect(screen.getByTestId("person-blair").querySelector(".presence.dot-off")).not.toBeNull();
+    expect(screen.getByTestId("person-blair")).toHaveTextContent("offline");
 
     fireEvent.click(screen.getByTestId("person-blair"));
     fireEvent.click(screen.getByTestId("grant-fennel-read"));

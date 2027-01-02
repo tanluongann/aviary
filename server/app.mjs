@@ -1465,6 +1465,24 @@ async function pluginVoice(agentId) {
   return value;
 }
 
+/** Human presence for the admin Users page: an open /api/events stream counts as connected, and an
+ *  admin's recent console requests count too because the standalone /admin page does not open the
+ *  event stream. Status is computed at projection time, so a closed stream or disabled person drops
+ *  offline without another write. */
+const userEventStreams = new Map();
+const userConsoleSeen = new Map();
+const CONSOLE_PRESENCE_TTL_MS = 30_000;
+const markConsolePresence = (principal) => {
+  if (principal?.kind === "user" && principal.role === "admin") {
+    userConsoleSeen.set(principal.id, Date.now());
+  }
+};
+const userIsOnline = (entry) =>
+  entry?.kind === "user" &&
+  entry.status === "active" &&
+  ((userEventStreams.get(entry.id) ?? 0) > 0 ||
+    Date.now() - (userConsoleSeen.get(entry.id) ?? 0) < CONSOLE_PRESENCE_TTL_MS);
+
 /** An agent's scheduled work, read through its plugin; `undefined` means this harness does not report
  *  schedules (404 or a silent plugin). A short cache keeps the fleet poll from asking every 2.5 s;
  *  a transient miss keeps the last good answer. */
@@ -2437,6 +2455,7 @@ const server = createServer(async (req, res) => {
         authChannel = "cookie-session";
       }
     }
+    if (adminSurface) markConsolePresence(principal);
 
     // Liveness stays public (`/healthz`); readiness is for signed-in members, so an unknown caller
     // cannot use the expensive fleet probe as an amplifier. The body remains the minimal shape.
@@ -3345,6 +3364,7 @@ const server = createServer(async (req, res) => {
           role: entry.role,
           status: entry.status,
           bound: Boolean(entry.issuer && entry.subject),
+          online: userIsOnline(entry),
           ...(entry.invitedAt ? { invitedAt: entry.invitedAt } : {}),
           grants: state.grants
             .filter((grant) => grant.principalId === entry.id)
@@ -3839,6 +3859,19 @@ const server = createServer(async (req, res) => {
       });
       res.flushHeaders();
       res.write(": connected\n\n");
+      const releasePresence = (() => {
+        if (principal?.kind !== "user") return () => {};
+        const id = principal.id;
+        userEventStreams.set(id, (userEventStreams.get(id) ?? 0) + 1);
+        let released = false;
+        return () => {
+          if (released) return;
+          released = true;
+          const next = (userEventStreams.get(id) ?? 1) - 1;
+          if (next > 0) userEventStreams.set(id, next);
+          else userEventStreams.delete(id);
+        };
+      })();
       let closed = false;
       let lastSent = 0;
       let replaying = true;
@@ -3850,6 +3883,7 @@ const server = createServer(async (req, res) => {
       const cleanup = () => {
         if (closed) return;
         closed = true;
+        releasePresence();
         if (beat) clearInterval(beat);
         if (guard) clearInterval(guard);
         unsub();

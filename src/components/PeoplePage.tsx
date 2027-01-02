@@ -2,7 +2,7 @@
 // Built from the same directory parts as Agents — list + search + focused create dialog + detail
 // sections — so running people and running agents feel like one console.
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { AdminPeople, AdminPerson, A2AConsole, Capability, SignInLink } from "../types";
 import { createPasskeyLink, createPerson, getA2AConsole, listPeople, removePerson, setGrant, updatePerson } from "../lib/admin";
 import { Avatar } from "../ui/Avatar";
@@ -50,6 +50,9 @@ const draftOf = (person: AdminPerson): Draft => ({
   role: person.role,
 });
 
+const presenceOf = (person: AdminPerson): "on" | "off" =>
+  person.status === "active" && person.online === true ? "on" : "off";
+
 export function PeoplePage({
   onClose,
   embedded = false,
@@ -77,6 +80,7 @@ export function PeoplePage({
   const [newAgents, setNewAgents] = useState<string[]>([]);
   const [signInState, setSignInState] = useState<SignInState>();
   const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const draftFor = useRef<string>();
 
   const load = useCallback(async () => {
     try {
@@ -97,6 +101,8 @@ export function PeoplePage({
 
   useEffect(() => {
     void load();
+    const timer = setInterval(() => void load(), 5000);
+    return () => clearInterval(timer);
   }, [load]);
 
   const people = data?.people ?? [];
@@ -124,7 +130,15 @@ export function PeoplePage({
   );
 
   useEffect(() => {
-    setDraft(selected ? draftOf(selected) : undefined);
+    if (!selected) {
+      draftFor.current = undefined;
+      setDraft(undefined);
+      return;
+    }
+    // The 5 s presence poll replaces `data`; never reset the form while the same person stays selected.
+    if (draftFor.current === selected.id) return;
+    draftFor.current = selected.id;
+    setDraft(draftOf(selected));
   }, [selectedId, data]);
 
   const toggleCap = async (agentId: string, cap: Capability) => {
@@ -363,13 +377,18 @@ export function PeoplePage({
               visiblePeople.map((person) => (
                 <AdminListRow
                   key={person.id}
-                  avatar={{ name: person.name, seed: person.id, image: person.avatar, kind: "human", admin: person.role === "admin" }}
+                  avatar={{ name: person.name, seed: person.id, image: person.avatar, kind: "human", admin: person.role === "admin", presence: presenceOf(person) }}
                   title={person.name}
                   subtitle={person.email ?? "no email"}
                   badges={
                     <>
                       {person.status === "disabled" && <AdminBadge tone="muted">disabled</AdminBadge>}
                       {!person.bound && person.invitedAt && <AdminBadge tone="warn">invited</AdminBadge>}
+                      {person.status === "active" && (
+                        <AdminBadge tone={person.online === true ? "accent" : "muted"}>
+                          {person.online === true ? "online" : "offline"}
+                        </AdminBadge>
+                      )}
                       <AdminBadge tone={person.role === "admin" ? "admin" : "neutral"}>{person.role}</AdminBadge>
                     </>
                   }
@@ -387,7 +406,7 @@ export function PeoplePage({
           {selected && draft ? (
             <div className="admin-detail" data-testid="person-editor">
               <AdminDetailHeader
-                avatar={{ name: selected.name, seed: selected.id, image: selected.avatar, kind: "human", admin: selected.role === "admin" }}
+                avatar={{ name: selected.name, seed: selected.id, image: selected.avatar, kind: "human", admin: selected.role === "admin", presence: presenceOf(selected) }}
                 title={selected.name}
                 meta={
                   <>
@@ -402,6 +421,11 @@ export function PeoplePage({
                   <>
                     {selected.status === "disabled" && <AdminBadge tone="muted">disabled</AdminBadge>}
                     {!selected.bound && selected.invitedAt && <AdminBadge tone="warn">invited</AdminBadge>}
+                    {selected.status === "active" && (
+                      <AdminBadge tone={selected.online === true ? "accent" : "muted"}>
+                        {selected.online === true ? "online" : "offline"}
+                      </AdminBadge>
+                    )}
                     <AdminBadge tone={selected.role === "admin" ? "admin" : "neutral"}>{selected.role}</AdminBadge>
                   </>
                 }

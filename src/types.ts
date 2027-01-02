@@ -569,6 +569,8 @@ export interface AdminPerson {
   role: "admin" | "member";
   status: "active" | "disabled";
   bound: boolean;
+  /** whether this person currently has a live app/event connection (or is using the admin console) */
+  online?: boolean;
   grants: AdminGrant[];
   /** when an admin last sent this person a sign-in link; the link itself is never stored here */
   invitedAt?: string;
