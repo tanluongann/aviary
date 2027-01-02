@@ -28,8 +28,11 @@ describe("sign-in email", () => {
     expect(mail.text).toContain("https://aviary.example/auth/verify?token=abc");
     expect(mail.text).toContain("expires in 30 minutes");
     expect(mail.text).toContain("works once");
+    expect(mail.text).toContain("Download Aviary for your device:");
+    expect(mail.text).toContain("https://aviary.example/downloads.html");
     expect(mail.html).toContain('href="https://aviary.example/auth/verify?token=abc"');
-    expect(mail.html).toContain("Sign in");
+    expect(mail.html).toContain('href="https://aviary.example/downloads.html"');
+    expect(mail.html).toContain("Download Aviary for your device");
   });
 
   it("builds a six-digit sign-in code email with its expiry", () => {

@@ -352,6 +352,7 @@ describe("human onboarding through the bridge", () => {
       expect(emailBody).toContain("luna@example.com");
       expect(emailBody).toContain("Sign in to Aviary");
       expect(emailBody).toContain("/api/auth/magic-link/verify");
+      expect(emailBody).toContain("/downloads.html");
     } finally {
       await stopBridge(bridge.child);
       await new Promise<void>((resolve) => ses.close(() => resolve()));

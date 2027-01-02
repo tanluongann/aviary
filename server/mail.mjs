@@ -50,12 +50,20 @@ export function signInEmail({ link, minutes = DEFAULT_SIGNIN_TTL_MINUTES }) {
   const href = String(link);
   const expiry = minutes === 1 ? "1 minute" : `${minutes} minutes`;
   const subject = "Sign in to Aviary";
+  // The public downloads page lives on the same origin as the deployment's sign-in link.
+  let downloadsUrl = null;
+  try {
+    downloadsUrl = `${new URL(href).origin}/downloads.html`;
+  } catch {
+    downloadsUrl = null;
+  }
   const text = [
     "Use this one-time link to sign in to Aviary:",
     "",
     href,
     "",
     `The link works once and expires in ${expiry}.`,
+    ...(downloadsUrl ? ["", "Need the app? Download Aviary for your device:", downloadsUrl] : []),
     "If you were not expecting this email, you can ignore it.",
   ].join("\n");
   const html = `<!doctype html>
@@ -72,6 +80,13 @@ export function signInEmail({ link, minutes = DEFAULT_SIGNIN_TTL_MINUTES }) {
       Or paste this link into your browser:<br>
       <span style="word-break:break-all;color:#c9c9c9;">${escapeHtml(href)}</span>
     </td></tr>
+    ${
+      downloadsUrl
+        ? `<tr><td style="padding:0 0 8px;font-size:.85rem;line-height:1.55;color:#8f8f8f;">
+      Need the app? <a href="${escapeHtml(downloadsUrl)}" style="color:#c9c9c9;text-decoration:underline;">Download Aviary for your device</a>.
+    </td></tr>`
+        : ""
+    }
     <tr><td style="font-size:.8rem;line-height:1.5;color:#8f8f8f;">
       The link works once and expires in ${escapeHtml(expiry)}. If you were not expecting this email, you can ignore it.
     </td></tr>
