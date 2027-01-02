@@ -5,11 +5,15 @@ import { useUser } from "../lib/identity";
 import { readSpeechLanguage, readVoiceMode, writeVoiceMode } from "../lib/prefs";
 import { readDraft, writeDraft } from "../lib/drafts";
 import {
+  canNativeCapture,
   canVoiceCall,
+  cancelNativeCapture,
   listenVoiceCall,
   onBargeIn,
   speakItem,
+  startNativeCapture,
   startVoiceCall,
+  stopNativeCapture,
   stopSpeech,
   stopVoiceCall,
   type BargeInEvent,
@@ -102,6 +106,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const reason = blockedReason ?? (state.enabled ? undefined : state.reason);
 
   const support = useMemo(voiceSupport, []);
+  const nativeCapture = useMemo(canNativeCapture, []);
   const canCall = voiceCall && canVoiceCall();
   const [dictationBroken, setDictationBroken] = useState(false);
   const transcriptionReason =
@@ -181,6 +186,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const starting = useRef(false);
   const finishRef = useRef<() => Promise<void>>();
   const modeMenuRef = useRef<HTMLSpanElement>(null);
+  const nativeCaptureRef = useRef<{ active: boolean; stopping: boolean; mode: VoiceMode | null; startedAt: number }>({
+    active: false,
+    stopping: false,
+    mode: null,
+    startedAt: 0,
+  });
+  const nativeCaptureEventRef = useRef<(event: BargeInEvent) => void>();
 
   // The field is as tall as what is in it — one line at rest, so the placeholder, mic and send share
   // one centre line; never taller than its own ceiling, past which it scrolls.
@@ -205,6 +217,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     () => () => {
       active.current?.cancel();
       transcript.current?.cancel();
+      if (nativeCaptureRef.current.active) {
+        nativeCaptureRef.current = { active: false, stopping: false, mode: null, startedAt: 0 };
+        cancelNativeCapture();
+      }
       if (timer.current) clearInterval(timer.current);
       bargeRef.current.active = false;
       if (callRef.current.active) {
@@ -238,6 +254,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     return onBargeIn((event: BargeInEvent) => {
       const barge = bargeRef.current;
       const inCall = callRef.current.active;
+      if (event.type === "capture_partial" || event.type === "capture_final" || event.type === "capture_error") {
+        nativeCaptureEventRef.current?.(event);
+        return;
+      }
       if (event.type === "listening") {
         if (!inCall) return;
         // While the agent is working the helper listens for an interrupting utterance; keep the
@@ -589,6 +609,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const cancel = () => {
     starting.current = false;
     setModeMenuOpen(false);
+    if (nativeCaptureRef.current.active) {
+      nativeCaptureRef.current = { active: false, stopping: false, mode: null, startedAt: 0 };
+      cancelNativeCapture();
+    }
     active.current?.cancel();
     transcript.current?.cancel();
     active.current = undefined;
@@ -652,12 +676,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   };
 
   /** Send a finished recording, with words when the composer has them. */
-  const sendRecording = (audio: { blob: Blob; mime: string }, elapsed: number, words: string): boolean => {
+  const sendRecording = (
+    audio: { blob: Blob; mime: string; durationMs?: number },
+    elapsed: number,
+    words: string,
+  ): boolean => {
     if (audioInput) {
       const audioNote = {
         blob: audio.blob,
         mime: audio.mime,
-        durationMs: Math.round(elapsed * 1000),
+        durationMs: Math.round(audio.durationMs ?? elapsed * 1000),
       };
       onSend(words, audioNote, files.length ? files : undefined);
     } else if (filesInput) {
@@ -678,6 +706,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   };
 
   const finish = async () => {
+    if (nativeCaptureRef.current.active) {
+      if (nativeCaptureRef.current.stopping) return;
+      nativeCaptureRef.current.stopping = true;
+      stopTimer();
+      void stopNativeCapture();
+      return;
+    }
     const recorder = active.current;
     const recognizer = transcript.current;
     active.current = undefined;
@@ -750,6 +785,76 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   };
   finishRef.current = finish;
 
+  nativeCaptureEventRef.current = (event: BargeInEvent) => {
+    if (event.type === "capture_partial") {
+      if (!nativeCaptureRef.current.active) return;
+      const text = event.text.trim();
+      heardRef.current = text;
+      setHeard(text);
+      if (nativeCaptureRef.current.mode !== "voice") setDictating(true);
+      return;
+    }
+    if (event.type === "capture_error") {
+      if (!nativeCaptureRef.current.active) return;
+      nativeCaptureRef.current = { active: false, stopping: false, mode: null, startedAt: 0 };
+      stopTimer();
+      setRecording(false);
+      setDictating(false);
+      setSeconds(0);
+      heardRef.current = "";
+      setHeard("");
+      setNote(event.error || "could not capture audio — try again");
+      return;
+    }
+    if (event.type !== "capture_final") return;
+    if (!nativeCaptureRef.current.active) return;
+    const snapshot = nativeCaptureRef.current;
+    nativeCaptureRef.current = { active: false, stopping: false, mode: null, startedAt: 0 };
+    stopTimer();
+    setRecording(false);
+    setDictating(false);
+    setSeconds(0);
+    const words = (event.text || "").trim();
+    const elapsed = Math.max(0, (Date.now() - snapshot.startedAt) / 1000);
+    heardRef.current = "";
+    setHeard("");
+    const bytes = ArrayBuffer.isView(event.audio)
+      ? new Uint8Array(event.audio.buffer, event.audio.byteOffset, event.audio.byteLength)
+      : undefined;
+    const hasAudio = Boolean(bytes && bytes.byteLength > 0);
+    const mime = event.mime || "audio/wav";
+    const durationMs = Number.isFinite(Number(event.durationMs))
+      ? Math.max(0, Number(event.durationMs))
+      : Math.round(elapsed * 1000);
+    const chosen = snapshot.mode ?? modeRef.current ?? "voice";
+    if (chosen === "transcript") {
+      if (words) {
+        setText((prior) => (prior.trim() ? `${prior.trimEnd()}\n${words}` : words));
+        requestAnimationFrame(() => field.current?.focus());
+      } else {
+        setNote("no speech was recognized — try again");
+      }
+      return;
+    }
+    if (!hasAudio) {
+      if (chosen === "both" && words) {
+        onSendRef.current(words, undefined, undefined);
+        setText("");
+        setFiles([]);
+        return;
+      }
+      setNote("no speech was heard — try again");
+      return;
+    }
+    const blob = new Blob([bytes as unknown as BlobPart], { type: mime });
+    const audio = { blob, mime, durationMs };
+    if (chosen === "both") {
+      if (!sendRecording(audio, elapsed, words)) setNote("could not attach the recording");
+      return;
+    }
+    if (!sendRecording(audio, elapsed, "")) setNote("could not attach the recording");
+  };
+
   const start = async () => {
     if (!effectiveMode || starting.current || active.current || transcript.current) return;
     // push-to-interrupt: the microphone takes the floor from a reply that is being read aloud
@@ -766,6 +871,30 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setHeard("");
     heardRef.current = "";
     const chosen = effectiveMode;
+    if (nativeCapture) {
+      const result = await startNativeCapture(
+        chosen,
+        readSpeechLanguage(user.id) ?? (typeof navigator !== "undefined" ? navigator.language : undefined),
+      );
+      if (!result.ok) {
+        starting.current = false;
+        setNote(result.error || "microphone unavailable — check the app's permission");
+        return;
+      }
+      const now = Date.now();
+      nativeCaptureRef.current = { active: true, stopping: false, mode: chosen, startedAt: now };
+      starting.current = false;
+      startedAt.current = now;
+      setSeconds(0);
+      setRecording(true);
+      setDictating(chosen === "transcript");
+      timer.current = setInterval(() => {
+        const elapsed = (Date.now() - startedAt.current) / 1000;
+        setSeconds(elapsed);
+        if (elapsed >= MAX_VOICE_SECONDS) void finishRef.current?.();
+      }, 250);
+      return;
+    }
     const wantAudio = chosen !== "transcript";
     const wantText = chosen !== "voice" && canTranscribe;
     const nativeToText = Boolean(support.nativeTranscribe && wantText);

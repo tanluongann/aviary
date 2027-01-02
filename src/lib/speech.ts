@@ -111,6 +111,10 @@ function ensureNativeBridge(): void {
       emitBarge(event);
       return;
     }
+    if (event.type === "capture_partial" || event.type === "capture_final" || event.type === "capture_error") {
+      emitBarge(event);
+      return;
+    }
     if (
       event.type === "listening" ||
       event.type === "hearing" ||
@@ -195,6 +199,43 @@ function cancelSystemSpeech(): void {
 /** Whether this client has the native call loop (macOS shell with the speech helper). */
 export function canVoiceCall(): boolean {
   return typeof desktopBridge()?.speech?.callStart === "function";
+}
+
+/** Whether the shell supplies native capture for voice notes / transcript / both (Android audio bridge). */
+export function canNativeCapture(): boolean {
+  return typeof desktopBridge()?.speech?.captureStart === "function";
+}
+
+export async function startNativeCapture(
+  mode: "voice" | "transcript" | "both",
+  lang?: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const speech = desktopBridge()?.speech;
+  if (typeof speech?.captureStart !== "function") {
+    return { ok: false, error: "native audio capture is unavailable" };
+  }
+  ensureNativeBridge();
+  try {
+    return await speech.captureStart({ mode, lang });
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "audio capture failed" };
+  }
+}
+
+export async function stopNativeCapture(): Promise<void> {
+  try {
+    await desktopBridge()?.speech?.captureStop?.();
+  } catch {
+    /* native capture is already gone */
+  }
+}
+
+export function cancelNativeCapture(): void {
+  try {
+    desktopBridge()?.speech?.captureCancel?.();
+  } catch {
+    /* native capture is already gone */
+  }
 }
 
 /** Start the native hands-free call loop: listen, send turns, read replies, barge in. */

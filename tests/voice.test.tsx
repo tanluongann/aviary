@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Composer } from "../src/components/Composer";
+import { resetSpeechForTests } from "../src/lib/speech";
 import { SessionDetail } from "../src/components/SessionDetail";
 import type { Session } from "../src/types";
 import { fixtureNow, fixtureSessions, mediaSession } from "./fixtures/canonical";
@@ -426,6 +427,90 @@ describe("the composer's mic", () => {
     expect(sent.mock.calls[0][0]).toBe("check the disk");
     expect(sent.mock.calls[0][2]).toEqual([expect.objectContaining({ name: "notes.txt" })]);
     await waitFor(() => expect(attach()).toBeEnabled());
+  });
+});
+
+describe("native shell capture (Android audio bridge)", () => {
+  type NativeEvent = {
+    type: string;
+    text?: string;
+    audio?: Uint8Array;
+    mime?: string;
+    durationMs?: number;
+    error?: string;
+  };
+  const installNativeCapture = () => {
+    resetSpeechForTests();
+    const listeners: Array<(event: NativeEvent) => void> = [];
+    const captureStart = vi.fn(async () => ({ ok: true }));
+    const captureStop = vi.fn(async () => ({ ok: true }));
+    const captureCancel = vi.fn();
+    (window as { aviaryDesktop?: unknown }).aviaryDesktop = {
+      platform: "android",
+      speech: {
+        captureStart,
+        captureStop,
+        captureCancel,
+        onEvent: (listener: (event: NativeEvent) => void) => listeners.push(listener),
+      },
+    };
+    const emit = (event: NativeEvent) =>
+      act(() => {
+        for (const listener of [...listeners]) listener(event);
+      });
+    return { captureStart, captureStop, captureCancel, emit };
+  };
+
+  it("runs both mode through native capture and sends the returned WAV with its words", async () => {
+    window.localStorage.setItem("aviary.voiceMode", "both");
+    const sent = vi.fn();
+    const native = installNativeCapture();
+    render(<Composer session={session} onSend={sent} audioInput />);
+    await holdMic();
+    expect(native.captureStart).toHaveBeenCalledWith(expect.objectContaining({ mode: "both" }));
+    native.emit({ type: "capture_partial", text: "check the disk" });
+    expect(await screen.findByText("check the disk")).toBeInTheDocument();
+    await releaseMic();
+    expect(native.captureStop).toHaveBeenCalledTimes(1);
+    native.emit({
+      type: "capture_final",
+      text: "check the disk",
+      mime: "audio/wav",
+      durationMs: 1200,
+      audio: new Uint8Array([1, 2, 3, 4]),
+    });
+    await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+    expect(sent.mock.calls[0][0]).toBe("check the disk");
+    expect(sent.mock.calls[0][1]).toMatchObject({ mime: "audio/wav", durationMs: 1200 });
+    expect(sent.mock.calls[0][1].blob.size).toBe(4);
+  });
+
+  it("keeps native transcript results in the field and never opens MediaRecorder", async () => {
+    window.localStorage.setItem("aviary.voiceMode", "transcript");
+    const sent = vi.fn();
+    const native = installNativeCapture();
+    render(<Composer session={session} onSend={sent} audioInput />);
+    await holdMic();
+    expect(native.captureStart).toHaveBeenCalledWith(expect.objectContaining({ mode: "transcript" }));
+    native.emit({ type: "capture_partial", text: "draft the reply" });
+    expect(await screen.findByText("draft the reply")).toBeInTheDocument();
+    await releaseMic();
+    native.emit({ type: "capture_final", text: "draft the reply" });
+    expect(await screen.findByLabelText("message")).toHaveValue("draft the reply");
+    expect(sent).not.toHaveBeenCalled();
+    expect(FakeSpeech.instances).toHaveLength(0);
+  });
+
+  it("cancels an active native capture from the discard button", async () => {
+    window.localStorage.setItem("aviary.voiceMode", "voice");
+    const sent = vi.fn();
+    const native = installNativeCapture();
+    render(<Composer session={session} onSend={sent} audioInput />);
+    await holdMic();
+    await userEvent.click(screen.getByRole("button", { name: "discard recording" }));
+    expect(native.captureCancel).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("group", { name: "voice message" })).toBeNull();
+    expect(sent).not.toHaveBeenCalled();
   });
 });
 

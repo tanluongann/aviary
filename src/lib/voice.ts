@@ -18,6 +18,8 @@ export interface VoiceSupport {
   dictationReason?: string;
   /** the macOS shell has a native speech helper; dictation works on release instead of live */
   nativeTranscribe?: boolean;
+  /** the shell supplies native voice-mode capture (voice note / transcript / both) */
+  nativeCapture?: boolean;
 }
 
 const SPEECH = () => {
@@ -41,12 +43,14 @@ export function voiceSupport(): VoiceSupport {
   const bridge = desktopBridge();
   const desktop = Boolean(bridge);
   const native = typeof bridge?.speech?.transcribe === "function";
+  const nativeCapture = typeof bridge?.speech?.captureStart === "function";
   return {
-    record: Boolean(record),
-    transcribe: native || (Boolean(SPEECH()) && !desktop),
+    record: Boolean(record) || nativeCapture,
+    transcribe: native || nativeCapture || (Boolean(SPEECH()) && !desktop),
     secure: Boolean(secure),
     nativeTranscribe: native,
-    ...(desktop && !native
+    ...(nativeCapture ? { nativeCapture: true } : {}),
+    ...(desktop && !native && !nativeCapture
       ? { dictationReason: "dictation is unavailable in the desktop app — hold the mic for a voice note" }
       : {}),
   };

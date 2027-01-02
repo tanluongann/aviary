@@ -57,9 +57,11 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
+import java.util.ArrayDeque
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -84,6 +86,9 @@ class MainActivity : ComponentActivity() {
     private var scriptHandler: ScriptHandler? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingMic: PermissionRequest? = null
+    private var micPromptInFlight = false
+    private val pendingNativeMic = ArrayDeque<Pair<() -> Unit, () -> Unit>>()
+    private var audioBridge: AudioBridge? = null
     private var errorView: View? = null
     private var splash: View? = null
     private var isDark = false
@@ -98,11 +103,37 @@ class MainActivity : ComponentActivity() {
         deliverFiles(uris.takeIf { it.isNotEmpty() }?.toTypedArray())
     }
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        micPromptInFlight = false
         val request = pendingMic
         pendingMic = null
-        if (request == null) return@registerForActivityResult
-        val audio = request.resources.filter { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }.toTypedArray()
-        if (granted && audio.isNotEmpty()) request.grant(audio) else request.deny()
+        if (request != null) {
+            val audio = request.resources.filter { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }.toTypedArray()
+            if (granted && audio.isNotEmpty()) request.grant(audio) else request.deny()
+        }
+        val pending = ArrayList(pendingNativeMic)
+        pendingNativeMic.clear()
+        for ((onGranted, onDenied) in pending) {
+            runCatching { if (granted) onGranted() else onDenied() }
+        }
+    }
+
+    private fun ensureMicPermission(onGranted: () -> Unit, onDenied: () -> Unit) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            onGranted()
+            return
+        }
+        pendingNativeMic.addLast(onGranted to onDenied)
+        if (!micPromptInFlight) {
+            micPromptInFlight = true
+            try {
+                micPermission.launch(Manifest.permission.RECORD_AUDIO)
+            } catch (_: Throwable) {
+                micPromptInFlight = false
+                val pending = ArrayList(pendingNativeMic)
+                pendingNativeMic.clear()
+                for ((_, denied) in pending) runCatching { denied() }
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -127,6 +158,12 @@ class MainActivity : ComponentActivity() {
             WindowInsetsCompat.CONSUMED
         }
         setupWeb()
+        audioBridge = AudioBridge(
+            context = applicationContext,
+            emit = { json -> emitSpeechEvent(json) },
+            ensureMic = { onGranted, onDenied -> runOnUiThread { ensureMicPermission(onGranted, onDenied) } },
+        )
+        AudioHost.bridge = audioBridge
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (::web.isInitialized && web.canGoBack()) web.goBack() else finish()
@@ -165,6 +202,7 @@ class MainActivity : ComponentActivity() {
             setAcceptThirdPartyCookies(web, false)
         }
         web.addJavascriptInterface(Bridge(), "AviaryShell")
+        web.addJavascriptInterface(SpeechBridge(), "AviarySpeech")
         web.webViewClient = ShellClient()
         web.webChromeClient = ShellChrome()
         web.setDownloadListener(DownloadListener { url, _, contentDisposition, mimetype, _ ->
@@ -214,7 +252,10 @@ class MainActivity : ComponentActivity() {
 
         override fun onPageFinished(view: WebView, url: String?) {
             super.onPageFinished(view, url)
-            if (!documentScriptSupported) view.evaluateJavascript(SHELL_SCRIPT, null)
+            if (!documentScriptSupported) {
+                view.evaluateJavascript(SHELL_SCRIPT, null)
+                view.evaluateJavascript(VOICE_SHIM_SCRIPT, null)
+            }
             pageTrusted = url != null && isSameOrigin(Uri.parse(url))
             revealWeb()
         }
@@ -283,7 +324,16 @@ class MainActivity : ComponentActivity() {
             } else {
                 pendingMic?.deny()
                 pendingMic = request
-                micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                if (!micPromptInFlight) {
+                    micPromptInFlight = true
+                    try {
+                        micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                    } catch (_: Throwable) {
+                        micPromptInFlight = false
+                        pendingMic = null
+                        request.deny()
+                    }
+                }
             }
         }
 
@@ -367,7 +417,7 @@ class MainActivity : ComponentActivity() {
         if (!documentScriptSupported) return
         val origin = bridgeUri?.let { originOf(it) } ?: return
         scriptHandler = runCatching {
-            WebViewCompat.addDocumentStartJavaScript(web, SHELL_SCRIPT, setOf(origin))
+            WebViewCompat.addDocumentStartJavaScript(web, SHELL_SCRIPT + "\n" + VOICE_SHIM_SCRIPT, setOf(origin))
         }.getOrNull()
     }
 
@@ -735,6 +785,92 @@ class MainActivity : ComponentActivity() {
 
     // ---- the JavaScript bridge ------------------------------------------------------------------
 
+    private fun emitSpeechEvent(json: String) {
+        runOnUiThread {
+            if (!::web.isInitialized || !pageTrusted) return@runOnUiThread
+            val quoted = JSONObject.quote(json)
+            web.evaluateJavascript("window.__aviarySpeechEvent && window.__aviarySpeechEvent($quoted)", null)
+        }
+    }
+
+    private inner class SpeechBridge {
+        private fun ok(): String = "{\"ok\":true}"
+
+        private fun fail(error: String): String = JSONObject().put("ok", false).put("error", error).toString()
+
+        @JavascriptInterface
+        fun callStart(lang: String?): String {
+            if (!pageTrusted) return fail("untrusted page")
+            val bridge = audioBridge ?: return fail("audio is unavailable")
+            bridge.startCall(lang.orEmpty())
+            return ok()
+        }
+
+        @JavascriptInterface
+        fun callStop(): String {
+            if (!pageTrusted) return fail("untrusted page")
+            audioBridge?.stopCall()
+            return ok()
+        }
+
+        @JavascriptInterface
+        fun callListen(): String {
+            if (!pageTrusted) return fail("untrusted page")
+            audioBridge?.callListen()
+            return ok()
+        }
+
+        @JavascriptInterface
+        fun stopAudio(): String {
+            if (!pageTrusted) return fail("untrusted page")
+            audioBridge?.stopPlayback("stopped")
+            return ok()
+        }
+
+        @JavascriptInterface
+        fun playStreamStart(id: String?, sampleRate: Int, channels: Int, lang: String?): String {
+            if (!pageTrusted) return fail("untrusted page")
+            val bridge = audioBridge ?: return fail("audio is unavailable")
+            return bridge.playStreamStart(id.orEmpty(), sampleRate, channels)
+        }
+
+        @JavascriptInterface
+        fun playStreamChunk(id: String?, base64: String?): String {
+            if (!pageTrusted) return fail("untrusted page")
+            val bridge = audioBridge ?: return fail("audio is unavailable")
+            return bridge.playStreamChunk(id.orEmpty(), base64.orEmpty())
+        }
+
+        @JavascriptInterface
+        fun playStreamEnd(id: String?): String {
+            if (!pageTrusted) return fail("untrusted page")
+            val bridge = audioBridge ?: return fail("audio is unavailable")
+            return bridge.playStreamEnd(id.orEmpty())
+        }
+
+        @JavascriptInterface
+        fun captureStart(mode: String?, lang: String?): String {
+            if (!pageTrusted) return fail("untrusted page")
+            val bridge = audioBridge ?: return fail("audio is unavailable")
+            bridge.captureStart(mode ?: "voice", lang.orEmpty())
+            return ok()
+        }
+
+        @JavascriptInterface
+        fun captureStop(): String {
+            if (!pageTrusted) return fail("untrusted page")
+            audioBridge?.captureStop()
+            return ok()
+        }
+
+        @JavascriptInterface
+        fun captureCancel(): String {
+            if (!pageTrusted) return fail("untrusted page")
+            audioBridge?.captureCancel()
+            return ok()
+        }
+    }
+
     private inner class Bridge {
         @JavascriptInterface
         fun setTheme(background: String, dark: Boolean) {
@@ -831,8 +967,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         sessions.keys.toList().forEach { abortSession(it) }
+        audioBridge?.shutdown()
+        audioBridge = null
+        AudioHost.bridge = null
         if (::web.isInitialized) {
             web.removeJavascriptInterface("AviaryShell")
+            web.removeJavascriptInterface("AviarySpeech")
             web.destroy()
         }
         super.onDestroy()

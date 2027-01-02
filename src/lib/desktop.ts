@@ -79,7 +79,16 @@ export type DesktopSpeechEvent =
   | { type: "hearing"; id: string }
   | { type: "call_error"; error: string }
   | { type: "call_permission" }
-  | { type: "call_stopped" };
+  | { type: "call_stopped" }
+  | { type: "capture_partial"; text: string }
+  | {
+      type: "capture_final";
+      text: string;
+      audio?: Uint8Array;
+      mime?: string;
+      durationMs?: number;
+    }
+  | { type: "capture_error"; error: string };
 
 export interface DesktopSpeech {
   transcribe(request: DesktopSpeechRequest): Promise<DesktopSpeechResult>;
@@ -106,6 +115,13 @@ export interface DesktopSpeech {
   callStart?(request: { lang?: string }): Promise<{ ok: boolean; error?: string }>;
   callStop?(): Promise<{ ok: boolean }>;
   callListen?(): Promise<{ ok: boolean }>;
+  /** Native voice-mode capture (voice note / transcript / both) without WebView MediaRecorder or Web Speech. */
+  captureStart?(request: {
+    mode: "voice" | "transcript" | "both";
+    lang?: string;
+  }): Promise<{ ok: boolean; error?: string }>;
+  captureStop?(): Promise<{ ok: boolean; error?: string }>;
+  captureCancel?(): void;
   /** Subscribe to barge-in events; at most one listener is used by the speech controller. */
   onEvent?(listener: (event: DesktopSpeechEvent) => void): void;
 }
