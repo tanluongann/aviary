@@ -1719,6 +1719,14 @@ button.attachment-file { cursor: pointer; }
   .composer .voice-control .voice-mode-trigger { width: 26px; height: 100%; padding: 0; border-radius: 0 12px 12px 0; }
   .composer .voice-control .voice-mode-trigger .voice-mode-label { display: none; }
   .composer .voice-control .voice-mode-trigger .voice-mode-chevron { display: inline-block; }
+  /* the mode menu spans the composer instead of hanging off the narrow split trigger at the left
+     edge (where a right-aligned popover lands off-screen on a phone); keycaps are desktop-only */
+  .composer { position: relative; }
+  .composer .voice-mode-menu { position: static; }
+  .composer .voice-mode-popover { left: var(--space-3); right: var(--space-3); bottom: calc(100% + var(--space-2)); min-width: 0; width: auto; max-width: none; }
+  .composer .voice-mode-popover .voice-mode { min-height: var(--tap); padding: var(--space-1) var(--space-3); font-size: var(--text-sm); }
+  .composer .voice-mode-popover .kbd,
+  .composer .voice-mode-toggle-hint { display: none; }
   .approval-actions .btn { flex: 1 1 auto; }
   /* the content sheet: the same panel, full height and touch-sized */
   .content-head { gap: var(--space-1); padding: 0 var(--space-2) 0 var(--space-3); }
@@ -1741,6 +1749,12 @@ button.attachment-file { cursor: pointer; }
   .palette-field input { font-size: 16px; }
   .palette-row { min-height: var(--tap); }
   .palette-foot { display: none; }
+}
+
+@media (hover: none) {
+  .composer .voice-mode-popover .kbd,
+  .composer .voice-mode-toggle-hint { display: none; }
+  .composer .voice-mode-popover .voice-mode { min-height: var(--tap); }
 }
 
 /* ---------- commands and code ----------
